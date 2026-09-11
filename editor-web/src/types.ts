@@ -569,7 +569,8 @@ export interface EditorTab {
 export interface ExecutionPlanNode {
   id: string; parentId: string | null; operation: string; object: string | null;
   access: string | null; index: string | null; estimatedRows: string | null;
-  cost: string | null; condition: string | null; details: Record<string, string | null>;
+  cost: string | null; estimatedTimeUs?: string | null; condition: string | null;
+  details: Record<string, string | null>;
 }
 export interface ExecutionPlan {
   sql: string; providerId: string; rawText: string; warning: string; nodes: ExecutionPlanNode[];

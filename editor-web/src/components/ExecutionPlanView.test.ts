@@ -9,7 +9,7 @@ function plan(): ExecutionPlan {
     { id: "0", parentId: null, operation: "nested_loop", object: null, access: null, index: null,
       estimatedRows: null, cost: null, condition: null, details: {} },
     { id: "1", parentId: "0", operation: "table", object: "t", access: "ALL", index: null,
-      estimatedRows: "0", cost: "12.3", condition: "t.id > 1", details: { filter: "t.id > 1" } }] };
+      estimatedRows: "0", cost: "12.3", estimatedTimeUs: "7", condition: "t.id > 1", details: { filter: "t.id > 1" } }] };
 }
 describe("execution plan view", () => {
   it("shows zero separately from missing metrics and preserves expansion and selection across remounts", async () => {
@@ -20,6 +20,7 @@ describe("execution plan view", () => {
     expect(wrapper.text()).toContain("嵌套循环");
     expect(wrapper.findAll("tbody tr")[0].text()).toContain("—");
     expect(wrapper.findAll("tbody tr")[1].findAll("td")[4].text()).toBe("0");
+    expect(wrapper.findAll("tbody tr")[1].findAll("td")[6].text()).toBe("7");
     await wrapper.findAll("tbody tr")[1].trigger("click");
     expect(wrapper.get('[aria-label="算子详情"]').text()).toContain("t.id > 1");
     await wrapper.get('[aria-label="折叠 nested_loop"]').trigger("click");

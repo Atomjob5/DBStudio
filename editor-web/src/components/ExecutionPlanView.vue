@@ -4,7 +4,7 @@
     <pre v-if="mode === 'text'" class="plan-text" tabindex="0">{{ plan.rawText }}</pre>
     <div v-else class="plan-tree">
       <div class="plan-table-scroll"><table aria-label="计划算子">
-        <thead><tr><th>算子</th><th>对象</th><th>访问方式</th><th>索引</th><th>估算行数</th><th>成本</th></tr></thead>
+        <thead><tr><th>算子</th><th>对象</th><th>访问方式</th><th>索引</th><th>估算行数</th><th>成本</th><th>估算时间（μs）</th></tr></thead>
         <tbody><tr v-for="row in visible" :key="row.node.id" tabindex="0"
                    :class="{ selected: selected === row.node.id }" :aria-selected="selected === row.node.id"
                    @click="selected = row.node.id" @keydown.enter="selected = row.node.id">
@@ -17,6 +17,7 @@
           </td>
           <td>{{ display(row.node.object) }}</td><td>{{ display(row.node.access) }}</td><td>{{ display(row.node.index) }}</td>
           <td>{{ display(row.node.estimatedRows) }}</td><td>{{ display(row.node.cost) }}</td>
+          <td>{{ display(row.node.estimatedTimeUs) }}</td>
         </tr></tbody>
       </table></div>
       <div v-if="selectedNode" class="plan-details" aria-label="算子详情">

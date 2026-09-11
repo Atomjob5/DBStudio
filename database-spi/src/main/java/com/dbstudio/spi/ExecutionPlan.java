@@ -17,13 +17,19 @@ public final class ExecutionPlan {
     public List<Node> getNodes() { return nodes; }
 
     public static final class Node {
-        private final String id, parentId, operation, object, access, index, estimatedRows, cost, condition;
+        private final String id, parentId, operation, object, access, index, estimatedRows, cost,
+                estimatedTimeUs, condition;
         private final Map<String, String> details;
         public Node(String id, String parentId, String operation, String object, String access, String index,
                     String estimatedRows, String cost, String condition, Map<String, String> details) {
+            this(id, parentId, operation, object, access, index, estimatedRows, cost, null, condition, details);
+        }
+        public Node(String id, String parentId, String operation, String object, String access, String index,
+                    String estimatedRows, String cost, String estimatedTimeUs, String condition,
+                    Map<String, String> details) {
             this.id = id; this.parentId = parentId; this.operation = operation; this.object = object;
             this.access = access; this.index = index; this.estimatedRows = estimatedRows;
-            this.cost = cost; this.condition = condition;
+            this.cost = cost; this.estimatedTimeUs = estimatedTimeUs; this.condition = condition;
             this.details = Collections.unmodifiableMap(new LinkedHashMap<String, String>(details));
         }
         public String getId() { return id; }
@@ -34,6 +40,7 @@ public final class ExecutionPlan {
         public String getIndex() { return index; }
         public String getEstimatedRows() { return estimatedRows; }
         public String getCost() { return cost; }
+        public String getEstimatedTimeUs() { return estimatedTimeUs; }
         public String getCondition() { return condition; }
         public Map<String, String> getDetails() { return details; }
     }
