@@ -1861,3 +1861,36 @@ test("toggles rainbow brackets in the SQL editor", async ({ page }) => {
   await settings.getByRole("button", { name: "Close this dialog", exact: true }).click();
   await expect(colored).toHaveCount(0);
 });
+
+for (const reducedMotion of [false, true]) {
+  test(`single record view transition round trips (reduced=${reducedMotion})`, async ({ page }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: reducedMotion ? "reduce" : "no-preference" });
+    await connectMock(page);
+    await page.locator(".monaco-editor .view-lines").click();
+    await page.keyboard.insertText("select * from sample");
+    await page.getByRole("button", { name: "执行", exact: true }).click();
+    const host = page.locator(".table-host");
+    await host.locator('[data-grid-row="0"][data-grid-column="0"]').click();
+    const bounds = await host.boundingBox();
+    for (let round = 0; round < 3; round++) {
+      await page.getByRole("button", { name: "单个记录查看", exact: true }).click();
+      await expect(host.locator(".record-view--detail")).toBeVisible();
+      await expect(host.locator(".record-view--grid")).toHaveCount(0);
+      await expect(host.locator(".record-view--detail")).not.toHaveAttribute("inert", "");
+      expect(await host.boundingBox()).toEqual(bounds);
+      const duration = await host.locator(".record-view--detail").evaluate(el => {
+        el.classList.add("record-view-enter-active");
+        const value = getComputedStyle(el).transitionDuration;
+        el.classList.remove("record-view-enter-active");
+        return value;
+      });
+      expect(duration).toBe(reducedMotion ? "0s" : "0.25s, 0.25s");
+      await page.getByRole("button", { name: "返回结果表格", exact: true }).click();
+      await expect(host.locator(".record-view--detail")).toHaveCount(0);
+      await expect(host.locator(".record-view--grid")).not.toHaveAttribute("inert", "");
+      await expect(host.locator('[data-grid-row="0"][data-grid-column="0"]')).toHaveClass(/selected/);
+      expect(await host.boundingBox()).toEqual(bounds);
+    }
+    await page.screenshot({ path: testInfo.outputPath("record-round-trip.png") });
+  });
+}

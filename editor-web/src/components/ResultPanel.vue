@@ -173,55 +173,61 @@
       <template v-else-if="isPlan" />
       <div v-else-if="activeResult?.columns.length" ref="tableHost" class="table-host" tabindex="0"
            @keydown="tableKeydown" @pointermove="autoScrollSelection">
-        <ResultSingleRecordView v-if="singleRecordMode && selectedRecordRow" ref="singleRecordView"
-                                :columns="visibleColumnOptions" :row="selectedRecordRow"
-                                :buffer-screens="settings.scrollOptimizationBufferScreens"
-                                :copy-separator="settings.copySeparator"
-                                :layout-scope="settings.columnLayoutScope"
-                                :execution-id="execution?.executionId || ''"
-                                :editor-id="execution?.editorId || ''"
-                                :result-index="activeResult?.resultIndex ?? 0"
-                                :header-sorting-enabled="settings.headerSortingEnabled"
-                                :header-filtering-enabled="settings.headerFilteringEnabled"
-                                :zebra-stripes-enabled="settings.zebraStripesEnabled"
-                                :initial-selection="singleRecordInitialSelection"
-                                :editing-column-index="editingCell?.rowIndex === selectedRecordRow.sourceIndex
-                                  ? editingCell.columnIndex : undefined"
-                                :editing-value="editingCell?.value" :cell-states="resultCellStates"
-                                @cell-contextmenu="handleSingleRecordContextmenu"
-                                @row-contextmenu="handleSingleRecordRowContextmenu"
-                                @selection-change="handleSingleRecordSelectionChange"
-                                @layout-dirty="singleRecordLayoutDirty = $event"
-                                @copy-text="copyText"
-                                @cell-dblclick="handleSingleRecordDoubleClick"
-                                @update:editing-value="updateEditingValue"
-                                @commit-edit="commitCellEdit" @cancel-edit="cancelCellEdit" />
-        <ResultVirtualGrid v-else ref="virtualGrid"
-                           :rows="displayRows" :columns="virtualColumns" :header-height="headerHeight"
-                           :buffer-screens="settings.scrollOptimizationBufferScreens"
-                           :selection-mode="selectionMode" :cell-range="cellRange"
-                           :selected-cell-keys="selectedCellKeys"
-                           :focused-cell-key="focusedCellKey"
-                           :selected-column-sources="selectedColumnSources"
-                           :selected-row-sources="selectedRowSources"
-                           :zebra-stripes-enabled="settings.zebraStripesEnabled"
-                           :comparison-cell-keys="recordComparisonCellKeys"
-                           :editing-cell="editingCell" :editing-value="editingCell?.value"
-                           :cell-states="resultCellStates"
-                           :row-classes="resultRowClasses"
-                           :has-footer="!!sumSummary"
-                           @cell-pointerdown="startCellSelection" @cell-pointerenter="extendCellSelection"
-                           @cell-contextmenu="openCellMenu" @cell-dblclick="handleCellDoubleClick"
-                           @select-all="selectAllResult"
-                           @update:editing-value="updateEditingValue"
-                           @commit-edit="commitCellEdit" @cancel-edit="cancelCellEdit"
-                           @row-pointerdown="selectResultRow" @row-pointerenter="extendRowSelection"
-                           @row-contextmenu="openRowMenu">
-          <template #footer>
-            <ResultSummaryFooter v-if="sumSummary" :total="sumSummary.total" :count="sumSummary.count"
-                                 @close="sumSummary = undefined" />
-          </template>
-        </ResultVirtualGrid>
+        <Transition name="record-view" @before-leave="deactivateRecordView">
+          <div v-if="singleRecordMode && selectedRecordRow" key="detail" class="record-view record-view--detail">
+            <ResultSingleRecordView ref="singleRecordView"
+                                    :columns="visibleColumnOptions" :row="selectedRecordRow"
+                                    :buffer-screens="settings.scrollOptimizationBufferScreens"
+                                    :copy-separator="settings.copySeparator"
+                                    :layout-scope="settings.columnLayoutScope"
+                                    :execution-id="execution?.executionId || ''"
+                                    :editor-id="execution?.editorId || ''"
+                                    :result-index="activeResult?.resultIndex ?? 0"
+                                    :header-sorting-enabled="settings.headerSortingEnabled"
+                                    :header-filtering-enabled="settings.headerFilteringEnabled"
+                                    :zebra-stripes-enabled="settings.zebraStripesEnabled"
+                                    :initial-selection="singleRecordInitialSelection"
+                                    :editing-column-index="editingCell?.rowIndex === selectedRecordRow.sourceIndex
+                                      ? editingCell.columnIndex : undefined"
+                                    :editing-value="editingCell?.value" :cell-states="resultCellStates"
+                                    @cell-contextmenu="handleSingleRecordContextmenu"
+                                    @row-contextmenu="handleSingleRecordRowContextmenu"
+                                    @selection-change="handleSingleRecordSelectionChange"
+                                    @layout-dirty="singleRecordLayoutDirty = $event"
+                                    @copy-text="copyText"
+                                    @cell-dblclick="handleSingleRecordDoubleClick"
+                                    @update:editing-value="updateEditingValue"
+                                    @commit-edit="commitCellEdit" @cancel-edit="cancelCellEdit" />
+                  </div>
+          <div v-else key="grid" class="record-view record-view--grid">
+            <ResultVirtualGrid ref="virtualGrid"
+                               :rows="displayRows" :columns="virtualColumns" :header-height="headerHeight"
+                               :buffer-screens="settings.scrollOptimizationBufferScreens"
+                               :selection-mode="selectionMode" :cell-range="cellRange"
+                               :selected-cell-keys="selectedCellKeys"
+                               :focused-cell-key="focusedCellKey"
+                               :selected-column-sources="selectedColumnSources"
+                               :selected-row-sources="selectedRowSources"
+                               :zebra-stripes-enabled="settings.zebraStripesEnabled"
+                               :comparison-cell-keys="recordComparisonCellKeys"
+                               :editing-cell="editingCell" :editing-value="editingCell?.value"
+                               :cell-states="resultCellStates"
+                               :row-classes="resultRowClasses"
+                               :has-footer="!!sumSummary"
+                               @cell-pointerdown="startCellSelection" @cell-pointerenter="extendCellSelection"
+                               @cell-contextmenu="openCellMenu" @cell-dblclick="handleCellDoubleClick"
+                               @select-all="selectAllResult"
+                               @update:editing-value="updateEditingValue"
+                               @commit-edit="commitCellEdit" @cancel-edit="cancelCellEdit"
+                               @row-pointerdown="selectResultRow" @row-pointerenter="extendRowSelection"
+                               @row-contextmenu="openRowMenu">
+              <template #footer>
+                <ResultSummaryFooter v-if="sumSummary" :total="sumSummary.total" :count="sumSummary.count"
+                                     @close="sumSummary = undefined" />
+              </template>
+            </ResultVirtualGrid>
+          </div>
+        </Transition>
       </div>
       <el-result v-else icon="success" title="语句执行完成" :sub-title="`影响行数：${activeResult?.updateCount ?? 0}`" />
       <ExecutionPlanView v-for="tab in planTabs" :key="tab.key" :plan="tab.result!.plan!"
@@ -1699,6 +1705,11 @@ watch(selectedRecordRow, (row) => {
   else if (!row) singleRecordReturnPosition = undefined;
 });
 
+function deactivateRecordView(element: Element): void {
+  element.setAttribute("inert", "");
+  element.setAttribute("aria-hidden", "true");
+}
+
 async function leaveSingleRecordView(): Promise<void> {
   const position = singleRecordReturnPosition;
   const sourceIndex = singleRecordSourceIndex.value;
@@ -2618,6 +2629,8 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .table-host {
+  position: relative;
+  overflow: hidden;
   flex: 1;
   min-height: 0;
   outline: none;
@@ -2629,6 +2642,22 @@ onBeforeUnmount(() => {
   background: var(--db-result-bg);
 }
 .table-host:focus-visible { box-shadow: inset 0 0 0 1px var(--db-accent); }
+.record-view { width: 100%; height: 100%; min-height: 0; }
+.record-view--grid { --record-view-offset: calc(-1 * var(--distance-base)); }
+.record-view--detail { --record-view-offset: var(--distance-base); }
+.record-view-enter-active, .record-view-leave-active {
+  transition: opacity var(--duration-fast) var(--ease-smooth-out),
+              transform var(--duration-fast) var(--ease-smooth-out);
+}
+.record-view-leave-active { position: absolute; inset: 0; pointer-events: none; }
+.record-view-enter-from, .record-view-leave-to {
+  opacity: 0;
+  transform: translateX(var(--record-view-offset));
+}
+@media (prefers-reduced-motion: reduce) {
+  .record-view-enter-active, .record-view-leave-active { transition: none !important; }
+  .record-view-enter-from, .record-view-leave-to { transform: none; }
+}
 :deep(.result-cell-pending) {
   background: color-mix(in srgb, var(--db-warning) 20%, transparent);
   box-shadow: inset 3px 0 0 var(--db-warning);
