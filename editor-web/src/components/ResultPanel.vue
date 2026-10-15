@@ -206,7 +206,9 @@
                                     @commit-edit="commitCellEdit" @cancel-edit="cancelCellEdit" />
                   </div>
           <div v-else key="grid" class="record-view record-view--grid">
-            <ResultVirtualGrid ref="virtualGrid"
+            <ResultVirtualGrid :key="scrollKey" ref="virtualGrid"
+                               :scroll-identity="scrollIdentity" :initial-scroll-position="initialScrollPosition()"
+                               @scroll-position-change="queries.rememberResultScrollPosition"
                                :rows="displayRows" :columns="virtualColumns" :header-height="headerHeight"
                                :buffer-screens="settings.scrollOptimizationBufferScreens"
                                :selection-mode="selectionMode" :cell-range="cellRange"
@@ -335,7 +337,7 @@ import { writeClipboardText } from "../clipboard";
 import { appendVisibleRows, cellSelectionKey, copyCellSql, copyEqualsSql, copyGrid, copyInPredicate, copyRowSql, copySelectSql, normalizeRange, selectRows,
   sumDecimalValues, visibleRows, type CellPoint, type CellRange, type DecimalSumResult,
   type ResultFilter, type ResultSort, type ResultSqlColumn, type SelectedCell, type SelectedRowColumns, type ViewRow } from "../resultGrid";
-import type { ResultGridScrollPosition, ResultVirtualColumn } from "../resultVirtualGrid";
+import { resultScrollKey, type ResultGridScrollPosition, type ResultVirtualColumn } from "../resultVirtualGrid";
 import { comparisonCellKeys, type ResultCompareHighlightMode, type ResultCompareScope } from "../resultCompare";
 import ResultHeaderContextMenu, { type HeaderMenuCommand } from "./ResultHeaderContextMenu.vue";
 import ResultHeaderTools from "./ResultHeaderTools.vue";
@@ -618,6 +620,14 @@ const resultCellStates = computed<Record<string, "pending" | "posted" | "error">
 });
 const headerHeight = computed(() => settings.showColumnRemarksInHeader ? 48 : 32);
 const resultKey = computed(() => `${execution.value?.executionId ?? "result"}:${activeResult.value?.resultIndex ?? 0}`);
+const scrollIdentity = computed(() => execution.value && activeResult.value ? {
+  editorId: execution.value.editorId, executionId: execution.value.executionId,
+  resultIndex: activeResult.value.resultIndex
+} : undefined);
+const scrollKey = computed(() => scrollIdentity.value ? resultScrollKey(scrollIdentity.value) : undefined);
+function initialScrollPosition(): ResultGridScrollPosition | undefined {
+  return scrollKey.value ? queries.resultScrollPositions[scrollKey.value] : undefined;
+}
 const columnJumpOpen = ref(false);
 const canJumpColumn = computed(() => !!activeResult.value?.columns.length
   && !isPlan.value && !activeResult.value?.errorMessage && !showExecutionLoading.value);
@@ -1755,6 +1765,7 @@ function deactivateRecordView(element: Element): void {
 }
 
 async function leaveSingleRecordView(): Promise<void> {
+  const key = scrollKey.value;
   const position = singleRecordReturnPosition;
   const sourceIndex = singleRecordSourceIndex.value;
   const entryMode = singleRecordEntryMode.value;
@@ -1765,6 +1776,7 @@ async function leaveSingleRecordView(): Promise<void> {
   singleRecordSourceIndex.value = undefined;
   singleRecordSelection.value = undefined;
   await nextTick();
+  if (key !== scrollKey.value) return;
   if (position) restoreScrollPosition(position);
   if (sourceIndex === undefined) return;
   const targetPosition = displayRows.value.findIndex((row) => row.sourceIndex === sourceIndex);

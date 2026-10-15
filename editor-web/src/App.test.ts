@@ -279,6 +279,40 @@ describe("App result loading status toolbar", () => {
     }
   });
 
+  it("restores each editor's selected result and falls back when that result closes", async () => {
+    const editors = useEditorStore();
+    const queries = useQueryStore();
+    const add = (editorId: string, executionId: string, index: number) => queries.addResult(editorId, {
+      resultIndex: index, sql: "select 1", type: "QUERY", columns: ["id"], rows: [["1"]],
+      updateCount: -1, truncated: false, durationMs: 1, complete: true
+    }, executionId);
+    queries.start("bootstrap-editor", "first");
+    add("bootstrap-editor", "first", 0); add("bootstrap-editor", "first", 1);
+    queries.complete("bootstrap-editor", {});
+    queries.start("bootstrap-editor", "temporary", "append");
+    add("bootstrap-editor", "temporary", 0); queries.complete("bootstrap-editor", {});
+    queries.activeResultKeys["bootstrap-editor"] = "first:1";
+    await flushPromises();
+    const vm = wrapper.vm as unknown as { activeResultIndex: string | number };
+    expect(vm.activeResultIndex).toBe("first:1");
+    editors.add({ ...editors.active!, id: "other-editor", title: "查询 2" });
+    queries.start("other-editor", "other");
+    add("other-editor", "other", 0); queries.complete("other-editor", {});
+    await flushPromises();
+    expect(vm.activeResultIndex).toBe("other");
+    editors.activeId = "bootstrap-editor";
+    await flushPromises();
+    expect(vm.activeResultIndex).toBe("first:1");
+    vm.activeResultIndex = "temporary";
+    editors.activeId = "other-editor";
+    await flushPromises();
+    queries.removeExecution("bootstrap-editor", "temporary");
+    editors.activeId = "bootstrap-editor";
+    await flushPromises();
+    expect(vm.activeResultIndex).toBe("first");
+    expect(queries.activeResultKeys["other-editor"]).toBe("other");
+  });
+
   it("refreshes the bound result SQL after each completed interval without overlapping", async () => {
     const editors = useEditorStore();
     const queries = useQueryStore();

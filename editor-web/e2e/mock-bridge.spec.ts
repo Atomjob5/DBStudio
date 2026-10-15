@@ -578,6 +578,108 @@ test("column jump preserves search and scroll position in both themes and locate
   await expect(search).toHaveValue("");
 });
 
+for (const filtered of [false, true]) {
+  test(`restores result viewport across result and editor switches${filtered ? " after field filtering" : ""}`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await connectMock(page);
+    const grid = page.locator(".record-view--grid .result-virtual-grid");
+    const viewport = grid.locator(".result-virtual-grid__viewport");
+    const resultTab = (index: number) => page.locator(".result-tabs").getByRole("tab", { name: `结果 ${index}`, exact: true });
+    const editorTab = (index: number) => page.locator(".editor-tabs .editor-tab-title")
+      .filter({ hasText: new RegExp(`^查询 ${index}$`) });
+    const filterFields = async (start: number) => {
+      if (!filtered) return;
+      await page.locator(".result-actions .el-select").click();
+      const dropdown = page.locator(".el-select__popper:visible");
+      for (let index = start; index < start + 24; index++) {
+        await dropdown.locator(".column-option > span").filter({ hasText: new RegExp(`^column_${index}$`) }).click();
+      }
+      await page.keyboard.press("Escape");
+      await expect(grid).toHaveAttribute("aria-colcount", "25");
+    };
+    const selectedFields = async () => {
+      await page.locator(".result-actions .el-select").click();
+      const dropdown = page.locator(".el-select__popper:visible");
+      await expect(dropdown).toBeVisible();
+      const selectedOptions = dropdown.locator(".el-select-dropdown__item.is-selected .column-option > span");
+      await expect(selectedOptions).toHaveCount(24);
+      const selected = await selectedOptions.allTextContents();
+      await page.keyboard.press("Escape");
+      return selected;
+    };
+    const snapshot = () => grid.evaluate(element => {
+      const viewport = element.querySelector<HTMLElement>(".result-virtual-grid__viewport")!;
+      const bounds = viewport.getBoundingClientRect();
+      const first = [...viewport.querySelectorAll<HTMLElement>(".result-cell")].find(cell => {
+        const rect = cell.getBoundingClientRect();
+        return rect.left >= bounds.left + 34 - 0.5 && rect.right <= bounds.right + 0.5
+          && rect.top >= bounds.top - 0.5 && rect.bottom <= bounds.bottom + 0.5;
+      });
+      const header = first && element.querySelector<HTMLElement>(`.result-virtual-grid__header-cell[data-grid-column="${first.dataset.gridColumn}"]`);
+      const cellLeft = first && first.getBoundingClientRect().left - parseFloat(getComputedStyle(first).marginLeft);
+      const alignmentOffset = header && cellLeft !== undefined ? header.getBoundingClientRect().left - cellLeft : undefined;
+      return { left: viewport.scrollLeft, top: viewport.scrollTop, row: first?.dataset.gridRow,
+        column: first?.dataset.gridColumn, value: first?.textContent?.trim(),
+        aligned: alignmentOffset !== undefined && Math.abs(alignmentOffset) < 1 };
+    });
+    const executeWide = async () => {
+      await replaceSql(page, "select wide_result");
+      await page.getByRole("button", { name: "执行", exact: true }).click();
+      await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+    };
+
+    await executeWide();
+    await filterFields(2);
+    const firstFields = filtered ? await selectedFields() : [];
+    const columnTenOffset = await grid.locator('.result-virtual-grid__header-cell[data-grid-column="9"]')
+      .evaluate(element => parseFloat((element as HTMLElement).style.left));
+    await viewport.evaluate((element, left) => { element.scrollLeft = left; element.scrollTop = 288; }, columnTenOffset);
+    await expect(grid).toHaveAttribute("aria-busy", "false");
+    await expect.poll(async () => (await snapshot()).value).toBe(filtered ? "R10 C11" : "R10 C10");
+    await expect.poll(async () => (await snapshot()).aligned).toBe(true);
+    const first = await snapshot();
+    expect(first, JSON.stringify(first)).toMatchObject({ aligned: true });
+
+    await page.locator(".execute-control .el-dropdown__caret-button").click();
+    await page.getByRole("menuitem", { name: "在新结果集执行当前语句", exact: true }).click();
+    await expect(resultTab(2)).toHaveClass(/is-active/);
+    await filterFields(3);
+    const secondFields = filtered ? await selectedFields() : [];
+    await viewport.evaluate(element => { element.scrollLeft = 450; element.scrollTop = 640; });
+    await expect(grid).toHaveAttribute("aria-busy", "false");
+    await expect.poll(async () => (await snapshot()).aligned).toBe(true);
+    const second = await snapshot();
+    await resultTab(1).click();
+    await expect.poll(snapshot).toEqual(first);
+    if (filtered) expect(await selectedFields()).toEqual(firstFields);
+    await resultTab(2).click();
+    await expect.poll(snapshot).toEqual(second);
+
+    await page.getByRole("button", { name: "新建查询", exact: true }).click();
+    await expect(grid).toHaveCount(0);
+    await executeWide();
+    await filterFields(4);
+    const otherFields = filtered ? await selectedFields() : [];
+    await viewport.evaluate(element => { element.scrollLeft = 800; element.scrollTop = 960; });
+    await expect(grid).toHaveAttribute("aria-busy", "false");
+    await expect.poll(async () => (await snapshot()).aligned).toBe(true);
+    const other = await snapshot();
+    for (let round = 0; round < 2; round++) {
+      await editorTab(1).click();
+      await expect(resultTab(2)).toHaveClass(/is-active/);
+      await expect.poll(snapshot).toEqual(second);
+      if (filtered) expect(await selectedFields()).toEqual(secondFields);
+      await resultTab(1).click();
+      await expect.poll(snapshot).toEqual(first);
+      if (filtered) expect(await selectedFields()).toEqual(firstFields);
+      await resultTab(2).click();
+      await editorTab(2).click();
+      await expect.poll(snapshot).toEqual(other);
+      if (filtered) expect(await selectedFields()).toEqual(otherFields);
+    }
+  });
+}
+
 test("uses the unified 200 by 30 virtual result grid with native wheel scrolling", async ({ page }) => {
   await connectMock(page);
   await dismissCompletionSchemaDialog(page);

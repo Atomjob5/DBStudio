@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { ref, shallowRef } from "vue";
 import type { QueryExecutionState, QueryResult } from "../types";
 import { ResultRowsSnapshot, rowsView, snapshotFor, viewFor } from "../resultRows";
+import { resultScrollKey, type ResultGridScrollPosition, type ResultViewIdentity } from "../resultVirtualGrid";
 
 export const useQueryStore = defineStore("query", () => {
   // Result rows are immutable array-compatible views. Vue observes only the
@@ -9,6 +10,30 @@ export const useQueryStore = defineStore("query", () => {
   const executions = shallowRef<Record<string, QueryExecutionState>>({});
   const retained = shallowRef<Record<string, QueryExecutionState[]>>({});
   const columnJumpQueries = ref<Record<string, string>>({});
+  const activeResultKeys = ref<Record<string, string | number>>({});
+  // Read on activation; scrolling must not re-render the entire result panel.
+  const resultScrollPositions = shallowRef<Record<string, ResultGridScrollPosition>>({});
+
+  function rememberResultScrollPosition(position: ResultGridScrollPosition, identity?: ResultViewIdentity): void {
+    // An outgoing grid may finish unmounting after its execution was removed.
+    if (!identity || !execution(identity.editorId, identity.executionId)?.results
+      .some(result => result.resultIndex === identity.resultIndex)) return;
+    const key = resultScrollKey(identity);
+    const previous = resultScrollPositions.value[key];
+    if (previous?.left === position.left && previous.top === position.top) return;
+    resultScrollPositions.value[key] = { ...position };
+  }
+
+  function clearResultViewState(editorId: string, executionId: string): void {
+    for (const key of Object.keys(resultScrollPositions.value)) {
+      const [owner, execution] = JSON.parse(key) as [string, string, number];
+      if (owner === editorId && execution === executionId) delete resultScrollPositions.value[key];
+    }
+    const selected = activeResultKeys.value[editorId];
+    if (selected === executionId || String(selected).startsWith(`${executionId}:`)) {
+      delete activeResultKeys.value[editorId];
+    }
+  }
   function clearColumnJumpQueries(executionId: string): void {
     for (const key of Object.keys(columnJumpQueries.value)) {
       if (key.startsWith(`${executionId}:`)) delete columnJumpQueries.value[key];
@@ -30,12 +55,16 @@ export const useQueryStore = defineStore("query", () => {
                  displayType: "data" | "execution-plan" = "data"): void {
     if (executions.value[editorId]?.executionId === executionId) return;
     const previous = executionList(editorId);
-    if (presentation === "replace") previous.forEach(item => clearColumnJumpQueries(item.executionId));
+    if (presentation === "replace") previous.forEach(item => {
+      clearColumnJumpQueries(item.executionId);
+      clearResultViewState(editorId, item.executionId);
+    });
     retained.value = { ...retained.value, [editorId]: presentation === "append" ? previous : [] };
     executions.value = { ...executions.value, [editorId]: {
       executionId, editorId, results: [], busy: true, cancelled: false, failed: false, durationMs: 0,
       temporary: presentation === "append", displayType
     } };
+    activeResultKeys.value[editorId] = executionId;
   }
 
   function addResult(editorId: string, result: QueryResult, executionId?: string): void {
@@ -188,7 +217,11 @@ export const useQueryStore = defineStore("query", () => {
   }
 
   function clearEditor(editorId: string): void {
-    executionList(editorId).forEach(item => clearColumnJumpQueries(item.executionId));
+    executionList(editorId).forEach(item => {
+      clearColumnJumpQueries(item.executionId);
+      clearResultViewState(editorId, item.executionId);
+    });
+    delete activeResultKeys.value[editorId];
     const { [editorId]: _removed, ...remaining } = executions.value;
     executions.value = remaining;
     const { [editorId]: _retained, ...remainingRetained } = retained.value;
@@ -216,6 +249,7 @@ export const useQueryStore = defineStore("query", () => {
 
   function removeExecution(editorId: string, executionId: string): void {
     clearColumnJumpQueries(executionId);
+    clearResultViewState(editorId, executionId);
     const current = executions.value[editorId];
     if (current?.executionId === executionId) {
       const previous = retained.value[editorId] ?? [];
@@ -230,8 +264,12 @@ export const useQueryStore = defineStore("query", () => {
       .filter((item) => item.executionId !== executionId) };
   }
 
-  function clear(): void { executions.value = {}; retained.value = {}; columnJumpQueries.value = {}; }
-  return { executions, columnJumpQueries, start, addResult, appendRows, completeResult, updateCells, appendDraftRow,
+  function clear(): void {
+    executions.value = {}; retained.value = {}; columnJumpQueries.value = {};
+    activeResultKeys.value = {}; resultScrollPositions.value = {};
+  }
+  return { executions, columnJumpQueries, activeResultKeys, resultScrollPositions, rememberResultScrollPosition,
+    start, addResult, appendRows, completeResult, updateCells, appendDraftRow,
     removeRowById, applyResultPatches, replaceResultSnapshot, applyColumnRemarks,
     complete, markHistorical, clearEditor, clear, execution, executionList, removeExecution };
 });

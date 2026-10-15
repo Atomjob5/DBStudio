@@ -501,7 +501,10 @@ interface ExecutionTimelineSession {
 const executionTimelineSessions = new Map<string, ExecutionTimelineSession>();
 let nextExecutionTimelineAttemptId = 0;
 const activeExecutions = computed(() => editors.activeId ? queries.executionList(editors.activeId) : []);
-const activeResultIndex = ref<string | number>(0);
+const activeResultIndex = computed<string | number>({
+  get: () => queries.activeResultKeys[editors.activeId] ?? 0,
+  set: value => { if (editors.activeId) queries.activeResultKeys[editors.activeId] = value; }
+});
 const canExplain = computed(() => canExecute.value && Boolean(connections.providers.find(
   provider => provider.id === editors.active?.connection?.providerId)?.capabilities.includes("EXPLAIN_PLAN")));
 const activeExecution = computed(() => {
@@ -1141,8 +1144,7 @@ watch([() => app.theme, () => settings.colorSchemes], ([theme, schemes]) => {
 watch(activeExecutions, (items) => {
   const key = String(activeResultIndex.value);
   const selectedExists = items.some((execution) => execution.executionId === key
-    || execution.results.some((result) => `${execution.executionId}:${result.resultIndex}` === key)
-    || (items.length === 1 && execution.results.some((result) => result.resultIndex === activeResultIndex.value)));
+    || execution.results.some((result) => `${execution.executionId}:${result.resultIndex}` === key));
   if (!selectedExists) activeResultIndex.value = items.length ? items[items.length - 1].executionId : 0;
   selectedResultColumn.value = undefined;
   selectedResultRowCount.value = 0;

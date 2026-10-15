@@ -74,7 +74,7 @@ import type { CellRange, ViewRow } from "../resultGrid";
 import { normalizeRange } from "../resultGrid";
 import {
   clampScroll, columnMetrics, containsRange, visibleColumnRange, visibleRowRange,
-  type ResultGridScrollPosition, type ResultVirtualColumn, type VirtualRange
+  type ResultGridScrollPosition, type ResultViewIdentity, type ResultVirtualColumn, type VirtualRange
 } from "../resultVirtualGrid";
 
 const ROW_HEIGHT = 32;
@@ -110,9 +110,12 @@ const props = defineProps<{
   editingValue?: string | null;
   cellStates?: Record<string, "pending" | "posted" | "error">;
   rowClasses?: Record<number, string>;
+  scrollIdentity?: ResultViewIdentity;
+  initialScrollPosition?: ResultGridScrollPosition;
 }>();
 
 const emit = defineEmits<{
+  "scroll-position-change": [position: ResultGridScrollPosition, identity?: ResultViewIdentity];
   "cell-pointerdown": [event: PointerEvent, rowIndex: number, columnIndex: number];
   "cell-pointerenter": [rowIndex: number, columnIndex: number];
   "cell-contextmenu": [event: MouseEvent, rowIndex: number, columnIndex: number, row: ViewRow];
@@ -127,6 +130,9 @@ const emit = defineEmits<{
 }>();
 
 const viewport = ref<HTMLElement>();
+// Capture once: later saves update the parent's position prop while this grid is active.
+let pendingInitialPosition = props.initialScrollPosition ? { ...props.initialScrollPosition } : undefined;
+let unmounted = false;
 const highlightedColumn = ref<number>();
 const highlightedRow = ref<number>();
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -336,6 +342,8 @@ function cancelSeeking(): void {
 function handleScroll(): void {
   const element = viewport.value;
   if (!element) return;
+  if (pendingInitialPosition) { restoreInitialScrollPosition(); return; }
+  publishScrollPosition();
   scrollLeft.value = element.scrollLeft;
   const horizontalJump = element.clientWidth > 0
     && Math.abs(element.scrollLeft - lastObservedScrollLeft)
@@ -542,9 +550,21 @@ function getScrollPosition(): ResultGridScrollPosition {
   return { left: viewport.value?.scrollLeft ?? 0, top: viewport.value?.scrollTop ?? 0 };
 }
 
+function publishScrollPosition(): void {
+  if (!pendingInitialPosition) emit("scroll-position-change", getScrollPosition(), props.scrollIdentity);
+}
+
+function restoreInitialScrollPosition(): boolean {
+  const element = viewport.value;
+  if (unmounted || !pendingInitialPosition || !element?.clientWidth || !element.clientHeight) return false;
+  setScrollPosition(pendingInitialPosition);
+  return true;
+}
+
 function setScrollPosition(position: ResultGridScrollPosition): void {
   const element = viewport.value;
-  if (!element) return;
+  if (!element || unmounted) return;
+  pendingInitialPosition = undefined;
   cancelSeeking();
   element.scrollLeft = clampScroll(position.left, GUTTER_WIDTH + metrics.value.totalWidth, element.clientWidth);
   element.scrollTop = clampScroll(position.top, props.rows.length * ROW_HEIGHT, element.clientHeight);
@@ -552,6 +572,7 @@ function setScrollPosition(position: ResultGridScrollPosition): void {
   lastObservedScrollLeft = element.scrollLeft;
   updateViewportMeasurements();
   refreshWindow();
+  publishScrollPosition();
 }
 
 function scrollCellIntoView(rowIndex: number, columnIndex: number): void {
@@ -595,7 +616,8 @@ function scrollToRow(rowIndex: number): void {
 
 function normalizeScrollPosition(): void {
   const element = viewport.value;
-  if (!element) return;
+  if (!element || unmounted) return;
+  if (pendingInitialPosition) { restoreInitialScrollPosition(); return; }
   cancelSeeking();
   element.scrollLeft = clampScroll(element.scrollLeft,
     GUTTER_WIDTH + metrics.value.totalWidth, element.clientWidth);
@@ -604,6 +626,7 @@ function normalizeScrollPosition(): void {
   lastObservedScrollLeft = element.scrollLeft;
   updateViewportMeasurements();
   refreshWindow();
+  publishScrollPosition();
 }
 
 function updateViewportMeasurements(): void {
@@ -615,6 +638,7 @@ function updateViewportMeasurements(): void {
 }
 
 function handleViewportResize(): void {
+  if (restoreInitialScrollPosition()) return;
   updateViewportMeasurements();
   scheduleWindowRefresh();
 }
@@ -643,10 +667,13 @@ onMounted(() => {
   updateViewportMeasurements();
   scrollLeft.value = element?.scrollLeft ?? 0;
   lastObservedScrollLeft = element?.scrollLeft ?? 0;
-  refreshWindow();
+  if (!restoreInitialScrollPosition()) refreshWindow();
+  void nextTick(() => restoreInitialScrollPosition());
 });
 
 onBeforeUnmount(() => {
+  publishScrollPosition();
+  unmounted = true;
   clearTimeout(highlightTimer);
   resizeObserver?.disconnect();
   if (refreshFrame) cancelFrame(refreshFrame);

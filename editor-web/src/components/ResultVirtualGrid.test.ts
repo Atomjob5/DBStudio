@@ -18,6 +18,29 @@ const rows = Array.from({ length: 200 }, (_, row) => ({
 }));
 
 describe("ResultVirtualGrid", () => {
+  it("restores after measurement and publishes native, programmatic and final positions with their owner", async () => {
+    const identity = { editorId: "a", executionId: "one", resultIndex: 1 };
+    const wrapper = mount(ResultVirtualGrid, { props: { rows, columns, headerHeight: 32,
+      bufferScreens: 1, selectionMode: "cells", selectedRowSources: [], scrollIdentity: identity,
+      initialScrollPosition: { left: 1080, top: 288 } } });
+    const viewport = wrapper.get(".result-virtual-grid__viewport").element;
+    expect(wrapper.emitted("scroll-position-change")).toBeUndefined();
+    Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 200 } });
+    await nextTick();
+    expect(wrapper.vm.getScrollPosition()).toEqual({ left: 1080, top: 288 });
+    expect(wrapper.emitted("scroll-position-change")?.at(-1)).toEqual([{ left: 1080, top: 288 }, identity]);
+    viewport.scrollTop = 640;
+    viewport.scrollLeft = 720;
+    await wrapper.get(".result-virtual-grid__viewport").trigger("scroll");
+    expect(wrapper.emitted("scroll-position-change")?.at(-1)).toEqual([{ left: 720, top: 640 }, identity]);
+    wrapper.vm.scrollToColumn(15);
+    expect(wrapper.emitted("scroll-position-change")?.at(-1)).toEqual([wrapper.vm.getScrollPosition(), identity]);
+    viewport.scrollTop = 960;
+    const finalPosition = wrapper.vm.getScrollPosition();
+    wrapper.unmount();
+    expect(wrapper.emitted("scroll-position-change")?.at(-1)).toEqual([finalPosition, identity]);
+  });
+
   it("clears jump feedback after 1.4 seconds and restarts the timer for consecutive jumps", async () => {
     vi.useFakeTimers();
     const wrapper = mount(ResultVirtualGrid, { props: { rows, columns, headerHeight: 32,

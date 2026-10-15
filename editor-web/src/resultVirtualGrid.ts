@@ -30,6 +30,16 @@ export interface ResultGridScrollPosition {
   top: number;
 }
 
+export interface ResultViewIdentity {
+  editorId: string;
+  executionId: string;
+  resultIndex: number;
+}
+
+export function resultScrollKey(identity: ResultViewIdentity): string {
+  return JSON.stringify([identity.editorId, identity.executionId, identity.resultIndex]);
+}
+
 export function columnMetrics(widths: number[]): ColumnMetrics {
   const offsets = new Array<number>(widths.length);
   let totalWidth = 0;
