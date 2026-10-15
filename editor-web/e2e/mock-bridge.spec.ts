@@ -351,7 +351,7 @@ test("connects and renders a streamed query result with the development bridge",
   await connectMock(page);
   await expect(page.locator('.connection-pill input')).toHaveValue("DEV / 本地开发库");
   await expect(page.locator(".connection-pill-wrap")).toHaveClass(/suspended/);
-  expect(await page.locator(".connection-pill-wrap").evaluate((element) => getComputedStyle(element, "::before").animationName)).toBe("none");
+  await expect(page.locator(".connection-spectrum")).toHaveCount(0);
   await page.locator(".connection-pill-wrap").hover();
   await expect(page.getByText("核心系统 / DEV / 本地开发库", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1024, height: 640 });
@@ -371,21 +371,24 @@ test("connects and renders a streamed query result with the development bridge",
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page.locator(".connection-pill-wrap")).toHaveClass(/connected/);
   const spectrum = await page.locator(".connection-pill-wrap").evaluate((element) => {
-    const style = getComputedStyle(element, "::before");
-    const inner = getComputedStyle(element, "::after");
+    const style = getComputedStyle(element.querySelector(".connection-spectrum__edge")!);
+    const moving = getComputedStyle(element.querySelector(".connection-spectrum__gradient")!);
+    const inner = getComputedStyle(element.querySelector(".connection-spectrum__inner")!);
+    const innerPaint = getComputedStyle(element.querySelector(".connection-spectrum__inner")!, "::before");
     const wrapper = getComputedStyle(element);
     return {
-      animationName: style.animationName,
-      animationDuration: style.animationDuration,
+      animationName: moving.animationName,
+      animationDuration: moving.animationDuration,
+      movingFilter: moving.filter,
+      willChange: moving.willChange,
       opacity: style.opacity,
       edgeWidth: style.paddingTop,
-      colors: style.backgroundImage,
+      colors: moving.backgroundImage,
       innerAnimationName: inner.animationName,
-      innerDuration: inner.animationDuration,
       innerOpacity: inner.opacity,
       innerFilter: inner.filter,
       innerWidth: inner.paddingTop,
-      innerColors: inner.backgroundImage,
+      innerColors: innerPaint.backgroundImage,
       separator: wrapper.boxShadow,
       green: getComputedStyle(document.documentElement).getPropertyValue("--db-spectrum-green").trim(),
       cyan: getComputedStyle(document.documentElement).getPropertyValue("--db-spectrum-cyan").trim(),
@@ -393,15 +396,19 @@ test("connects and renders a streamed query result with the development bridge",
       orange: getComputedStyle(document.documentElement).getPropertyValue("--db-spectrum-orange").trim()
     };
   });
-  expect(spectrum.animationName).toContain("connection-spectrum");
+  expect(spectrum.animationName).toContain("connection-spectrum-translate");
+  expect(spectrum.movingFilter).toBe("none");
+  expect(spectrum.willChange).toBe("transform");
   expect(spectrum.animationDuration).toBe("5.6s");
+  const firstTransform = await page.locator(".connection-spectrum__gradient").evaluate((element) => getComputedStyle(element).transform);
+  await expect.poll(() => page.locator(".connection-spectrum__gradient").evaluate((element) => getComputedStyle(element).transform))
+    .not.toBe(firstTransform);
   expect(Number(spectrum.opacity)).toBe(1);
   expect(spectrum.edgeWidth).toBe("1px");
   expect(spectrum.colors).toContain("rgb(255, 138, 0)");
-  expect(spectrum.innerAnimationName).toContain("connection-spectrum");
-  expect(spectrum.innerDuration).toBe("5.6s");
+  expect(spectrum.innerAnimationName).toBe("none");
   expect(Number(spectrum.innerOpacity)).toBeCloseTo(0.64, 2);
-  expect(spectrum.innerFilter).toBe("blur(0.8px)");
+  expect(spectrum.innerFilter).toBe("none");
   expect(spectrum.innerWidth).toBe("1px");
   expect(spectrum.innerColors).toContain("rgb(255, 159, 10)");
   expect(spectrum.separator).not.toBe("none");
@@ -411,20 +418,30 @@ test("connects and renders a streamed query result with the development bridge",
   await expect(page.locator(".connection-pill-wrap")).toHaveScreenshot("connection-spectrum-light-1024.png");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator(".connection-pill-wrap").hover();
-  expect(Number(await page.locator(".connection-pill-wrap").evaluate((element) => getComputedStyle(element, "::before").opacity))).toBe(1);
-  await page.locator(".connection-pill-wrap").evaluate((element) => element.classList.add("stale"));
-  expect(await page.locator(".connection-pill-wrap").evaluate((element) => getComputedStyle(element, "::before").animationName)).toBe("none");
-  await page.locator(".connection-pill-wrap").evaluate((element) => element.classList.remove("stale"));
+  expect(Number(await page.locator(".connection-pill-wrap").evaluate((element) => getComputedStyle(element.querySelector(".connection-spectrum__edge")!).opacity))).toBe(1);
+  // Headless Chromium keeps tabs visible; deliver the same visibility event deterministically.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator(".connection-spectrum")).toHaveClass(/is-page-hidden/);
+  await expect(page.locator(".connection-spectrum__gradient")).toHaveCSS("animation-play-state", "paused");
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator(".connection-spectrum")).not.toHaveClass(/is-page-hidden/);
   await page.locator(".connection-pill input").focus();
   const focusedSpectrum = await page.locator(".connection-pill-wrap").evaluate((element) => {
-    const style = getComputedStyle(element, "::before");
-    const inner = getComputedStyle(element, "::after");
-    return { playState: style.animationPlayState, opacity: style.opacity,
-      innerPlayState: inner.animationPlayState, innerOpacity: inner.opacity };
+    const style = getComputedStyle(element.querySelector(".connection-spectrum__edge")!);
+    const moving = getComputedStyle(element.querySelector(".connection-spectrum__gradient")!);
+    const inner = getComputedStyle(element.querySelector(".connection-spectrum__inner")!);
+    return { playState: moving.animationPlayState, opacity: style.opacity,
+      willChange: moving.willChange, innerOpacity: inner.opacity };
   });
   expect(focusedSpectrum.playState).toBe("paused");
   expect(Number(focusedSpectrum.opacity)).toBeCloseTo(0.38, 2);
-  expect(focusedSpectrum.innerPlayState).toBe("paused");
+  expect(focusedSpectrum.willChange).toBe("auto");
   expect(Number(focusedSpectrum.innerOpacity)).toBeCloseTo(0.22, 2);
   await page.keyboard.press("Escape");
 
@@ -435,14 +452,15 @@ test("connects and renders a streamed query result with the development bridge",
     cyan: getComputedStyle(document.documentElement).getPropertyValue("--db-spectrum-cyan").trim(),
     blue: getComputedStyle(document.documentElement).getPropertyValue("--db-spectrum-blue").trim(),
     opacity: getComputedStyle(document.documentElement).getPropertyValue("--db-spectrum-opacity").trim(),
-    edgeWidth: getComputedStyle(element, "::before").paddingTop,
-    edge: getComputedStyle(element, "::before").backgroundImage,
-    innerContent: getComputedStyle(element, "::after").content
+    edgeWidth: getComputedStyle(element.querySelector(".connection-spectrum__edge")!).paddingTop,
+    edge: getComputedStyle(element.querySelector(".connection-spectrum__gradient")!).backgroundImage,
+    innerContent: getComputedStyle(element.querySelector(".connection-spectrum__inner")!, "::before").content
   }));
   expect(darkSpectrum).toMatchObject({ green: "#30d158", cyan: "#64d2ff", blue: "#0a84ff", opacity: "0.76" });
   expect(darkSpectrum.edgeWidth).toBe("1.5px");
   expect(darkSpectrum.edge).toContain("linear-gradient");
   expect(darkSpectrum.innerContent).toBe("none");
+  await expect(page.locator(".connection-pill-wrap")).toHaveScreenshot("connection-spectrum-dark-1440.png");
 });
 
 test("notifies when a background editor execution completes and returns on click", async ({ page }) => {
@@ -509,6 +527,55 @@ test("manages global JDBC slots, execution history, probing, abort and cleanup",
   await expect(drawer).toBeHidden();
   await page.getByRole("button", { name: "执行", exact: true }).click();
   await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+});
+
+test("column jump preserves search and scroll position in both themes and locates single record fields", async ({ page }, testInfo) => {
+  await connectMock(page);
+  await replaceSql(page, "select wide_result");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+  const scroller = page.locator(".result-virtual-grid__viewport");
+  await scroller.evaluate(el => { el.scrollTop = 640; });
+  await page.getByRole("button", { name: "跳转列", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "跳转列面板" });
+  const search = panel.getByRole("textbox", { name: "搜索跳转列" });
+  await expect(search).toBeFocused();
+  await search.fill("column_2");
+  await panel.locator('[data-column-index="24"]').click();
+  await expect(search).toHaveValue("column_2");
+  await expect(page.locator(".result-column-jump-highlight")).toContainText("column_25");
+  expect(await scroller.evaluate(el => el.scrollTop)).toBe(640);
+  expect(await scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  const tableBounds = await page.locator(".table-host").boundingBox();
+  const panelBounds = await panel.boundingBox();
+  expect(panelBounds!.width).toBe(280);
+  expect(panelBounds!.x).toBeCloseTo(tableBounds!.x + tableBounds!.width, 0);
+  await page.screenshot({ path: testInfo.outputPath("column-jump-light.png") });
+  await page.getByRole("button", { name: "切换界面主题", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  await expect(search).toHaveValue("column_2");
+  await expect(search).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath("column-jump-dark.png") });
+  await panel.getByRole("button", { name: "固定跳转列面板", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "固定跳转列面板", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await panel.getByRole("button", { name: "关闭跳转列面板", exact: true }).click();
+  await page.getByRole("button", { name: "跳转列", exact: true }).click();
+  await expect(search).toHaveValue("column_2");
+  await page.locator('.result-cell[data-grid-row="20"][data-grid-column="25"]').click();
+  await page.getByRole("button", { name: "单个记录查看", exact: true }).click();
+  await expect(page.locator(".record-view--grid")).toHaveCount(0);
+  await search.fill("column_30");
+  await search.press("Enter");
+  await expect(page.locator(".result-field-jump-highlight")).toContainText("column_30");
+  await expect(search).toHaveValue("column_30");
+  expect(await scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await page.screenshot({ path: testInfo.outputPath("column-jump-single-record.png") });
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+  await expect(panel).toBeVisible();
+  await expect(search).toHaveValue("");
 });
 
 test("uses the unified 200 by 30 virtual result grid with native wheel scrolling", async ({ page }) => {
@@ -1116,14 +1183,12 @@ test("transforms and comments only the selected SQL with Monaco undo support", a
 
 test("uses a static spectrum edge when reduced motion is enabled", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.reload();
-  await ensureMockWorkspace(page);
   await connectMock(page);
   await page.getByRole("button", { name: "执行", exact: true }).click();
   await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
   const motion = await page.locator(".connection-pill-wrap").evaluate((element) => {
-    const style = getComputedStyle(element, "::before");
-    const inner = getComputedStyle(element, "::after");
+    const style = getComputedStyle(element.querySelector(".connection-spectrum__gradient")!);
+    const inner = getComputedStyle(element.querySelector(".connection-spectrum__inner")!, "::before");
     return { animationName: style.animationName, background: style.backgroundImage,
       innerAnimationName: inner.animationName, innerBackground: inner.backgroundImage };
   });
@@ -1131,6 +1196,27 @@ test("uses a static spectrum edge when reduced motion is enabled", async ({ page
   expect(motion.background).toContain("linear-gradient");
   expect(motion.innerAnimationName).toBe("none");
   expect(motion.innerBackground).toContain("linear-gradient");
+});
+
+test.describe("connection spectrum on a high density display", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("keeps the edge clean in a narrow window", async ({ page }) => {
+    await connectMock(page);
+    await page.getByRole("button", { name: "执行", exact: true }).click();
+    await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 700, height: 850 });
+    await expect(page.locator(".connection-pill-wrap")).toHaveScreenshot("connection-spectrum-retina-light-700.png");
+    await page.getByRole("button", { name: "切换界面主题" }).click();
+    await expect(page.locator(".connection-pill-wrap")).toHaveScreenshot("connection-spectrum-retina-dark-700.png");
+    await page.locator(".connection-pill input").click();
+    const menu = page.locator(".el-cascader__dropdown:visible");
+    await expect(menu.getByText("本地开发库", { exact: true })).toBeVisible();
+    const bounds = await menu.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(700);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".connection-spectrum__gradient")).toHaveCSS("animation-play-state", "paused");
+  });
 });
 
 test("selects result headers, reorders columns and resizes with the header handle", async ({ page }) => {
@@ -1463,7 +1549,7 @@ test("supports Apple appearance, system theme settings and compact windows", asy
   await page.mouse.move(720, 420);
   await expect(page).toHaveScreenshot("apple-workspace-dark.png");
 
-  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await page.locator('button[aria-label="更多操作"]').click();
   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
   await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
   await expect(page.getByRole("radio", { name: "跟随系统", exact: true })).toBeVisible();
@@ -1598,15 +1684,15 @@ test("supports Apple appearance, system theme settings and compact windows", asy
   await page.locator(".settings-drawer").getByRole("button", { name: "Close this dialog", exact: true }).click();
   await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeHidden();
 
-  await page.getByRole("button", { name: "更多操作", exact: true }).hover();
+  await page.locator('button[aria-label="更多操作"]').hover();
   await expect(page.getByRole("menuitem", { name: "查询历史", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "查询历史", exact: true }).click();
   await expect(page.getByRole("heading", { name: "查询历史", exact: true })).toBeVisible();
-  await expect(page.getByPlaceholder("筛选 SQL 或状态", { exact: true })).toBeVisible();
-  await expect(page).toHaveScreenshot("apple-history-dark.png");
+  await expect(page.getByPlaceholder("搜索 SQL", { exact: true })).toBeVisible();
+  await expect(page).toHaveScreenshot("apple-history-dark.png", { mask: [page.locator(".history-time")] });
   await page.getByRole("button", { name: "Close this dialog", exact: true }).click();
 
-  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await page.locator('button[aria-label="更多操作"]').click();
   await page.getByRole("menuitem", { name: "导入 CSV / TSV", exact: true }).click();
   const csvDialog = page.getByRole("dialog", { name: "导入 CSV / TSV", exact: true });
   await expect(csvDialog).toBeVisible();
@@ -1621,7 +1707,7 @@ test("supports Apple appearance, system theme settings and compact windows", asy
 });
 
 test("applies color scheme drafts to Monaco and result CSS only after saving", async ({ page }) => {
-  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await page.locator('button[aria-label="更多操作"]').click();
   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "设置", exact: true });
   await settings.locator(".el-radio-button").filter({ hasText: "深色" }).click();
@@ -1792,34 +1878,145 @@ for (const timezoneId of ['America/Los_Angeles', 'Asia/Shanghai']) {
   test.describe(`history timezone ${timezoneId}`, () => {
     test.use({ timezoneId });
     test('Beijing time, history filtering, pagination and opening', async ({ page }) => {
+      test.setTimeout(60_000);
       await page.evaluate(async () => {
         const path = '/src/bridge/rpc.ts';
         const { rpc } = await import(/* @vite-ignore */ path);
         const original = rpc.request.bind(rpc);
-        rpc.request = async (type: string, ...args: unknown[]) => type === 'history.list'
-          ? Array.from({ length: 51 }, (_, i) => ({
-            executedAt: '2026-09-05T09:59:19.145408Z', sql: `select ${i + 1} as history_marker`,
-            durationMs: 9, rowCount: 1, status: 'SUCCESS'
-          })) : original(type, ...args);
+        const records = Array.from({ length: 1005 }, (_, i) => ({
+          id: String(i + 1), executedAt: '2026-09-05T09:59:19.145408Z', sql: `select ${i + 1} as history_marker;`,
+          durationMs: 9, rowCount: 1, status: i === 0 ? 'FAILED' : i === 1 ? 'CANCELLED' : 'SUCCESS',
+          errorMessage: i === 0 ? 'syntax error: historical detail' : null,
+          categories: i === 0 ? ['QUERY', 'DATA_CHANGE'] : ['QUERY'], contextSource: 'snapshot',
+          systemId: i === 1004 ? 'old-system' : 'system-demo', systemName: i === 1004 ? '旧系统' : '核心系统',
+          environmentId: i === 1004 ? 'old-env' : 'environment-dev', environmentName: i === 1004 ? 'UAT' : 'DEV',
+          profileId: i === 1004 ? 'removed-profile' : 'c5d49b11-47bc-4c64-a31e-a17633e68a73',
+          profileName: i === 1004 ? '已删除链接' : '本地开发库', providerId: 'mysql', catalog: 'eastwealthcrawler', schema: ''
+        }));
+        rpc.request = async (type: string, body: Record<string, unknown> = {}, ...args: unknown[]) => {
+          if (type === 'history.detail') return records.find(item => item.id === body.id);
+          if (type === 'history.filters') return records;
+          if (type === 'history.search') {
+            const matching = records.filter(item => (!body.keyword || item.sql.includes(String(body.keyword)))
+              && (!body.category || body.category === 'ALL' || (body.category === 'FAILED' ? item.status === 'FAILED' : item.categories.includes(String(body.category))))
+              && (!body.systemId || body.systemId === item.systemId)
+              && (!body.environmentId || body.environmentId === item.environmentId)
+              && (!body.profileId || body.profileId === item.profileId)
+              && (!body.from || Date.parse(item.executedAt) >= Date.parse(String(body.from)))
+              && (!body.to || Date.parse(item.executedAt) < Date.parse(String(body.to))));
+            const start = (Number(body.page) - 1) * Number(body.pageSize);
+            return { items: matching.slice(start, start + Number(body.pageSize)).map(({ sql, errorMessage, ...item }) => ({ ...item, sqlPreview: sql })), total: matching.length };
+          }
+          return original(type, body, ...args);
+        };
       });
       await page.locator('button[aria-label="更多操作"]').click();
       await page.getByRole('menuitem', { name: '查询历史', exact: true }).click();
       const drawer = page.getByRole('dialog', { name: '查询历史', exact: true });
-      await expect(drawer).toContainText('执行时间（北京时间）');
       await expect(drawer.locator('.history-time')).toHaveCount(50);
       await expect(drawer.locator('.history-time').first()).toHaveText('2026-09-05 17:59:19');
+      await expect(drawer).toContainText('共 1005 条');
+      await expect(drawer).toContainText('已取消');
+      await expect(drawer.locator('.el-loading-mask')).toBeHidden();
+      expect(await drawer.locator('.history-toolbar').evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(36);
+      expect(await drawer.locator('.history-table th').evaluateAll(headers => {
+        const backgrounds = headers.map(el => getComputedStyle(el).backgroundColor);
+        return new Set(backgrounds).size === 1 && backgrounds[0] !== 'rgba(0, 0, 0, 0)'
+          && headers.every(el => getComputedStyle(el).position !== 'sticky');
+      })).toBe(true);
+      const initialX = await drawer.locator('.history-table th').first().evaluate(el => el.getBoundingClientRect().x);
+      await drawer.locator('.history-table .el-scrollbar__wrap').evaluate(el => { el.scrollLeft = 350; });
+      await expect.poll(async () => drawer.locator('.history-table th').first().evaluate(el => el.getBoundingClientRect().x)).toBeLessThan(initialX - 300);
+      await drawer.locator('.history-table .el-scrollbar__wrap').evaluate(el => { el.scrollLeft = 0; });
+      await drawer.screenshot({ animations: 'disabled', path: test.info().outputPath('history-list-light.png') });
       expect(await drawer.locator('.history-time').first().evaluate(e => {
         const cell = e.closest('.cell')!;
         return getComputedStyle(e).whiteSpace === 'nowrap' && cell.scrollWidth <= cell.clientWidth;
       })).toBe(true);
       await drawer.locator('.el-pager li').filter({ hasText: /^2$/ }).click();
-      await expect(drawer.locator('.history-time')).toHaveCount(1);
       await expect(drawer).toContainText('select 51 as history_marker');
-      await drawer.getByPlaceholder('筛选 SQL 或状态').fill('select 3 as');
+      await drawer.getByRole('button', { name: '筛选历史时间', exact: true }).click();
+      const timeFilter = page.getByRole('dialog', { name: '筛选时间（北京时间）', exact: true });
+      await timeFilter.getByPlaceholder('开始日期（北京时间）').fill('2026-09-06');
+      await timeFilter.getByPlaceholder('开始日期（北京时间）').press('Enter');
+      await timeFilter.getByPlaceholder('结束日期', { exact: true }).fill('2026-09-06');
+      await timeFilter.getByPlaceholder('结束日期', { exact: true }).press('Enter');
+      await expect(drawer).toContainText('共 1005 条');
+      await timeFilter.getByRole('button', { name: '应用', exact: true }).click();
+      await expect(drawer).toContainText('共 0 条');
+      await drawer.getByRole('button', { name: '重置历史筛选', exact: true }).click();
+      await expect(drawer).toContainText('共 1005 条');
+      await drawer.getByRole('button', { name: '筛选历史归属', exact: true }).click();
+      const contextFilter = page.getByRole('dialog', { name: '筛选归属', exact: true });
+      await contextFilter.getByRole('combobox', { name: '筛选历史系统' }).click();
+      await page.getByRole('option', { name: '旧系统', exact: true }).click();
+      await expect(drawer).toContainText('共 1005 条');
+      await contextFilter.getByRole('combobox', { name: '筛选历史环境' }).click();
+      await page.getByRole('option', { name: 'UAT', exact: true }).click();
+      await contextFilter.getByRole('combobox', { name: '筛选历史链接' }).click();
+      await page.getByRole('option', { name: '已删除链接', exact: true }).click();
+      await contextFilter.getByRole('button', { name: '应用', exact: true }).click();
+      await expect(drawer).toContainText('共 1 条');
+      await expect(drawer).toContainText('select 1005 as history_marker');
+      await drawer.getByRole('button', { name: '重置历史筛选', exact: true }).click();
+      await drawer.getByPlaceholder('搜索 SQL').fill('select 1005 as');
       await expect(drawer.locator('.history-time')).toHaveCount(1);
-      await drawer.getByRole('button', { name: '打开', exact: true }).click();
-      await expect(drawer).toBeHidden();
+      await expect(drawer).toContainText('已删除链接');
+      await drawer.locator('.el-table__row').first().click();
+      let detail = page.getByRole('dialog', { name: '查询历史详情', exact: true });
+      await expect(detail.locator('.history-sql-view .view-lines')).toContainText('select 1005 as history_marker');
+      await detail.getByRole('button', { name: 'Close this dialog', exact: true }).click();
+      await expect(drawer.getByPlaceholder('搜索 SQL')).toHaveValue('select 1005 as');
+      await drawer.getByRole('button', { name: '重置历史筛选', exact: true }).click();
+      await drawer.getByRole('button', { name: '筛选历史类别', exact: true }).click();
+      const categoryFilter = page.getByRole('dialog', { name: '筛选类别', exact: true });
+      await categoryFilter.locator('.el-select').click();
+      await page.getByRole('option', { name: '数据变更', exact: true }).click();
+      await expect(drawer.getByRole('button', { name: '筛选历史类别', exact: true })).toHaveAttribute('aria-pressed', 'false');
+      await categoryFilter.getByRole('button', { name: '应用', exact: true }).click();
+      await expect(drawer.getByRole('button', { name: '筛选历史类别', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(drawer).toContainText('共 1 条');
+      await drawer.locator('.el-table__row').first().click();
+      detail = page.getByRole('dialog', { name: '查询历史详情', exact: true });
+      await expect(detail).toContainText('混合脚本');
+      await expect(detail).toContainText('syntax error: historical detail');
+      await detail.screenshot({ animations: 'disabled', path: test.info().outputPath('history-detail-light.png') });
+      await page.evaluate(async () => { const path = '/src/stores/app.ts'; const { useAppStore } = await import(/* @vite-ignore */ path); useAppStore().setThemePreference('dark'); });
+      await page.setViewportSize({ width: 700, height: 850 });
+      await expect(detail).toBeVisible();
+      expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const footer = await detail.getByRole('button', { name: '载入新查询', exact: true }).boundingBox();
+      expect(footer!.y + footer!.height).toBeLessThanOrEqual(850);
+      await detail.screenshot({ animations: 'disabled', path: test.info().outputPath('history-detail-dark-narrow.png') });
+      await detail.getByRole('button', { name: 'Close this dialog', exact: true }).click();
+      await expect(detail).toBeHidden();
+      await drawer.screenshot({ animations: 'disabled', path: test.info().outputPath('history-list-dark-narrow.png') });
+      if (timezoneId === 'Asia/Shanghai') await expect(drawer).toHaveScreenshot('history-list-dark-narrow.png');
+      expect(await drawer.locator('.history-table th').evaluateAll(headers =>
+        new Set(headers.map(el => getComputedStyle(el).backgroundColor)).size === 1)).toBe(true);
+      await drawer.getByRole('button', { name: '筛选历史时间', exact: true }).click();
+      await timeFilter.getByPlaceholder('开始日期（北京时间）').click();
+      const calendar = timeFilter.locator('.el-picker-panel:visible');
+      await expect(calendar).toBeVisible();
+      const calendarBox = await calendar.boundingBox();
+      expect(calendarBox!.x).toBeGreaterThanOrEqual(0);
+      expect(calendarBox!.x + calendarBox!.width).toBeLessThanOrEqual(700);
+      await timeFilter.getByPlaceholder('开始日期（北京时间）').press('Escape');
+      await expect(timeFilter).toBeHidden(); await expect(drawer).toBeVisible();
+      await drawer.getByRole('button', { name: '筛选历史归属', exact: true }).click();
+      const contextBox = await contextFilter.boundingBox();
+      expect(contextBox!.x).toBeGreaterThanOrEqual(0);
+      expect(contextBox!.x + contextBox!.width).toBeLessThanOrEqual(700);
+      if (timezoneId === 'Asia/Shanghai') await expect(drawer).toHaveScreenshot('history-context-filter-dark-narrow.png');
+      await drawer.getByRole('heading', { name: '查询历史', exact: true }).click();
+      await expect(contextFilter).toBeHidden();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await drawer.locator('.el-table__row').first().click();
+      await expect(detail).toBeVisible();
+      await detail.getByRole('button', { name: '载入新查询', exact: true }).click();
+      await expect(detail).toBeHidden(); await expect(drawer).toBeHidden();
       await expect(page.locator('.monaco-editor .view-lines')).toContainText('history_marker');
+      await expect(page.locator('.connection-pill input')).toHaveValue('DEV / 本地开发库');
     });
   });
 }

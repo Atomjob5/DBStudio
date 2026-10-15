@@ -8,6 +8,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.function.Function;
+import com.dbstudio.spi.SqlDialect;
+import com.dbstudio.desktop.query.HistorySqlSupport;
 import com.dbstudio.desktop.logging.SqlLogSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,21 +22,35 @@ import org.slf4j.LoggerFactory;
 /** 查询历史仓库；SQL 正文仅用于用户历史记录，日志只输出指纹和执行结果统计。 */
 public final class QueryHistoryRepository {
     private static final Logger LOG = LoggerFactory.getLogger(QueryHistoryRepository.class);
+    private static final java.time.format.DateTimeFormatter STORAGE_TIME =
+            new java.time.format.DateTimeFormatterBuilder().appendInstant(9).toFormatter();
     private final Connection connection;
     public QueryHistoryRepository(AppDatabase database) { this.connection = database.connection(); }
 
-    public synchronized void add(QueryHistoryEntry entry) throws SQLException {
+    public synchronized void add(QueryHistoryEntry entry) throws SQLException { add(entry, Collections.<String, String>emptyMap()); }
+
+    private static final String[] CONTEXT_COLUMNS = { "system_id", "system_name", "environment_id", "environment_name",
+            "profile_name", "provider_id", "schema_name", "categories", "context_source" };
+    private static final String[] CONTEXT_KEYS = { "systemId", "systemName", "environmentId", "environmentName",
+            "profileName", "providerId", "schema", "categories", "contextSource" };
+
+    public synchronized void add(QueryHistoryEntry entry, Map<String, String> context) throws SQLException {
         String sql = "INSERT INTO query_history(profile_id, catalog_name, sql_text, executed_at, "
-                + "duration_ms, status, row_count, error_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+                + "duration_ms, status, row_count, error_message, " + String.join(",", CONTEXT_COLUMNS)
+                + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, entry.profileId() == null ? null : entry.profileId().toString());
             statement.setString(2, entry.catalog());
             statement.setString(3, entry.sql());
-            statement.setString(4, entry.executedAt().toString());
+            statement.setString(4, storageTime(entry.executedAt()));
             statement.setLong(5, entry.durationMs());
             statement.setString(6, entry.status());
             statement.setLong(7, entry.rowCount());
             statement.setString(8, entry.errorMessage());
+            for (int i = 0; i < CONTEXT_KEYS.length; i++) {
+                statement.setString(9 + i, context.getOrDefault(CONTEXT_KEYS[i],
+                        "contextSource".equals(CONTEXT_KEYS[i]) ? "unknown" : null));
+            }
             statement.executeUpdate();
         }
         trim(5_000);
@@ -55,6 +76,122 @@ public final class QueryHistoryRepository {
             }
         }
         return entries;
+    }
+
+    /** Classify legacy rows once, without pretending to recover previously discarded statements. */
+    public synchronized void classifyLegacy(Function<String, SqlDialect> dialects) throws SQLException {
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT id, sql_text, provider_id FROM query_history WHERE categories IS NULL");
+             ResultSet rs = statement.executeQuery()) {
+            while (rs.next()) {
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
+                row.put("id", rs.getLong(1)); row.put("sql", rs.getString(2)); row.put("provider", rs.getString(3));
+                rows.add(row);
+            }
+        }
+        try (PreparedStatement update = connection.prepareStatement("UPDATE query_history SET categories=? WHERE id=?")) {
+            for (Map<String, Object> row : rows) {
+                String categories = "OTHER";
+                try { categories = HistorySqlSupport.categories(dialects.apply((String) row.get("provider"))
+                        .split((String) row.get("sql"))); }
+                catch (RuntimeException ignored) { /* Unknown dialects stay searchable under All. */ }
+                update.setString(1, categories); update.setLong(2, (Long) row.get("id")); update.addBatch();
+            }
+            update.executeBatch();
+        }
+    }
+
+    public synchronized Map<String, Object> search(String keyword, String category, Instant from, Instant to,
+            String systemId, String environmentId, String profileId, int page, int pageSize) throws SQLException {
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> values = new ArrayList<Object>();
+        if (keyword != null && !keyword.trim().isEmpty()) {
+            where.append(" AND instr(lower(sql_text), lower(?)) > 0"); values.add(keyword.trim());
+        }
+        if ("FAILED".equals(category)) where.append(" AND status='FAILED'");
+        else if (category != null && !"ALL".equals(category)) {
+            where.append(" AND instr(',' || categories || ',', ?) > 0"); values.add("," + category + ",");
+        }
+        if (from != null) { where.append(" AND executed_at >= ?"); values.add(storageTime(from)); }
+        if (to != null) { where.append(" AND executed_at < ?"); values.add(storageTime(to)); }
+        filter(where, values, "system_id", systemId);
+        filter(where, values, "environment_id", environmentId);
+        filter(where, values, "profile_id", profileId);
+        long total;
+        try (PreparedStatement count = connection.prepareStatement("SELECT COUNT(*) FROM query_history" + where)) {
+            bind(count, values);
+            try (ResultSet rs = count.executeQuery()) { total = rs.next() ? rs.getLong(1) : 0; }
+        }
+        List<Map<String, Object>> items = new ArrayList<Map<String, Object>>();
+        // Fetch only an SQL excerpt for the list; large scripts and errors are loaded by ID.
+        String columns = "id, profile_id, catalog_name, executed_at, duration_ms, status, row_count, "
+                + String.join(",", CONTEXT_COLUMNS) + ", substr(sql_text, 1, 240) AS sql_preview";
+        try (PreparedStatement statement = connection.prepareStatement("SELECT " + columns + " FROM query_history"
+                + where + " ORDER BY id DESC LIMIT ? OFFSET ?")) {
+            bind(statement, values);
+            statement.setInt(values.size() + 1, pageSize);
+            statement.setLong(values.size() + 2, (long) (page - 1) * pageSize);
+            try (ResultSet rs = statement.executeQuery()) { while (rs.next()) items.add(payload(rs, false)); }
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("items", items); result.put("total", total); return result;
+    }
+
+    private static void filter(StringBuilder where, List<Object> values, String column, String value) {
+        if (value == null || value.isEmpty()) return;
+        if ("__unknown__".equals(value)) where.append(" AND (" + column + " IS NULL OR " + column + "='')");
+        else { where.append(" AND " + column + "=?"); values.add(value); }
+    }
+
+    private static void bind(PreparedStatement statement, List<Object> values) throws SQLException {
+        for (int i = 0; i < values.size(); i++) statement.setObject(i + 1, values.get(i));
+    }
+
+    public synchronized Map<String, Object> detail(long id) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT * FROM query_history WHERE id=?")) {
+            statement.setLong(1, id);
+            try (ResultSet rs = statement.executeQuery()) { return rs.next() ? payload(rs, true) : null; }
+        }
+    }
+
+    public synchronized List<Map<String, Object>> filters() throws SQLException {
+        List<Map<String, Object>> items = new ArrayList<Map<String, Object>>();
+        // Return historical paths: the same profile can have belonged to multiple environments.
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT system_id, system_name, environment_id, environment_name, profile_id, profile_name "
+                        + "FROM query_history ORDER BY id DESC"); ResultSet rs = statement.executeQuery()) {
+            java.util.Set<List<String>> seen = new java.util.HashSet<List<String>>();
+            while (rs.next()) {
+                String system = rs.getString(1), environment = rs.getString(3), profile = rs.getString(5);
+                if (!seen.add(Arrays.asList(system, environment, profile))) continue;
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
+                row.put("systemId", system); row.put("systemName", rs.getString(2));
+                row.put("environmentId", environment); row.put("environmentName", rs.getString(4));
+                row.put("profileId", profile); row.put("profileName", rs.getString(6)); items.add(row);
+            }
+        }
+        return items;
+    }
+
+    private static Map<String, Object> payload(ResultSet rs, boolean detail) throws SQLException {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("id", String.valueOf(rs.getLong("id"))); result.put("profileId", rs.getString("profile_id"));
+        result.put("catalog", rs.getString("catalog_name")); result.put("executedAt", rs.getString("executed_at"));
+        result.put("durationMs", rs.getLong("duration_ms")); result.put("status", rs.getString("status"));
+        result.put("rowCount", rs.getLong("row_count"));
+        for (int i = 0; i < CONTEXT_KEYS.length; i++) result.put(CONTEXT_KEYS[i], rs.getString(CONTEXT_COLUMNS[i]));
+        String categories = rs.getString("categories");
+        result.put("categories", Arrays.asList((categories == null ? "OTHER" : categories).split(",")));
+        if (detail) {
+            result.put("sql", rs.getString("sql_text")); result.put("errorMessage", rs.getString("error_message"));
+        } else result.put("sqlPreview", rs.getString("sql_preview"));
+        return result;
+    }
+
+    // Fixed fractional precision makes SQLite text range comparisons exact at date boundaries.
+    static String storageTime(Instant instant) {
+        return STORAGE_TIME.format(instant);
     }
 
     private void trim(int limit) throws SQLException {

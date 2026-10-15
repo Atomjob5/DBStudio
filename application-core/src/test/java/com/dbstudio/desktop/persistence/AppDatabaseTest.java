@@ -43,12 +43,12 @@ class AppDatabaseTest {
     }
 
     @Test
-    void createsVersionFourWorkspaceSchemaAndKeepsRecentFileTableForMigrationCompatibility() throws Exception {
+    void createsVersionFiveWorkspaceSchemaAndKeepsRecentFileTableForMigrationCompatibility() throws Exception {
         try (AppDatabase database = new AppDatabase(directory)) {
             try (Statement statement = database.connection().createStatement();
                  ResultSet result = statement.executeQuery("SELECT MAX(version) FROM schema_version")) {
                 assertTrue(result.next());
-                assertEquals(4, result.getInt(1));
+                assertEquals(5, result.getInt(1));
             }
             try (Statement statement = database.connection().createStatement();
                  ResultSet result = statement.executeQuery(

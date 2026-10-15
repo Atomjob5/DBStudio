@@ -18,6 +18,7 @@ import type {
   CompletionCacheSummary,
   CompletionNamespaceDescriptor,
   SavedProfile,
+  HistoryEntry,
   SqlEditorSelectionAction,
   SqlTransformTarget,
 } from "./types";
@@ -1030,6 +1031,22 @@ describe("App result loading status toolbar", () => {
     expect(settings.minimapEnabled).toBe(false);
   });
 
+  it("persists the column jump pin preference and restores it when saving fails", async () => {
+    const settings = useSettingsStore();
+    expect(settings.columnJumpPanelPinned).toBe(false);
+    const vm = wrapper.vm as unknown as { updateColumnJumpPanelPinned: (value: boolean) => Promise<void> };
+    rpcRequest.mockResolvedValueOnce({});
+    await vm.updateColumnJumpPanelPinned(true);
+    expect(settings.columnJumpPanelPinned).toBe(true);
+    expect(rpcRequest).toHaveBeenLastCalledWith("settings.update", { key: "result.columnJumpPanelPinned", value: "true" });
+    const error = vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    rpcRequest.mockRejectedValueOnce(new Error("保存失败"));
+    await vm.updateColumnJumpPanelPinned(false);
+    expect(settings.columnJumpPanelPinned).toBe(true);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it("applies color schemes immediately and rolls back a failed save", async () => {
     const settings = useSettingsStore();
     const app = useAppStore();
@@ -1707,26 +1724,31 @@ describe("App result loading status toolbar", () => {
     expect(wrapper.find(".connection-indicator").exists()).toBe(false);
     expect(selector.classes()).toContain("connected");
     expect(selector.classes()).not.toContain("stale");
+    expect(selector.find(".connection-spectrum").exists()).toBe(true);
     expect((wrapper.find('.connection-pill input').element as HTMLInputElement).value).toBe("DEV / 业务库");
 
     editors.patch("connected-editor", { connectionState: "suspended" });
     await nextTick();
     expect(selector.classes()).toContain("suspended");
     expect(selector.classes()).not.toContain("connected");
+    expect(selector.find(".connection-spectrum").exists()).toBe(false);
 
     editors.patch("connected-editor", { connection: undefined, connectionState: "unbound" });
     await nextTick();
     expect(selector.classes()).not.toContain("connected");
+    expect(selector.find(".connection-spectrum").exists()).toBe(false);
     expect(selector.classes()).not.toContain("suspended");
 
     editors.patch("connected-editor", { connection: { ...profile, stale: true }, connectionState: "active" });
     await nextTick();
     expect(selector.classes()).toContain("connected");
     expect(selector.classes()).toContain("stale");
+    expect(selector.find(".connection-spectrum").exists()).toBe(false);
 
     editors.patch("connected-editor", { connection: { ...profile, unavailable: true }, connectionState: "active" });
     await nextTick();
     expect(selector.classes()).toContain("stale");
+    expect(selector.find(".connection-spectrum").exists()).toBe(false);
   });
 
   it("首次绑定补载环境快照，同环境标签切换和再次绑定不重复请求", async () => {
@@ -2548,6 +2570,59 @@ describe("App result loading status toolbar", () => {
     expect(metadata.roots).toHaveLength(0);
     expect(metadata.completeCompletion("system-1:environment-dev", "load-refresh", completionSummary("profile-1"))).toBe(false);
   });
+  it("loads historical SQL in a new tab bound to its original profile without execution", async () => {
+    const profile = { ...completionProfile(), settings: { database: "history_db", schema: "" } };
+    useConnectionStore().upsert({ ...profile, id: "current-other-profile" });
+    useEditorStore().patch("bootstrap-editor", { connection: { ...profile, id: "current-other-profile" } });
+    rpcRequest.mockImplementation(async (type: string) => {
+      if (type === "editor.create") return { id: "history-tab", title: "历史查询", connectionState: "unbound" };
+      if (type === "connection.catalog") return { systems: [], environments: [], profiles: [profile] };
+      if (type === "editor.bind") return { connection: profile, connectionState: "ready" };
+      return {};
+    });
+    const entry: HistoryEntry = { id: "1", sql: "select 123", categories: ["QUERY"], contextSource: "snapshot",
+      profileId: profile.id, providerId: "mysql", catalog: "history_db", schema: "", executedAt: "2026-10-14T06:00:00Z",
+      durationMs: 1, rowCount: 1, status: "SUCCESS" };
+    await (wrapper.vm as unknown as { openHistory: (entry: HistoryEntry) => Promise<void> }).openHistory(entry);
+    expect(rpcRequest).toHaveBeenCalledWith("editor.create", {});
+    expect(rpcRequest).toHaveBeenCalledWith("editor.bind", { editorId: "history-tab", profileId: profile.id }, 60_000);
+    expect(useEditorStore().active).toMatchObject({ id: "history-tab", content: entry.sql, connection: { id: profile.id } });
+    expect(rpcRequest.mock.calls.some(([type]) => type === "query.execute")).toBe(false);
+  });
+
+  it.each(["removed", "changed", "legacy"])("keeps SQL unbound when its historical context is %s", async reason => {
+    const profile = { ...completionProfile(), settings: { database: "new_db", schema: "" } };
+    rpcRequest.mockImplementation(async (type: string) => {
+      if (type === "editor.create") return { id: "history-unbound", title: "历史查询", connectionState: "unbound" };
+      if (type === "connection.catalog") return { systems: [], environments: [], profiles: reason === "removed" ? [] : [profile] };
+      return {};
+    });
+    const entry: HistoryEntry = { id: "1", sql: "select 456", categories: ["QUERY"], contextSource: reason === "legacy" ? "reconstructed" : "snapshot",
+      profileId: profile.id, providerId: "mysql", catalog: reason === "legacy" ? "new_db" : "old_db", schema: "",
+      executedAt: "2026-10-14T06:00:00Z", durationMs: 1, rowCount: 1, status: "SUCCESS" };
+    await (wrapper.vm as unknown as { openHistory: (entry: HistoryEntry) => Promise<void> }).openHistory(entry);
+    expect(useEditorStore().active).toMatchObject({ content: entry.sql, connectionState: "unbound" });
+    expect(useEditorStore().active?.connection).toBeUndefined();
+    expect(rpcRequest.mock.calls.some(([type]) => type === "editor.bind" || type === "query.execute")).toBe(false);
+  });
+
+  it("leaves a historical query unbound if the profile changes while binding", async () => {
+    const profile = { ...completionProfile(), settings: { database: "original_db", schema: "" } };
+    rpcRequest.mockImplementation(async (type: string) => {
+      if (type === "editor.create") return { id: "history-race", title: "历史查询", connectionState: "unbound" };
+      if (type === "connection.catalog") return { systems: [], environments: [], profiles: [profile] };
+      if (type === "editor.bind") return { connection: { ...profile, settings: { database: "changed_db" } }, connectionState: "ready" };
+      return {};
+    });
+    const entry: HistoryEntry = { id: "1", sql: "select 789", categories: ["QUERY"], contextSource: "snapshot",
+      profileId: profile.id, providerId: "mysql", catalog: "original_db", schema: "", executedAt: "2026-10-14T06:00:00Z",
+      durationMs: 1, rowCount: 1, status: "SUCCESS" };
+    await (wrapper.vm as unknown as { openHistory: (entry: HistoryEntry) => Promise<void> }).openHistory(entry);
+    expect(rpcRequest).toHaveBeenCalledWith("editor.unbind", { editorId: "history-race" });
+    expect(useEditorStore().active).toMatchObject({ content: entry.sql, connectionState: "unbound" });
+    expect(useEditorStore().active?.connection).toBeUndefined();
+  });
+
 });
 
 function seedEditableResult(withDraft: boolean) {

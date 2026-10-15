@@ -18,6 +18,46 @@ const rows = Array.from({ length: 200 }, (_, row) => ({
 }));
 
 describe("ResultVirtualGrid", () => {
+  it("clears jump feedback after 1.4 seconds and restarts the timer for consecutive jumps", async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(ResultVirtualGrid, { props: { rows, columns, headerHeight: 32,
+      bufferScreens: 1, selectionMode: "cells", selectedRowSources: [] } });
+    try {
+      const viewport = wrapper.get(".result-virtual-grid__viewport").element;
+      Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 200 } });
+      wrapper.vm.scrollToColumn(20);
+      await vi.advanceTimersByTimeAsync(1000);
+      wrapper.vm.scrollToColumn(21);
+      await vi.advanceTimersByTimeAsync(1399);
+      expect(wrapper.get(".result-column-jump-highlight").text()).toBe("column 21");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(wrapper.find(".result-column-jump-highlight").exists()).toBe(false);
+    } finally { wrapper.unmount(); vi.useRealTimers(); }
+  });
+
+  it("centers reordered and resized columns, preserves vertical position and can locate empty-result headers", async () => {
+    const reordered = [columns[3], columns[1], ...columns.slice(4), columns[0], columns[2]]
+      .map((column, visibleIndex) => ({ ...column, visibleIndex, width: visibleIndex === 1 ? 260 : 120 }));
+    const wrapper = mount(ResultVirtualGrid, { props: { rows, columns: reordered, headerHeight: 32,
+      bufferScreens: 1, selectionMode: "cells", selectedRowSources: [], selectedCellKeys: ["0:3"] } });
+    const viewport = wrapper.get(".result-virtual-grid__viewport").element;
+    Object.defineProperties(viewport, { clientWidth: { configurable: true, value: 514 }, clientHeight: { configurable: true, value: 200 } });
+    wrapper.vm.setScrollPosition({ left: 1000, top: 800 });
+    wrapper.vm.scrollToColumn(3);
+    await nextTick();
+    expect(wrapper.vm.getScrollPosition()).toEqual({ left: 320, top: 800 });
+    expect(wrapper.get(".result-column-jump-highlight").text()).toBe(reordered[3].label);
+    expect(wrapper.props("selectedCellKeys")).toEqual(["0:3"]);
+    await wrapper.setProps({ rows: [] });
+    wrapper.vm.scrollToColumn(29);
+    await nextTick();
+    expect(wrapper.vm.getScrollPosition()).toEqual({ left: 3260, top: 0 });
+    expect(wrapper.get(".result-column-jump-highlight").text()).toBe(reordered[29].label);
+    wrapper.vm.scrollToColumn(-1);
+    expect(wrapper.vm.getScrollPosition().left).toBe(3260);
+    wrapper.unmount();
+  });
+
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", class {
       observe(): void {}

@@ -22,6 +22,7 @@ export const useSettingsStore = defineStore("settings", () => {
   const clobMaxCharacters = ref(10_000);
   const maxResultLobBytes = ref(268_435_456);
   const columnLayoutScope = ref<ColumnLayoutScope>("result");
+  const columnJumpPanelPinned = ref(false);
   const copyHeaderOnDoubleClick = ref(true);
   const copySeparator = ref<CopySeparator>("comma");
   const headerSortingEnabled = ref(true);
@@ -67,6 +68,7 @@ export const useSettingsStore = defineStore("settings", () => {
     const lobBytes = Number.parseInt(settings["result.edit.maxLobBytes"] ?? "268435456", 10);
     maxResultLobBytes.value = Number.isFinite(lobBytes) ? lobBytes : 268_435_456;
     columnLayoutScope.value = settings["result.columnLayoutScope"] === "editor" ? "editor" : "result";
+    columnJumpPanelPinned.value = settings["result.columnJumpPanelPinned"] === "true";
     copyHeaderOnDoubleClick.value = settings["result.copyHeaderOnDoubleClick"] !== "false";
     const separator = settings["result.copySeparator"];
     copySeparator.value = separator === "tab" || separator === "semicolon" || separator === "pipe" ? separator : "comma";
@@ -130,7 +132,7 @@ export const useSettingsStore = defineStore("settings", () => {
 
   return { maxResultRows, autoRefreshIntervalSeconds, streamBatchRows, clobMaxCharacters, maxResultLobBytes, columnLayoutScope, copyHeaderOnDoubleClick, copySeparator,
     headerSortingEnabled, headerFilteringEnabled, showColumnRemarksInHeader, zebraStripesEnabled,
-    compareHighlightMode, compareScope, compareCaseSensitive, showSelectedColumnRemarks,
+    compareHighlightMode, compareScope, compareCaseSensitive, showSelectedColumnRemarks, columnJumpPanelPinned,
     scrollOptimizationBufferScreens,
     maxActiveSessions, autoCommit, idleTimeoutMinutes, transactionDisconnectRollbackMinutes,
     completionCandidateLimit, completionPreciseMatchingEnabled, completionSnippets,

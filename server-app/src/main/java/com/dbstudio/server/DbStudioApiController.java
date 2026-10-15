@@ -19,6 +19,7 @@ import com.dbstudio.desktop.persistence.QueryHistoryRepository.QueryHistoryEntry
 import com.dbstudio.desktop.persistence.SettingsRepository;
 import com.dbstudio.desktop.persistence.WorkspaceRepository;
 import com.dbstudio.desktop.query.QueryExecution;
+import com.dbstudio.desktop.query.HistorySqlSupport;
 import com.dbstudio.desktop.query.QueryResultListener;
 import com.dbstudio.desktop.query.QueryRunner;
 import com.dbstudio.desktop.query.QueryRunner.PageResult;
@@ -112,7 +113,7 @@ public final class DbStudioApiController {
             "result.copyHeaderOnDoubleClick", "result.copySeparator",
             "result.headerSortingEnabled", "result.headerFilteringEnabled", "result.showColumnRemarksInHeader",
             "result.zebraStripesEnabled", "result.compareHighlightMode", "result.compareScope",
-            "result.compareCaseSensitive",
+            "result.compareCaseSensitive", "result.columnJumpPanelPinned",
             "result.scrollOptimizationBufferScreens",
             "result.edit.maxLobBytes",
             "statusBar.showSelectedColumnRemarks",
@@ -923,7 +924,7 @@ public final class DbStudioApiController {
                     "statements", Collections.singletonList(ApiPayloads.map("sql", source.text(),
                             "startOffset", source.startOffset(), "endOffset", source.endOffset()))));
         }, listener, (executionId, execution, failure) ->
-                finishExecution(workspace, context, editorId, executionId, execution, failure, false), adapter);
+                finishExecution(workspace, context, editorId, executionId, execution, failure, null, null), adapter);
         return ApiPayloads.map("executionId", id.toString());
     }
 
@@ -947,6 +948,8 @@ public final class DbStudioApiController {
         LOG.info("SQL执行请求开始 workspace={} editor={} statements={} stopOnError={}",
                 workspaceId, editorId, statements.size(), stopOnError);
 
+        final String historySql = submittedHistorySql(body, statements);
+        final Map<String, String> historyContext = historyContext(context, statements);
         final AtomicReference<UUID> executionReference = new AtomicReference<UUID>();
         final QueryResultListener listener = new QueryResultListener() {
             @Override public void resultStarted(int resultIndex, String sql, StatementType type, List<String> columns) {
@@ -1014,7 +1017,7 @@ public final class DbStudioApiController {
                         workspace.removeLargeValueDrafts(editorId);
                     }
                 }, listener,
-                (id, execution, failure) -> finishExecution(workspace, context, editorId, id, execution, failure));
+                (id, execution, failure) -> finishExecution(workspace, context, editorId, id, execution, failure, historySql, historyContext));
         LOG.info("SQL执行任务已创建 workspace={} editor={} execution={}", workspaceId, editorId, executionId);
         return ApiPayloads.map("executionId", executionId.toString());
     }
@@ -1684,6 +1687,45 @@ public final class DbStudioApiController {
         return result;
     }
 
+    private void prepareHistory() throws SQLException {
+        history.classifyLegacy(providerId -> providers.require(providerId == null ? "mysql" : providerId).dialect());
+    }
+
+    @GetMapping("/history/search")
+    public Map<String, Object> searchHistory(@RequestParam(defaultValue = "") String keyword,
+            @RequestParam(defaultValue = "ALL") String category,
+            @RequestParam(defaultValue = "") String from, @RequestParam(defaultValue = "") String to,
+            @RequestParam(defaultValue = "") String systemId, @RequestParam(defaultValue = "") String environmentId,
+            @RequestParam(defaultValue = "") String profileId, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "50") int pageSize) throws SQLException {
+        if (!Arrays.asList("ALL", "QUERY", "DATA_CHANGE", "STRUCTURE_CHANGE", "FAILED").contains(category)
+                || page < 1 || pageSize < 1 || pageSize > 100) {
+            throw new ApiException("INVALID_HISTORY_FILTER", "查询历史筛选条件无效");
+        }
+        Instant start = historyInstant(from), end = historyInstant(to);
+        if (start != null && end != null && !start.isBefore(end)) {
+            throw new ApiException("INVALID_HISTORY_FILTER", "结束时间必须晚于开始时间");
+        }
+        prepareHistory();
+        return history.search(keyword, category, start, end, systemId, environmentId, profileId, page, pageSize);
+    }
+
+    @GetMapping("/history/filters")
+    public List<Map<String, Object>> historyFilters() throws SQLException { return history.filters(); }
+
+    @GetMapping("/history/{id}")
+    public Map<String, Object> historyDetail(@PathVariable long id) throws SQLException {
+        prepareHistory();
+        Map<String, Object> entry = history.detail(id);
+        if (entry == null) throw new ApiException("HISTORY_NOT_FOUND", "历史记录已过期或不存在，请刷新列表");
+        return entry;
+    }
+
+    private static Instant historyInstant(String value) {
+        try { return value == null || value.isEmpty() ? null : Instant.parse(value); }
+        catch (java.time.DateTimeException error) { throw new ApiException("INVALID_HISTORY_FILTER", "查询历史时间范围无效"); }
+    }
+
     @GetMapping("/settings")
     public Map<String, String> getSettings() throws SQLException { return readSettings(); }
 
@@ -1742,6 +1784,7 @@ public final class DbStudioApiController {
         if (("result.headerSortingEnabled".equals(key) || "result.headerFilteringEnabled".equals(key)
                 || "result.showColumnRemarksInHeader".equals(key)
                 || "result.zebraStripesEnabled".equals(key) || "result.compareCaseSensitive".equals(key)
+                || "result.columnJumpPanelPinned".equals(key)
                 || "statusBar.showSelectedColumnRemarks".equals(key))
                 && !Arrays.asList("true", "false").contains(value)) {
             throw new ApiException("INVALID_SETTING", "开关设置无效");
@@ -2304,13 +2347,41 @@ public final class DbStudioApiController {
         return ApiPayloads.map("accepted", true);
     }
 
-    private void finishExecution(Workspace workspace, DatabaseContext context, String editorId, UUID executionId,
-                                 QueryExecution execution, Throwable failure) {
-        finishExecution(workspace, context, editorId, executionId, execution, failure, true);
+    private static String submittedHistorySql(Map<String, Object> body, List<SqlStatement> statements) {
+        String selected = ApiPayloads.text(body, "selectedText");
+        if (!selected.trim().isEmpty()) return selected;
+        if ("script".equals(ApiPayloads.text(body, "scope"))) return ApiPayloads.text(body, "text");
+        return statements.get(0).text();
+    }
+
+    private Map<String, String> historyContext(DatabaseContext context, List<SqlStatement> statements) {
+        Map<String, String> snapshot = new LinkedHashMap<String, String>();
+        snapshot.put("profileName", context.profile().name());
+        snapshot.put("providerId", context.profile().providerId());
+        snapshot.put("schema", context.profile().setting("schema"));
+        snapshot.put("categories", HistorySqlSupport.categories(statements));
+        snapshot.put("contextSource", "snapshot");
+        try {
+            Optional<SavedProfile> profile = profiles.find(context.profile().id());
+            if (profile.isPresent()) {
+                snapshot.put("environmentId", profile.get().environmentId());
+                Optional<EnvironmentEntry> environment = catalog.findEnvironment(profile.get().environmentId());
+                if (environment.isPresent()) {
+                    snapshot.put("environmentName", environment.get().name());
+                    snapshot.put("systemId", environment.get().systemId());
+                    Optional<SystemEntry> system = catalog.findSystem(environment.get().systemId());
+                    if (system.isPresent()) snapshot.put("systemName", system.get().name());
+                }
+            }
+        } catch (SQLException error) {
+            LOG.warn("查询历史上下文读取失败 errorType={}", error.getClass().getSimpleName());
+        }
+        return snapshot;
     }
 
     private void finishExecution(Workspace workspace, DatabaseContext context, String editorId, UUID executionId,
-                                 QueryExecution execution, Throwable failure, boolean recordHistory) {
+                                 QueryExecution execution, Throwable failure, String submittedSql,
+                                 Map<String, String> historyContext) {
         boolean failed = failure != null || (execution != null && execution.failed());
         boolean cancelled = execution != null && execution.cancelled();
         long duration = execution == null ? 0 : execution.duration().toMillis();
@@ -2324,14 +2395,16 @@ public final class DbStudioApiController {
                 execution == null ? 0 : execution.results().size());
         try { workspaceRepository.updateTransactionState(workspace.id(), editorId,
                 editor.transactionDirty() ? "active" : "none"); } catch (SQLException ignored) { }
-        if (!recordHistory) return;
+        if (historyContext == null) return;
         try {
-            String sql = editor.lastSql() == null ? "" : editor.lastSql();
             String error = failure == null ? firstError(execution) : safeMessage(failure);
-            history.add(new QueryHistoryEntry(context.profile().id(), context.profile().setting("database"), sql,
+            history.add(new QueryHistoryEntry(context.profile().id(), ("oracle".equals(context.profile().providerId()) ? context.profile().setting("service") : context.profile().setting("database")), submittedSql,
                     Instant.now(), duration, cancelled ? "CANCELLED" : failed ? "FAILED" : "SUCCESS",
-                    execution == null ? 0 : execution.affectedRows(), error));
-        } catch (Exception ignored) { }
+                    execution == null ? 0 : execution.affectedRows(), error), historyContext);
+            workspace.events().emit("history.changed", ApiPayloads.map("executionId", executionId.toString()));
+        } catch (Exception error) {
+            LOG.warn("查询历史写入失败 execution={} errorType={}", executionId, error.getClass().getSimpleName());
+        }
     }
 
     private static String firstError(QueryExecution execution) {
@@ -2802,6 +2875,7 @@ public final class DbStudioApiController {
             result.put("result.clobMaxCharacters", String.valueOf(QueryRunner.DEFAULT_CLOB_MAX_CHARACTERS));
         }
         if (!result.containsKey("result.columnLayoutScope")) result.put("result.columnLayoutScope", "result");
+        if (!result.containsKey("result.columnJumpPanelPinned")) result.put("result.columnJumpPanelPinned", "false");
         if (!result.containsKey("result.copyHeaderOnDoubleClick")) result.put("result.copyHeaderOnDoubleClick", "true");
         if (!result.containsKey("result.copySeparator")) result.put("result.copySeparator", "comma");
         if (!result.containsKey("result.headerSortingEnabled")) result.put("result.headerSortingEnabled", "true");

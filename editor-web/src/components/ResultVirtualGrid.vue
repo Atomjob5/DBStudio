@@ -10,6 +10,7 @@
         <div class="result-virtual-grid__header-canvas" :style="headerCanvasStyle">
           <div v-for="entry in visibleColumns" :key="entry.slot"
                class="result-virtual-grid__header-cell" role="columnheader"
+               :class="{ 'result-column-jump-highlight': highlightedColumn === entry.column.sourceIndex }"
                :data-grid-column="entry.column.visibleIndex"
                :style="headerCellStyle(entry.index)">
             <span v-if="seeking" class="result-virtual-grid__seek-header" :title="entry.column.label">
@@ -29,7 +30,8 @@
         <div v-for="entry in visibleRows" :key="entry.slot"
              class="result-virtual-grid__row" role="row"
              :class="[{ 'result-row-selected': selectionMode === 'rows' && selectedRowSet.has(entry.row.sourceIndex),
-                        'result-row-striped': zebraStripesEnabled && entry.index % 2 === 1 },
+                        'result-row-striped': zebraStripesEnabled && entry.index % 2 === 1,
+                        'result-field-jump-highlight': highlightedRow === entry.row.sourceIndex },
                        rowClasses?.[entry.row.sourceIndex]]"
              :style="rowStyle(entry.index)">
           <span class="result-row-number result-virtual-grid__gutter"
@@ -125,6 +127,18 @@ const emit = defineEmits<{
 }>();
 
 const viewport = ref<HTMLElement>();
+const highlightedColumn = ref<number>();
+const highlightedRow = ref<number>();
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+function highlightTarget(column?: number, row?: number): void {
+  clearTimeout(highlightTimer);
+  highlightedColumn.value = column;
+  highlightedRow.value = row;
+  highlightTimer = setTimeout(() => {
+    highlightedColumn.value = undefined;
+    highlightedRow.value = undefined;
+  }, 1400);
+}
 const rowRange = ref<VirtualRange>({ start: 0, end: 0 });
 const columnRange = ref<VirtualRange>({ start: 0, end: 0 });
 const rowSlots = ref<RenderSlot[]>([]);
@@ -559,6 +573,26 @@ function scrollCellIntoView(rowIndex: number, columnIndex: number): void {
   setScrollPosition({ left: nextLeft, top: nextTop });
 }
 
+function scrollToColumn(columnIndex: number): void {
+  const element = viewport.value;
+  const column = props.columns[columnIndex];
+  if (!element || !column) return;
+  const availableWidth = Math.max(0, element.clientWidth - GUTTER_WIDTH);
+  const left = metrics.value.offsets[columnIndex]
+    - Math.max(0, (availableWidth - column.width) / 2);
+  setScrollPosition({ left, top: element.scrollTop });
+  highlightTarget(column.sourceIndex);
+}
+
+function scrollToRow(rowIndex: number): void {
+  const element = viewport.value;
+  const row = props.rows[rowIndex];
+  if (!element || !row) return;
+  const top = rowIndex * ROW_HEIGHT - Math.max(0, (element.clientHeight - ROW_HEIGHT) / 2);
+  setScrollPosition({ left: element.scrollLeft, top });
+  highlightTarget(undefined, row.sourceIndex);
+}
+
 function normalizeScrollPosition(): void {
   const element = viewport.value;
   if (!element) return;
@@ -613,16 +647,20 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(highlightTimer);
   resizeObserver?.disconnect();
   if (refreshFrame) cancelFrame(refreshFrame);
   if (settleTimer) window.clearTimeout(settleTimer);
   finishScrollbarDrag();
 });
 
-defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView });
+defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollToColumn, scrollToRow });
 </script>
 
 <style scoped>
+.result-column-jump-highlight::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: color-mix(in srgb, var(--db-accent) 20%, transparent); box-shadow: inset 0 0 0 2px var(--db-accent); z-index: 3; }
+.result-field-jump-highlight { box-shadow: inset 0 0 0 2px var(--db-accent); }
+.result-field-jump-highlight .result-cell { background: color-mix(in srgb, var(--db-accent) 18%, var(--db-result-bg)); }
 .result-virtual-grid {
   position: relative;
   display: flex;

@@ -39,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { getActivePinia } from "pinia";
 import type { QueryColumn, QueryResult } from "../types";
@@ -827,7 +827,25 @@ onBeforeUnmount(() => {
   window.removeEventListener("pointerup", finishColumnSelection); window.removeEventListener("pointermove", resizeMove);
 });
 
+async function scrollToField(sourceIndex: number): Promise<void> {
+  const field = rawFields.value.find(item => item.sourceIndex === sourceIndex);
+  if (!field) return;
+  if (props.headerFilteringEnabled) {
+    const filters = localFilters.value.filter(filter => matchesFilter(field.cells[filter.columnIndex] ?? null,
+      filter, SYNTHETIC_QUERY_COLUMNS[filter.columnIndex]));
+    if (filters.length !== localFilters.value.length) {
+      localFilters.value = filters;
+      if (layoutState.value) columnLayouts.setCustomFilters(layoutState.value.viewKey, filters);
+      emitLayoutDirty();
+    }
+  }
+  await nextTick();
+  const rowIndex = displayFields.value.findIndex(item => item.sourceIndex === sourceIndex);
+  if (rowIndex >= 0) grid.value?.scrollToRow(rowIndex);
+}
+
 defineExpose({
+  scrollToField,
   getCopyText,
   getSelectionState: selectionState,
   clearSelection,

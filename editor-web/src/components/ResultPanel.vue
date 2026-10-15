@@ -89,6 +89,11 @@
               </IconTooltip>
             </div>
           </Transition>
+          <IconTooltip content="跳转列" placement="top">
+            <el-button text class="column-jump-button" :icon="Grid" aria-label="跳转列"
+                       :aria-expanded="columnJumpOpen && canJumpColumn" :type="columnJumpOpen && canJumpColumn ? 'primary' : 'default'"
+                       :disabled="!canJumpColumn" @click="columnJumpOpen = !columnJumpOpen" />
+          </IconTooltip>
           <IconTooltip :content="singleRecordTitle" placement="top">
             <el-button text class="single-record-button" :icon="Postcard"
                        :type="singleRecordMode ? 'primary' : 'default'"
@@ -171,7 +176,8 @@
       <el-alert v-else-if="activeResult?.errorMessage" :title="activeResult.errorMessage" type="error" show-icon :closable="false" />
       <div v-else-if="isPlan && !activeResult?.plan" class="plan-message">{{ execution?.cancelled ? '执行计划已取消' : '未获取到执行计划' }}</div>
       <template v-else-if="isPlan" />
-      <div v-else-if="activeResult?.columns.length" ref="tableHost" class="table-host" tabindex="0"
+      <div v-else-if="activeResult?.columns.length" class="result-content">
+      <div ref="tableHost" class="table-host" tabindex="0"
            @keydown="tableKeydown" @pointermove="autoScrollSelection">
         <Transition name="record-view" @before-leave="deactivateRecordView">
           <div v-if="singleRecordMode && selectedRecordRow" key="detail" class="record-view record-view--detail">
@@ -228,6 +234,12 @@
             </ResultVirtualGrid>
           </div>
         </Transition>
+      </div>
+      <ResultColumnJumpPanel v-if="columnJumpOpen && canJumpColumn" :key="resultKey"
+                             v-model:query="columnJumpQuery" :columns="columnOptions"
+                             :pinned="settings.columnJumpPanelPinned"
+                             @update:pinned="$emit('update-column-jump-panel-pinned', $event)"
+                             @jump="jumpToColumn" @close="columnJumpOpen = false" />
       </div>
       <el-result v-else icon="success" title="语句执行完成" :sub-title="`影响行数：${activeResult?.updateCount ?? 0}`" />
       <ExecutionPlanView v-for="tab in planTabs" :key="tab.key" :plan="tab.result!.plan!"
@@ -305,7 +317,7 @@ import ExecutionPlanToolbar from "./ExecutionPlanToolbar.vue";
 import { ElMessage } from "element-plus";
 import {
   ArrowDown, ArrowLeft, ArrowRight, Check, CircleCheck, CopyDocument, DataAnalysis, Document, Download, EditPen,
-  Minus, Plus, Postcard, RefreshLeft, ScaleToOriginal
+  Grid, Minus, Plus, Postcard, RefreshLeft, ScaleToOriginal
 } from "@element-plus/icons-vue";
 import type { TabsPaneContext } from "element-plus";
 import type { QueryColumn, QueryExecutionState, QueryResult, ResultExportFormat, ResultExportRequest,
@@ -331,6 +343,7 @@ import IconTooltip from "./IconTooltip.vue";
 import ResultDataContextMenu, { type DataMenuCommand } from "./ResultDataContextMenu.vue";
 import ResultSingleRecordView, { type SingleRecordSelectionState } from "./ResultSingleRecordView.vue";
 import ResultVirtualGrid from "./ResultVirtualGrid.vue";
+import ResultColumnJumpPanel from "./ResultColumnJumpPanel.vue";
 import ResultSummaryFooter from "./ResultSummaryFooter.vue";
 import ResultValueDialog from "./ResultValueDialog.vue";
 import ResultValueCompareDialog from "./ResultValueCompareDialog.vue";
@@ -371,6 +384,7 @@ const emit = defineEmits<{
   "update-compare-highlight-mode": [value: ResultCompareHighlightMode];
   "update-compare-scope": [value: ResultCompareScope];
   "update-compare-case-sensitive": [value: boolean];
+  "update-column-jump-panel-pinned": [value: boolean];
 }>();
 const columnLayouts = useColumnLayoutStore();
 const settings = useSettingsStore();
@@ -391,8 +405,10 @@ const virtualGrid = ref<{
   getScrollPosition: () => ResultGridScrollPosition;
   setScrollPosition: (position: ResultGridScrollPosition) => void;
   scrollCellIntoView: (rowIndex: number, columnIndex: number) => void;
+  scrollToColumn: (columnIndex: number) => void;
 }>();
 const singleRecordView = ref<{
+  scrollToField: (sourceIndex: number) => Promise<void>;
   getCopyText: (includeHeaders?: boolean) => string | undefined;
   getSelectionState: () => SingleRecordSelectionState;
   clearSelection: () => void;
@@ -602,6 +618,34 @@ const resultCellStates = computed<Record<string, "pending" | "posted" | "error">
 });
 const headerHeight = computed(() => settings.showColumnRemarksInHeader ? 48 : 32);
 const resultKey = computed(() => `${execution.value?.executionId ?? "result"}:${activeResult.value?.resultIndex ?? 0}`);
+const columnJumpOpen = ref(false);
+const canJumpColumn = computed(() => !!activeResult.value?.columns.length
+  && !isPlan.value && !activeResult.value?.errorMessage && !showExecutionLoading.value);
+const columnJumpQuery = computed({
+  get: () => queries.columnJumpQueries[resultKey.value] ?? "",
+  set: (value: string) => { queries.columnJumpQueries[resultKey.value] = value; }
+});
+watch([resultKey, canJumpColumn], () => {
+  columnJumpOpen.value = canJumpColumn.value && settings.columnJumpPanelPinned;
+}, { immediate: true });
+watch(() => settings.columnJumpPanelPinned, pinned => {
+  if (pinned && canJumpColumn.value) columnJumpOpen.value = true;
+});
+
+async function jumpToColumn(sourceIndex: number): Promise<void> {
+  if (!canJumpColumn.value || !columnOptions.value.some(column => column.index === sourceIndex)) return;
+  const key = resultKey.value;
+  if (!visibleColumnOptions.value.some(column => column.index === sourceIndex)) {
+    selectedColumnIndices.value = [...selectedColumnIndices.value, sourceIndex];
+  }
+  await nextTick();
+  if (key !== resultKey.value || !canJumpColumn.value) return;
+  if (singleRecordMode.value) await singleRecordView.value?.scrollToField(sourceIndex);
+  else {
+    const visibleIndex = visibleColumnOptions.value.findIndex(column => column.index === sourceIndex);
+    if (visibleIndex >= 0) virtualGrid.value?.scrollToColumn(visibleIndex);
+  }
+}
 function fieldVisibilityTemplateKey(currentExecution = execution.value, result = activeResult.value): string | undefined {
   if (settings.columnLayoutScope !== "editor" || currentExecution?.temporary === true
       || result?.sourceStartOffset === undefined) return undefined;
@@ -2628,10 +2672,12 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.result-content { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .table-host {
   position: relative;
   overflow: hidden;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   outline: none;
   font-family: var(--db-result-font-family);

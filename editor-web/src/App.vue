@@ -6,6 +6,8 @@
     <el-header class="app-toolbar glass-surface" height="48px" aria-label="应用工具栏">
       <el-tooltip :content="activeConnectionTooltip" placement="bottom" :disabled="connectionCascaderOpen" :show-after="600">
         <div class="connection-pill-wrap" :class="{ connected: ['ready','active'].includes(editors.active?.connectionState ?? ''), suspended: editors.active?.connectionState === 'suspended', stale: editors.active?.connection?.stale || editors.active?.connection?.unavailable }">
+          <ConnectionSpectrum :enabled="['ready', 'active'].includes(editors.active?.connectionState ?? '')
+            && !editors.active?.connection?.stale && !editors.active?.connection?.unavailable" />
           <el-cascader ref="connectionCascader" class="connection-pill" :model-value="activeConnectionValue"
                        :options="connections.cascaderOptions" :props="connectionCascaderProps"
                        :show-all-levels="false" filterable clearable :disabled="!editors.active || activeDatabaseBusy || app.transportState !== 'ready'"
@@ -237,7 +239,8 @@
                              @selected-status-text="selectedResultStatusText = $event"
                              @update-compare-highlight-mode="updateCompareHighlightMode"
                              @update-compare-scope="updateCompareScope"
-                             @update-compare-case-sensitive="updateCompareCaseSensitive" />
+                             @update-compare-case-sensitive="updateCompareCaseSensitive"
+                             @update-column-jump-panel-pinned="updateColumnJumpPanelPinned" />
               </el-splitter-panel>
             </el-splitter>
           </div>
@@ -264,7 +267,7 @@
   <ConnectionDialog v-model="connectionDialog" :providers="connections.providers" :systems="connections.systems"
                     :environments="connections.environments" :profile="editingProfile" :initial-environment-id="profileEnvironmentId"
                     @saved="profileSaved" />
-  <HistoryDrawer v-model="historyDrawer" @open="openHistory" />
+  <HistoryDrawer v-model="historyDrawer" :load-query="openHistory" />
   <JdbcTaskManagerDrawer v-model="jdbcTaskManagerDrawer" />
   <SettingsDrawer v-model="settingsDrawer" :theme="app.themePreference" :resolved-theme="app.theme" :max-rows="settings.maxResultRows"
                   :stream-batch-rows="settings.streamBatchRows" :clob-max-characters="settings.clobMaxCharacters"
@@ -333,6 +336,7 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus";
+import ConnectionSpectrum from "./components/ConnectionSpectrum.vue";
 import type { CascaderProps } from "element-plus";
 import {
   ArrowDown,
@@ -3038,7 +3042,36 @@ async function openDefinition(node: MetadataNode): Promise<void> {
   const result = await rpc.request<{ definition: string }>("metadata.definition", { ...node, editorId: editors.active.id });
   await newEditor(`${result.definition};\n`, undefined, `${node.name ?? "对象"} 定义`);
 }
-async function openHistory(entry: HistoryEntry): Promise<void> { await newEditor(entry.sql, undefined, "历史查询"); }
+async function openHistory(entry: HistoryEntry): Promise<void> {
+  // Never inherit the currently active connection when restoring historical SQL.
+  const tab = await newEditor(entry.sql, undefined, "历史查询", undefined, false);
+  if (!tab) throw new Error("无法创建查询标签");
+  try {
+    const catalog = await rpc.request<ConnectionCatalog>("connection.catalog");
+    connections.applyCatalog(catalog);
+    const profile = catalog.profiles.find(item => item.id === entry.profileId);
+    const database = profile?.settings[profile.providerId === "oracle" ? "service" : "database"] ?? "";
+    if (!profile || entry.contextSource !== "snapshot" || profile.providerId !== entry.providerId
+        || database !== (entry.catalog ?? "") || (profile.settings.schema ?? "") !== (entry.schema ?? "")) {
+      ElMessage.warning("已载入 SQL，原链接不可用或数据库上下文已变化，请重新选择链接");
+      return;
+    }
+    const bound = await rpc.request<{ connection: EditorConnectionBinding; connectionState: EditorConnectionState }>(
+      "editor.bind", { editorId: tab.id, profileId: profile.id }, 60_000);
+    const boundDatabase = bound.connection.settings[bound.connection.providerId === "oracle" ? "service" : "database"] ?? "";
+    if (bound.connection.providerId !== entry.providerId || boundDatabase !== (entry.catalog ?? "")
+        || (bound.connection.settings.schema ?? "") !== (entry.schema ?? "")) {
+      await rpc.request("editor.unbind", { editorId: tab.id });
+      ElMessage.warning("已载入 SQL，原链接的数据库上下文已变化，请重新选择链接");
+      return;
+    }
+    editors.patch(tab.id, { connection: bound.connection, connectionState: bound.connectionState });
+    scheduleDraft(tab.id);
+    void ensureCompletionForEditor({ ...tab, connection: bound.connection, connectionState: bound.connectionState });
+  } catch {
+    ElMessage.warning("已载入 SQL，原链接暂时无法绑定，请重新选择链接");
+  }
+}
 
 async function updateTheme(theme: ThemePreference): Promise<void> {
   app.setThemePreference(theme);
@@ -3100,6 +3133,11 @@ async function updateColumnLayoutScope(value: ColumnLayoutScope): Promise<void> 
   const previous = settings.columnLayoutScope; settings.columnLayoutScope = value;
   try { await rpc.request("settings.update", { key: "result.columnLayoutScope", value }); }
   catch (error) { settings.columnLayoutScope = previous; reportError(error); }
+}
+async function updateColumnJumpPanelPinned(value: boolean): Promise<void> {
+  const previous = settings.columnJumpPanelPinned; settings.columnJumpPanelPinned = value;
+  try { await rpc.request("settings.update", { key: "result.columnJumpPanelPinned", value: String(value) }); }
+  catch (error) { settings.columnJumpPanelPinned = previous; reportError(error); }
 }
 async function updateCopyHeaderOnDoubleClick(value: boolean): Promise<void> {
   const previous = settings.copyHeaderOnDoubleClick; settings.copyHeaderOnDoubleClick = value;
@@ -3524,56 +3562,6 @@ function message(error: unknown): string { return error instanceof Error ? error
       0 0 0 1px var(--db-spectrum-separator),
       0 1px 2px var(--db-spectrum-shadow);
   }
-  .connection-pill-wrap.connected:not(.stale)::before {
-    content: "";
-    position: absolute;
-    z-index: 2;
-    inset: 0;
-    padding: var(--db-spectrum-edge-width);
-    border-radius: inherit;
-    pointer-events: none;
-    opacity: var(--db-spectrum-opacity);
-    background: var(--db-spectrum-gradient);
-    background-size: 220% 100%;
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    animation: connection-spectrum 5.6s linear infinite;
-  }
-  .connection-pill-wrap.connected:not(.stale)::after {
-    content: var(--db-spectrum-inner-content);
-    position: absolute;
-    z-index: 0;
-    inset: 1px;
-    padding: 1px;
-    border-radius: 9px;
-    pointer-events: none;
-    opacity: var(--db-spectrum-inner-opacity);
-    filter: blur(0.8px);
-    background: var(--db-spectrum-inner-gradient);
-    background-size: 220% 100%;
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    animation: connection-spectrum 5.6s linear infinite;
-  }
-  .connection-pill-wrap.connected:not(.stale):hover::before { opacity: 1; }
-  .connection-pill-wrap.connected:not(.stale):hover::after { opacity: 0.82; }
-  .connection-pill-wrap.connected:not(.stale):focus-within::before {
-    opacity: 0.38;
-    animation-play-state: paused;
-  }
-  .connection-pill-wrap.connected:not(.stale):focus-within::after {
-    opacity: 0.22;
-    animation-play-state: paused;
-  }
-}
-
-@keyframes connection-spectrum {
-  0%, 100% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -3796,11 +3784,6 @@ function message(error: unknown): string { return error instanceof Error ? error
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .connection-pill-wrap.connected:not(.stale)::before,
-  .connection-pill-wrap.connected:not(.stale)::after {
-    animation: none !important;
-    background-position: 50% 50%;
-  }
   .transaction-actions-enter-active,
   .transaction-actions-leave-active { animation: none; transition: opacity 100ms linear; }
   .transaction-actions-enter-from,

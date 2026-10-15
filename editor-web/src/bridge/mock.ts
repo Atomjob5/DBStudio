@@ -1,4 +1,6 @@
 import type { MockRequestHandler } from "./rpc";
+import type { HistoryEntry, HistoryCategory } from "../types";
+import { historyContextId } from "../history";
 import { DEFAULT_SHORTCUT_BINDINGS, serializeShortcutBindings } from "../shortcuts";
 import { DEFAULT_COLOR_SCHEMES, serializeColorSchemeSettings } from "../appearance";
 
@@ -33,6 +35,19 @@ const systems = [{ id: "system-demo", name: "核心系统", revision: "1" }];
 const environments = [{ id: "environment-dev", systemId: "system-demo", name: "DEV", revision: "1" }];
 const profiles = [{ id: "c5d49b11-47bc-4c64-a31e-a17633e68a73", providerId: "mysql", name: "本地开发库", environmentId: "environment-dev", revision: "1",
   settings: { host: "127.0.0.1", port: "3306", database: "eastwealthcrawler", username: "root", timeoutSeconds: "10" }, rememberPassword: true }];
+const mockHistory: HistoryEntry[] = [];
+let historySequence = 0;
+function mockHistoryCategories(sql: string): HistoryCategory[] {
+  const result = new Set<HistoryCategory>();
+  for (const statement of sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ").split(";")) {
+    if (!statement.trim()) continue;
+    const word = statement.trim().split(/\s+/)[0].toUpperCase();
+    result.add(["INSERT", "REPLACE", "UPDATE", "DELETE", "MERGE"].includes(word) ? "DATA_CHANGE"
+      : ["CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME"].includes(word) ? "STRUCTURE_CHANGE"
+      : ["SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "WITH"].includes(word) ? "QUERY" : "OTHER");
+  }
+  return [...result];
+}
 let editorSequence = 0;
 const editorProfiles = new Map<string, string>();
 const transactionDirtyEditors = new Set<string>();
@@ -54,6 +69,7 @@ const mockSettings: Record<string, string> = {
   "result.streamBatchRows": "100",
   "result.clobMaxCharacters": "10000",
   "result.columnLayoutScope": "result",
+  "result.columnJumpPanelPinned": "false",
   "result.copyHeaderOnDoubleClick": "true",
   "result.copySeparator": "comma",
   "result.headerSortingEnabled": "true",
@@ -287,7 +303,25 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
       { type: "complete", characters: ddl.length, bytes: new TextEncoder().encode(ddl).length }] };
   }
   if (type === "metadata.generateQuery") return { sql: `SELECT * FROM \`${payload.name}\` LIMIT 1000;` };
-  if (type === "history.list") return [];
+  if (type === "history.list") return mockHistory.slice(0, Number(payload.limit ?? 200));
+  if (type === "history.detail") {
+    const entry = mockHistory.find(item => item.id === String(payload.id));
+    if (!entry) throw new Error("历史记录已过期或不存在，请刷新列表");
+    return entry;
+  }
+  if (type === "history.filters") return mockHistory.map(({ systemId, systemName, environmentId, environmentName, profileId, profileName }) =>
+    ({ systemId, systemName, environmentId, environmentName, profileId, profileName }));
+  if (type === "history.search") {
+    const matching = mockHistory.filter(entry => (!payload.keyword || entry.sql.toLowerCase().includes(String(payload.keyword).toLowerCase()))
+      && (!payload.category || payload.category === "ALL" || (payload.category === "FAILED" ? entry.status === "FAILED" : entry.categories.includes(payload.category as HistoryCategory)))
+      && (!payload.from || Date.parse(entry.executedAt) >= Date.parse(String(payload.from)))
+      && (!payload.to || Date.parse(entry.executedAt) < Date.parse(String(payload.to)))
+      && ["systemId", "environmentId", "profileId"].every(key => !payload[key]
+        || historyContextId(entry[key as "systemId" | "environmentId" | "profileId"]) === payload[key]));
+    const size = Number(payload.pageSize ?? 50), offset = (Number(payload.page ?? 1) - 1) * size;
+    return { items: matching.slice(offset, offset + size).map(({ sql, errorMessage: _error, ...entry }) =>
+      ({ ...entry, sqlPreview: sql.slice(0, 240) })), total: matching.length };
+  }
   if (type === "query.explain") {
     const editorId = String(payload.editorId), executionId = crypto.randomUUID();
     const sql = String(payload.selectedText || payload.text || "SELECT * FROM sample");
@@ -329,6 +363,15 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
     history.splice(10); mockJdbcExecutions.set(String(jdbc.slotId), history);
     jdbc.historyCount = history.length; jdbc.lastExecutionAt = history[0].startedAt;
     emit("jdbc.connections.changed", { updatedAt: Date.now() });
+    const executedProfile = profiles.find(item => item.id === editorProfiles.get(editorId)) ?? profiles[0];
+    const executedEnvironment = environments.find(item => item.id === executedProfile.environmentId);
+    const executedSystem = systems.find(item => item.id === executedEnvironment?.systemId);
+    const submittedSql = String(payload.selectedText || payload.text || "");
+    const historySnapshot = { id: String(++historySequence), profileId: executedProfile.id,
+      profileName: executedProfile.name, providerId: executedProfile.providerId, catalog: executedProfile.settings.database,
+      schema: (executedProfile.settings as Record<string, string>).schema ?? "", systemId: executedSystem?.id,
+      systemName: executedSystem?.name, environmentId: executedEnvironment?.id, environmentName: executedEnvironment?.name,
+      contextSource: "snapshot" as const, sql: submittedSql, categories: mockHistoryCategories(submittedSql) };
     const sqlText = String(payload.text ?? "");
     const delayedExecution = /\bnotify_delay\b/i.test(sqlText);
     const wideResult = sqlText.includes("wide_result");
@@ -380,6 +423,10 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
       emit("query.resultComplete", { editorId, executionId, resultIndex: 0, durationMs: 38, truncated: true });
       emit("query.executionComplete", { editorId, executionId, cancelled: false, failed: false, durationMs: 38,
         transactionDirty: transactionDirtyEditors.has(editorId), resultChangesDirty: false });
+      mockHistory.unshift({ ...historySnapshot, executedAt: new Date().toISOString(), durationMs: 38,
+        rowCount: rows.length, status: "SUCCESS" });
+      mockHistory.splice(5000);
+      emit("history.changed", { executionId });
       const recorded = history.find((item) => item.executionId === executionId);
       if (recorded) { recorded.status = "success"; recorded.completedAt = Date.now(); recorded.durationMs = 38; }
       jdbc!.state = editableForUpdate ? "transaction" : "idle";

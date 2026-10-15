@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { shallowRef } from "vue";
+import { ref, shallowRef } from "vue";
 import type { QueryExecutionState, QueryResult } from "../types";
 import { ResultRowsSnapshot, rowsView, snapshotFor, viewFor } from "../resultRows";
 
@@ -8,6 +8,12 @@ export const useQueryStore = defineStore("query", () => {
   // batch-level result replacement while each append shares complete chunks.
   const executions = shallowRef<Record<string, QueryExecutionState>>({});
   const retained = shallowRef<Record<string, QueryExecutionState[]>>({});
+  const columnJumpQueries = ref<Record<string, string>>({});
+  function clearColumnJumpQueries(executionId: string): void {
+    for (const key of Object.keys(columnJumpQueries.value)) {
+      if (key.startsWith(`${executionId}:`)) delete columnJumpQueries.value[key];
+    }
+  }
 
   function executionList(editorId: string): QueryExecutionState[] {
     const current = executions.value[editorId];
@@ -24,6 +30,7 @@ export const useQueryStore = defineStore("query", () => {
                  displayType: "data" | "execution-plan" = "data"): void {
     if (executions.value[editorId]?.executionId === executionId) return;
     const previous = executionList(editorId);
+    if (presentation === "replace") previous.forEach(item => clearColumnJumpQueries(item.executionId));
     retained.value = { ...retained.value, [editorId]: presentation === "append" ? previous : [] };
     executions.value = { ...executions.value, [editorId]: {
       executionId, editorId, results: [], busy: true, cancelled: false, failed: false, durationMs: 0,
@@ -181,6 +188,7 @@ export const useQueryStore = defineStore("query", () => {
   }
 
   function clearEditor(editorId: string): void {
+    executionList(editorId).forEach(item => clearColumnJumpQueries(item.executionId));
     const { [editorId]: _removed, ...remaining } = executions.value;
     executions.value = remaining;
     const { [editorId]: _retained, ...remainingRetained } = retained.value;
@@ -207,6 +215,7 @@ export const useQueryStore = defineStore("query", () => {
   }
 
   function removeExecution(editorId: string, executionId: string): void {
+    clearColumnJumpQueries(executionId);
     const current = executions.value[editorId];
     if (current?.executionId === executionId) {
       const previous = retained.value[editorId] ?? [];
@@ -221,8 +230,8 @@ export const useQueryStore = defineStore("query", () => {
       .filter((item) => item.executionId !== executionId) };
   }
 
-  function clear(): void { executions.value = {}; retained.value = {}; }
-  return { executions, start, addResult, appendRows, completeResult, updateCells, appendDraftRow,
+  function clear(): void { executions.value = {}; retained.value = {}; columnJumpQueries.value = {}; }
+  return { executions, columnJumpQueries, start, addResult, appendRows, completeResult, updateCells, appendDraftRow,
     removeRowById, applyResultPatches, replaceResultSnapshot, applyColumnRemarks,
     complete, markHistorical, clearEditor, clear, execution, executionList, removeExecution };
 });

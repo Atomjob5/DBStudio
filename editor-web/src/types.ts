@@ -713,15 +713,32 @@ export interface QueryExecutionSource {
   endOffset: number;
 }
 
-export interface HistoryEntry {
+export type HistoryCategory = "QUERY" | "DATA_CHANGE" | "STRUCTURE_CHANGE" | "OTHER";
+export type HistoryQuickFilter = "ALL" | "FAILED" | Exclude<HistoryCategory, "OTHER">;
+export interface HistoryContext {
+  systemId?: string | null;
+  systemName?: string | null;
+  environmentId?: string | null;
+  environmentName?: string | null;
+  profileId?: string | null;
+  profileName?: string | null;
+}
+export interface HistoryEntry extends HistoryContext {
+  id: string;
   sql: string;
-  catalog?: string;
+  catalog?: string | null;
+  schema?: string | null;
+  providerId?: string | null;
+  contextSource: "snapshot" | "reconstructed" | "unknown";
+  categories: HistoryCategory[];
   executedAt: string;
   durationMs: number;
   status: string;
   rowCount: number;
-  errorMessage?: string;
+  errorMessage?: string | null;
 }
+export type HistorySummary = Omit<HistoryEntry, "sql" | "errorMessage"> & { sqlPreview: string };
+export interface HistoryPage { items: HistorySummary[]; total: number; }
 
 export interface CsvPreview {
   uploadId: string;

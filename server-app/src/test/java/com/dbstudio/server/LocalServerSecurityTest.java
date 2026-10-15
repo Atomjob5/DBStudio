@@ -217,6 +217,7 @@ class LocalServerSecurityTest {
                 new HttpEntity<String>(headers), String.class);
         assertEquals(HttpStatus.OK, defaults.getStatusCode());
         assertTrue(defaults.getBody().contains("\"result.columnLayoutScope\":\"result\""));
+        assertTrue(defaults.getBody().contains("\"result.columnJumpPanelPinned\":\"false\""));
         assertTrue(defaults.getBody().contains("\"result.clobMaxCharacters\":\"10000\""));
         assertTrue(defaults.getBody().contains("\"result.autoRefreshIntervalSeconds\":\"10\""));
         assertTrue(defaults.getBody().contains("\"editor.dangerousStatementWarningEnabled\":\"true\""));
@@ -285,7 +286,7 @@ class LocalServerSecurityTest {
         }
 
         for (String key : Arrays.asList("result.headerSortingEnabled", "result.headerFilteringEnabled",
-                "result.showColumnRemarksInHeader", "result.zebraStripesEnabled", "result.compareCaseSensitive",
+                "result.showColumnRemarksInHeader", "result.zebraStripesEnabled", "result.compareCaseSensitive", "result.columnJumpPanelPinned",
                 "statusBar.showSelectedColumnRemarks", "editor.minimapEnabled", "editor.wordWrapEnabled", "editor.rainbowBracketsEnabled",
                 "editor.sqlDiagnosticsEnabled", "editor.dangerousStatementWarningEnabled", "editor.continueOnError")) {
             setting.put("key", key);
@@ -298,6 +299,13 @@ class LocalServerSecurityTest {
             assertEquals(HttpStatus.BAD_REQUEST, invalidToggle.getStatusCode());
             assertTrue(invalidToggle.getBody().contains("INVALID_SETTING"));
         }
+        setting.put("key", "result.columnJumpPanelPinned");
+        setting.put("value", "true");
+        assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
+                new HttpEntity<Map<String, String>>(setting, headers), String.class).getStatusCode());
+        assertTrue(http.exchange(url("/api/v1/settings"), HttpMethod.GET,
+                new HttpEntity<String>(headers), String.class).getBody()
+                .contains("\"result.columnJumpPanelPinned\":\"true\""));
         setting.put("key", "editor.rainbowBracketsEnabled");
         setting.put("value", "true");
         assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,

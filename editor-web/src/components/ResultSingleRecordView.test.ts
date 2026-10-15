@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { nextTick } from "vue";
 import { mount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
+import { createPinia, setActivePinia } from "pinia";
+import { useColumnLayoutStore } from "../stores/columnLayout";
 import type { ColumnOption } from "../columnFilter";
 import ResultSingleRecordView from "./ResultSingleRecordView.vue";
 
@@ -16,6 +18,35 @@ describe("ResultSingleRecordView", () => {
       table: "CUSTOMERS", typeName: "VARCHAR2", jdbcType: 12, quotedLabel: '"NAME"'
     }
   ];
+
+  it("reveals a filtered field in sorted order without changing the record or selected cells", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const layouts = useColumnLayoutStore();
+    layouts.setCustomSort("single-record:jump:0", { columnIndex: 0, direction: "desc" });
+    layouts.setCustomFilters("single-record:jump:0", [
+      { columnIndex: 0, operator: "contains", value: "NAME" },
+      { columnIndex: 2, operator: "contains", value: "客户" }
+    ]);
+    const wrapper = mount(ResultSingleRecordView, {
+      props: { columns, executionId: "jump", row: { sourceIndex: 7, cells: ["1001", "Alice"] },
+        initialSelection: { mode: "cells", fields: [1] } }, global: { plugins: [pinia, ElementPlus] }
+    });
+    const grid = wrapper.findComponent({ name: "ResultVirtualGrid" });
+    const viewport = grid.get(".result-virtual-grid__viewport").element;
+    Object.defineProperties(viewport, { clientWidth: { value: 500 }, clientHeight: { value: 32 } });
+    expect(grid.props("rows").map((row: { sourceIndex: number }) => row.sourceIndex)).toEqual([1]);
+    const selection = wrapper.vm.getSelectionState();
+    await wrapper.vm.scrollToField(0);
+    await nextTick();
+    expect(grid.props("rows").map((row: { sourceIndex: number }) => row.sourceIndex)).toEqual([1, 0]);
+    expect(layouts.customFilters("single-record:jump:0")).toEqual([{ columnIndex: 2, operator: "contains", value: "客户" }]);
+    expect(layouts.customSort("single-record:jump:0")).toEqual({ columnIndex: 0, direction: "desc" });
+    expect(wrapper.vm.getSelectionState()).toEqual(selection);
+    expect(wrapper.props("row").sourceIndex).toBe(7);
+    expect(grid.get(".result-field-jump-highlight").text()).toContain("ID");
+    wrapper.unmount();
+  });
 
   it("transposes one result row into a virtual field grid", async () => {
     const wrapper = mount(ResultSingleRecordView, {

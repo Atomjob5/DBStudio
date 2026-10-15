@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class AppDatabase implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(AppDatabase.class);
-    private static final int SCHEMA_VERSION = 4;
+    private static final int SCHEMA_VERSION = 5;
     private final Connection connection;
 
     public AppDatabase(Path dataDirectory) throws SQLException, IOException {
@@ -50,6 +50,7 @@ public final class AppDatabase implements AutoCloseable {
         if (version == 1) { LOG.info("执行SQLite迁移 V2"); migrateToV2(); recordVersion(2); version = 2; }
         if (version == 2) { LOG.info("执行SQLite迁移 V3"); migrateToV3(); recordVersion(3); version = 3; }
         if (version == 3) { LOG.info("执行SQLite迁移 V4"); migrateToV4(); recordVersion(4); version = 4; }
+        if (version == 4) { LOG.info("执行SQLite迁移 V5"); migrateToV5(); version = 5; }
         if (version > SCHEMA_VERSION) {
             throw new SQLException("Local database schema is newer than this application: " + version);
         }
@@ -180,6 +181,44 @@ public final class AppDatabase implements AutoCloseable {
         } finally {
             connection.setAutoCommit(previousAutoCommit);
         }
+    }
+
+    private void migrateToV5() throws SQLException {
+        boolean autoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        try (Statement statement = connection.createStatement()) {
+            for (String column : new String[] { "system_id", "system_name", "environment_id", "environment_name",
+                    "profile_name", "provider_id", "schema_name", "categories" }) {
+                statement.execute("ALTER TABLE query_history ADD COLUMN " + column + " TEXT");
+            }
+            statement.execute("ALTER TABLE query_history ADD COLUMN context_source TEXT NOT NULL DEFAULT 'unknown'");
+            // Old records only contain the profile ID. Preserve this distinction from execution-time snapshots.
+            statement.execute("UPDATE query_history SET profile_name=(SELECT name FROM connection_profile p WHERE p.id=profile_id), "
+                    + "provider_id=(SELECT provider_id FROM connection_profile p WHERE p.id=profile_id), "
+                    + "environment_id=(SELECT environment_id FROM connection_profile p WHERE p.id=profile_id), "
+                    + "schema_name=(SELECT json_extract(settings_json, '$.schema') FROM connection_profile p WHERE p.id=profile_id), "
+                    + "context_source='reconstructed' WHERE EXISTS (SELECT 1 FROM connection_profile p WHERE p.id=profile_id)");
+            statement.execute("UPDATE query_history SET environment_name=(SELECT name FROM connection_environment e WHERE e.id=environment_id), "
+                    + "system_id=(SELECT system_id FROM connection_environment e WHERE e.id=environment_id)");
+            statement.execute("UPDATE query_history SET system_name=(SELECT name FROM connection_system s WHERE s.id=system_id)");
+            statement.execute("CREATE INDEX idx_query_history_context ON query_history(system_id, environment_id, profile_id, id DESC)");
+            java.util.Map<Long, String> times = new java.util.LinkedHashMap<Long, String>();
+            try (ResultSet rows = statement.executeQuery("SELECT id, executed_at FROM query_history")) {
+                while (rows.next()) times.put(rows.getLong(1), rows.getString(2));
+            }
+            try (java.sql.PreparedStatement update = connection.prepareStatement("UPDATE query_history SET executed_at=? WHERE id=?")) {
+                for (java.util.Map.Entry<Long, String> time : times.entrySet()) {
+                    update.setString(1, QueryHistoryRepository.storageTime(Instant.parse(time.getValue())));
+                    update.setLong(2, time.getKey()); update.addBatch();
+                }
+                update.executeBatch();
+            }
+            recordVersion(5);
+            connection.commit();
+        } catch (SQLException | RuntimeException exception) {
+            connection.rollback();
+            throw exception;
+        } finally { connection.setAutoCommit(autoCommit); }
     }
 
     private void recordVersion(int version) throws SQLException {

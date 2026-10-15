@@ -415,7 +415,7 @@ export class RpcClient {
   }
 
   private route(type: string, body: Record<string, unknown>): { path: string; method: string; body?: unknown } {
-    if (!this.workspaceId && !["settings.get", "settings.update", "history.list"].includes(type)) {
+    if (!this.workspaceId && !["settings.get", "settings.update", "history.list", "history.search", "history.detail", "history.filters"].includes(type)) {
       throw new Error("尚未选择工作空间");
     }
     const ws = `/api/v1/workspaces/${this.workspaceId}`;
@@ -495,6 +495,15 @@ export class RpcClient {
       case "sql.compact": return { path: `${ws}/sql/compact`, method: "POST", body };
       case "sql.diagnostics": return { path: `${ws}/sql/diagnostics`, method: "POST", body };
       case "sql.complete": return { path: `${ws}/sql/completions?prefix=${encodeURIComponent(String(body.prefix ?? ""))}&editorId=${editorId}`, method: "GET" };
+      case "history.search": {
+        const params = new URLSearchParams();
+        for (const key of ["keyword", "category", "from", "to", "systemId", "environmentId", "profileId", "page", "pageSize"]) {
+          if (body[key] != null && body[key] !== "") params.set(key, String(body[key]));
+        }
+        return { path: `/api/v1/history/search?${params}`, method: "GET" };
+      }
+      case "history.detail": return { path: `/api/v1/history/${encodeURIComponent(String(body.id))}`, method: "GET" };
+      case "history.filters": return { path: "/api/v1/history/filters", method: "GET" };
       case "history.list": return { path: `/api/v1/history?limit=${encodeURIComponent(String(body.limit ?? 200))}`, method: "GET" };
       case "settings.get": return { path: "/api/v1/settings", method: "GET" };
       case "settings.update": return { path: "/api/v1/settings", method: "PUT", body };
