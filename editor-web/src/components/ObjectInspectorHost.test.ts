@@ -84,6 +84,12 @@ describe("ObjectInspectorHost visual controls", () => {
     await flushPromises();
 
     expect(document.body.querySelectorAll(".icon-button")).toHaveLength(3);
+    expect(document.body.querySelector('button[aria-label="窗口透明度"] svg')?.getAttribute("data-icon")).toBe("window-opacity");
+    const pin = document.body.querySelector<HTMLButtonElement>('button[aria-label="钉住窗口"]')!;
+    expect(pin.querySelector("svg")?.getAttribute("data-icon")).toBe("pin");
+    pin.click();
+    await nextTick();
+    expect(document.body.querySelector('button[aria-label="取消钉住"] svg')?.getAttribute("data-icon")).toBe("unpin");
     expect(document.body.querySelector(".inspector-titlebar")).not.toBeNull();
     expect(document.body.querySelector(".inspector-tabs")).not.toBeNull();
     expect(document.body.querySelector(".object-inspector")).not.toBeNull();

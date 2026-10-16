@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" title="批量导入数据库链接" width="min(1320px, 96vw)"
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" title="批量导入数据库链接" width="min(1320px, 96vw)"
              class="connection-import-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy"
              @update:model-value="$emit('update:modelValue', $event)" @closed="reset">
     <el-steps :active="step" finish-status="success" align-center class="import-steps">
@@ -13,7 +13,7 @@
         <span class="heading-icon"><el-icon><Document /></el-icon></span>
         <div><strong>使用 DBStudio Excel 模板</strong>
           <span>文件只在本机处理，不包含或保存数据库密码</span></div>
-        <el-button :icon="Download" round :loading="templateDownloading" @click="downloadTemplate">下载导入模板</el-button>
+        <el-button :icon="DownloadTemplateIcon" round :loading="templateDownloading" @click="downloadTemplate">下载导入模板</el-button>
       </div>
       <el-upload v-if="!selectedFile" class="workbook-drop" drag action="#" accept=".xlsx"
                  :auto-upload="false" :show-file-list="false" :on-change="selectFile">
@@ -48,11 +48,11 @@
       </div>
       <section class="import-card confirm-step">
         <header class="confirm-toolbar">
-          <el-input v-model="filterText" :prefix-icon="Search" clearable placeholder="筛选系统、环境、链接或错误"
+          <el-input :clear-icon="ClearIcon" v-model="filterText" :prefix-icon="Search" clearable placeholder="筛选系统、环境、链接或错误"
                     aria-label="筛选待导入链接" />
           <span class="toolbar-spacer" />
           <span v-if="batchTesting" class="test-progress">正在测试 {{ testedCount }} / {{ testableCount }}</span>
-          <el-button :icon="Connection" :loading="batchTesting" :disabled="!testableCount || committing"
+          <el-button :icon="TestConnectionIcon" :loading="batchTesting" :disabled="!testableCount || committing"
                      @click="testAll">批量测试连通性</el-button>
         </header>
         <el-table :data="filteredRows" height="440" size="small" row-key="rowId" class="compact-import-table"
@@ -71,9 +71,11 @@
           <el-table-column label="密码" width="214">
             <template #default="{ row }"><div class="password-cell">
               <el-input v-model="row.password" type="password" show-password size="small"
-                        autocomplete="new-password"
-                        :placeholder="passwordPlaceholder(row)" aria-label="导入链接密码"
-                        @input="credentialChanged(row)" />
+                autocomplete="new-password"
+                :placeholder="passwordPlaceholder(row)" aria-label="导入链接密码"
+                @input="credentialChanged(row)">
+                <template #password-icon="{ visible }"><HidePasswordIcon v-if="visible" /><ShowPasswordIcon v-else /></template>
+              </el-input>
               <el-checkbox v-model="row.rememberPassword" size="small"
                            @change="credentialChanged(row)">记住</el-checkbox>
             </div></template>
@@ -107,12 +109,12 @@
           <el-table-column label="操作" width="108" fixed="right" align="center">
             <template #default="{ row }">
               <div class="row-actions">
-                <IconTooltip content="编辑导入信息"><el-button text :icon="EditPen" aria-label="编辑导入信息"
+                <IconTooltip content="编辑导入信息"><el-button text :icon="EditConnectionIcon" aria-label="编辑导入信息"
                   :disabled="busy" @click="editRow(row)" /></IconTooltip>
-                <IconTooltip content="测试连通性"><el-button text :icon="Connection" aria-label="测试单个链接"
+                <IconTooltip content="测试连通性"><el-button text :icon="TestConnectionIcon" aria-label="测试单个链接"
                   :loading="row.testStatus === 'testing'" :disabled="busy || row.errors.length > 0"
                   @click="testRow(row)" /></IconTooltip>
-                <IconTooltip content="从导入列表移除"><el-button text type="danger" :icon="Delete"
+                <IconTooltip content="从导入列表移除"><el-button text type="danger" :icon="DeleteItemIcon"
                   aria-label="删除待导入链接" :disabled="busy" @click="removeRow(row)" /></IconTooltip>
               </div>
             </template>
@@ -154,12 +156,12 @@
           <el-form-item label="环境"><el-input v-model="editForm.environmentName" maxlength="64" /></el-form-item>
           <el-form-item label="链接名称"><el-input v-model="editForm.name" maxlength="128" /></el-form-item>
           <el-form-item label="数据库类型">
-            <el-select v-model="editForm.providerId" style="width:100%" @change="editProviderChanged">
+            <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="editForm.providerId" style="width:100%" @change="editProviderChanged">
               <el-option v-for="provider in providers" :key="provider.id" :label="provider.displayName" :value="provider.id" />
             </el-select>
           </el-form-item>
           <el-form-item v-for="field in editableFields" :key="field.key" :label="field.label" :required="field.required">
-            <el-select v-if="field.type === 'SELECT'" v-model="editForm.settings[field.key]" style="width:100%">
+            <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-if="field.type === 'SELECT'" v-model="editForm.settings[field.key]" style="width:100%">
               <el-option v-for="option in field.options ?? []" :key="option.value" :label="option.label" :value="option.value" />
             </el-select>
             <el-switch v-else-if="field.type === 'BOOLEAN'" :model-value="editForm.settings[field.key] === 'true'"
@@ -169,8 +171,10 @@
           </el-form-item>
           <el-form-item class="span-two" label="密码">
             <el-input v-model="editForm.password" type="password" show-password
-                      autocomplete="new-password"
-                      :placeholder="passwordPlaceholder(editForm)" />
+              autocomplete="new-password"
+              :placeholder="passwordPlaceholder(editForm)">
+              <template #password-icon="{ visible }"><HidePasswordIcon v-if="visible" /><ShowPasswordIcon v-else /></template>
+            </el-input>
           </el-form-item>
           <el-form-item class="span-two">
             <el-checkbox v-model="editForm.rememberPassword">使用系统密钥库记住密码</el-checkbox>
@@ -184,13 +188,14 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ChevronDownIcon, ClearIcon, CloseIcon, DeleteItemIcon, DownloadTemplateIcon, EditConnectionIcon,
+  HidePasswordIcon, ShowPasswordIcon, TestConnectionIcon
+} from "../icons";
 import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import type { UploadFile } from "element-plus";
-import {
-  CircleCheck, CircleCheckFilled, Connection, Delete, Document, Download, EditPen, Search,
-  UploadFilled, WarningFilled
-} from "@element-plus/icons-vue";
+import { CircleCheck, CircleCheckFilled, Document, Search, UploadFilled, WarningFilled } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
 import IconTooltip from "./IconTooltip.vue";
 import type {
@@ -365,7 +370,7 @@ async function commitImport(): Promise<void> {
   if (!rows.value.length || summary.value.invalid) return;
   if (rows.value.some((row) => row.testStatus !== "success")) {
     try {
-      await ElMessageBox.confirm("部分链接未测试或测试失败，仍要继续导入吗？", "确认导入", {
+      await ElMessageBox.confirm("部分链接未测试或测试失败，仍要继续导入吗？", "确认导入", { closeIcon: CloseIcon,
         type: "warning", confirmButtonText: "继续导入", cancelButtonText: "返回检查"
       });
     } catch { return; }

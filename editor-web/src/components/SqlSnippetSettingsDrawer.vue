@@ -44,7 +44,7 @@
     <template v-else>
       <div class="snippet-drawer-toolbar">
         <p>提示词忽略大小写且不能重复，SQL片段在所有编辑标签中生效。</p>
-        <el-button type="primary" size="small" :icon="Plus"
+        <el-button type="primary" size="small" :icon="AddSnippetIcon"
                    :disabled="saving || snippets.length >= MAX_SQL_SNIPPETS" @click="startCreate">
           新增片段
         </el-button>
@@ -77,8 +77,10 @@
 </template>
 
 <script setup lang="ts">
+import {
+  AddSnippetIcon
+} from "../icons";
 import { computed, ref, watch } from "vue";
-import { Plus } from "@element-plus/icons-vue";
 import type { SqlCompletionSnippet } from "../types";
 import {
   formatSqlSnippetSyntaxError,

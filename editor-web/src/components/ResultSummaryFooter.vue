@@ -3,11 +3,14 @@
     <span>合计</span>
     <strong>{{ total }}</strong>
     <small>{{ count }} 个有效值</small>
-    <button type="button" aria-label="关闭合计" title="关闭合计" @click="$emit('close')">×</button>
+    <button type="button" aria-label="关闭合计" title="关闭合计" @click="$emit('close')"><CloseIcon :size="14" /></button>
   </div>
 </template>
 
 <script setup lang="ts">
+import {
+  CloseIcon
+} from "../icons";
 defineProps<{ total: string; count: number }>();
 defineEmits<{ close: [] }>();
 </script>

@@ -6,14 +6,14 @@
         <span>{{ connectionName ?? "当前连接" }}</span>
       </div>
       <IconTooltip :content="shortcutTooltip('刷新对象树', 'workspace.refreshObjects', settings.shortcuts)">
-        <el-button text circle :icon="Refresh" size="small" aria-label="刷新对象树"
+        <el-button text circle :icon="RefreshIcon" size="small" aria-label="刷新对象树"
                    :loading="completionLoading" @click="refresh" />
       </IconTooltip>
     </header>
     <div class="tree-search">
-      <el-input v-model="filterText" :prefix-icon="Search" clearable size="small" placeholder="筛选已加载对象" aria-label="筛选数据库对象" />
+      <el-input :clear-icon="ClearIcon" v-model="filterText" :prefix-icon="Search" clearable size="small" placeholder="筛选已加载对象" aria-label="筛选数据库对象" />
     </div>
-    <el-tree :key="treeKey" ref="treeRef" class="object-tree" node-key="id" lazy :load="loadNode" :props="treeProps"
+    <el-tree :icon="ChevronRightIcon" :key="treeKey" ref="treeRef" class="object-tree" node-key="id" lazy :load="loadNode" :props="treeProps"
              :filter-node-method="filterNode" highlight-current :expand-on-click-node="false" @node-dblclick="doubleClick">
       <template #default="{ data }">
         <el-dropdown trigger="contextmenu" @command="(command: string) => onCommand(command, data)">
@@ -36,8 +36,11 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ChevronRightIcon, ClearIcon, RefreshIcon
+} from "../icons";
 import { ref, watch } from "vue";
-import { Coin, Collection, Document, Folder, FolderOpened, Grid, Refresh, Search, Tickets } from "@element-plus/icons-vue";
+import { Coin, Collection, Document, Folder, FolderOpened, Grid, Search, Tickets } from "@element-plus/icons-vue";
 import type { ElTree, LoadFunction, TreeNodeData } from "element-plus";
 import { rpc } from "../bridge/rpc";
 import { TREE_ROOT_KEY, useMetadataStore } from "../stores/metadata";

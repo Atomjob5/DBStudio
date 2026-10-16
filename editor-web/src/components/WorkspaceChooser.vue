@@ -5,7 +5,7 @@
       <header class="workspace-hero">
         <span class="app-mark"><img src="/assets/branding/dbstudio-workspace-line-128.png" alt="DBStudio" /></span>
         <div><p>DBStudio</p><h1>选择工作空间</h1><span>每个空间独立保存SQL标签与数据库会话。</span></div>
-        <el-button type="primary" round :icon="Plus" @click="openCreate">新建空间</el-button>
+        <el-button type="primary" round :icon="NewWorkspaceIcon" @click="openCreate">新建空间</el-button>
       </header>
       <el-scrollbar class="workspace-list" v-loading="loading">
         <el-empty v-if="!workspaces.length && !loading" description="还没有工作空间">
@@ -14,7 +14,7 @@
         <article v-for="workspace in workspaces" :key="workspace.id" class="workspace-card"
                  :class="{ occupied: workspace.state === 'in-use' }">
           <button class="workspace-open" :disabled="workspace.state === 'in-use'" @click="$emit('open', workspace)">
-            <span class="workspace-icon"><FolderOpened /></span>
+            <span class="workspace-icon"><WorkspaceIcon /></span>
             <span class="workspace-copy"><strong>{{ workspace.name }}</strong>
               <small>{{ workspace.lastOpenedAt ? `上次打开 ${formatTime(workspace.lastOpenedAt)}` : "尚未打开" }}</small>
             </span>
@@ -22,23 +22,23 @@
               <el-tag v-if="workspace.state === 'in-use'" size="small" type="info" effect="light">已在其他窗口打开</el-tag>
               <el-tag v-else-if="workspace.recoveryState === 'transaction-protected'" size="small" type="warning" effect="light">事务可恢复</el-tag>
               <el-tag v-else-if="workspace.recoveryState !== 'none'" size="small" type="warning" effect="light">有待恢复内容</el-tag>
-              <span v-else class="open-arrow">›</span>
+              <span v-else class="open-arrow"><ChevronRightIcon /></span>
             </span>
           </button>
           <el-dropdown trigger="click" @command="(command: string) => manage(command, workspace)">
             <IconTooltip content="管理工作空间" placement="bottom">
-              <el-button text circle :icon="MoreFilled" aria-label="管理工作空间" />
+              <el-button text circle :icon="MoreIcon" aria-label="管理工作空间" />
             </IconTooltip>
             <template #dropdown><el-dropdown-menu>
-              <el-dropdown-item command="rename" :icon="EditPen">重命名</el-dropdown-item>
-              <el-dropdown-item command="delete" :icon="Delete" divided :disabled="workspace.state === 'in-use'">删除</el-dropdown-item>
+              <el-dropdown-item command="rename" :icon="RenameIcon">重命名</el-dropdown-item>
+              <el-dropdown-item command="delete" :icon="DeleteItemIcon" divided :disabled="workspace.state === 'in-use'">删除</el-dropdown-item>
             </el-dropdown-menu></template>
           </el-dropdown>
         </article>
       </el-scrollbar>
-      <footer><span>本机工作空间</span><el-button text :icon="Refresh" @click="$emit('refresh')">刷新</el-button></footer>
+      <footer><span>本机工作空间</span><el-button text :icon="RefreshIcon" @click="$emit('refresh')">刷新</el-button></footer>
     </section>
-    <el-dialog v-model="dialogVisible" :title="dialogMode === 'create' ? '新建工作空间' : '重命名工作空间'"
+    <el-dialog :close-icon="CloseIcon" v-model="dialogVisible" :title="dialogMode === 'create' ? '新建工作空间' : '重命名工作空间'"
                width="420px" append-to-body @closed="name = ''">
       <el-form @submit.prevent="submit"><el-form-item label="名称">
         <el-input ref="nameInput" v-model="name" maxlength="80" show-word-limit placeholder="例如：订单系统开发" @keyup.enter="submit" />
@@ -51,8 +51,11 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ChevronRightIcon, CloseIcon, DeleteItemIcon, MoreIcon, NewWorkspaceIcon, RefreshIcon, RenameIcon,
+  WorkspaceIcon
+} from "../icons";
 import { nextTick, ref } from "vue";
-import { Delete, EditPen, FolderOpened, MoreFilled, Plus, Refresh } from "@element-plus/icons-vue";
 import type { WorkspaceSummary } from "../types";
 import IconTooltip from "./IconTooltip.vue";
 import WorkspaceAurora from "./WorkspaceAurora.vue";
@@ -93,7 +96,7 @@ function formatTime(value: string): string {
 .workspace-open { display:flex; min-width:0; flex:1; align-items:center; gap:13px; padding:12px; border:0; color:inherit; text-align:left; background:transparent; cursor:pointer; }.workspace-open:disabled{cursor:not-allowed;opacity:.62}
 .workspace-icon { display:grid; width:34px; height:34px; flex:none; place-items:center; border-radius:9px;
   color:var(--db-accent); background:color-mix(in srgb,var(--db-accent) 11%,transparent); }
-.workspace-icon svg { width:18px; }
+.workspace-icon svg { width:18px; height:18px; }
 .workspace-copy{display:flex;min-width:0;flex:1;flex-direction:column;gap:3px}.workspace-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}.workspace-copy small{color:var(--db-muted);font-size:11px}.workspace-flags{flex:none}.open-arrow{color:var(--db-muted);font-size:24px}
 footer{display:flex;align-items:center;justify-content:space-between;padding:10px 24px;border-top:1px solid var(--db-border-soft);color:var(--db-muted);font-size:11px}
 @media(max-width:640px){.workspace-chooser{padding:0}.workspace-window{height:100vh;border:0;border-radius:0}.workspace-hero{grid-template-columns:60px 1fr}.workspace-hero>.el-button{grid-column:1/-1}.workspace-flags{display:none}}

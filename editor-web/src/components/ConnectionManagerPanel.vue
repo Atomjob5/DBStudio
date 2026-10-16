@@ -4,7 +4,7 @@
       <div class="manager-actions">
         <el-dropdown trigger="click" @command="managerCommand">
           <IconTooltip content="新增或批量管理数据库链接" placement="bottom">
-            <el-button text circle :icon="Plus" size="small" aria-label="新增或批量管理数据库链接"
+            <el-button text circle :icon="ManageConnectionsIcon" size="small" aria-label="新增或批量管理数据库链接"
                        :loading="exporting" />
           </IconTooltip>
           <template #dropdown><el-dropdown-menu>
@@ -20,9 +20,9 @@
         </el-dropdown>
       </div>
     </header>
-    <div class="manager-search"><el-input v-model="filterText" :prefix-icon="Search" clearable size="small"
+    <div class="manager-search"><el-input :clear-icon="ClearIcon" v-model="filterText" :prefix-icon="Search" clearable size="small"
       placeholder="筛选系统、环境或链接" aria-label="筛选数据库链接" /></div>
-    <el-tree ref="treeRef" class="connection-tree" node-key="key" :data="treeData" :props="treeProps"
+    <el-tree :icon="ChevronRightIcon" ref="treeRef" class="connection-tree" node-key="key" :data="treeData" :props="treeProps"
              accordion highlight-current :draggable="!exportSelecting" :show-checkbox="exportSelecting"
              :allow-drag="allowDrag" :allow-drop="allowDrop"
              :filter-node-method="filterNode" @current-change="selectNode" @node-drop="moveProfile"
@@ -46,7 +46,7 @@
     <div v-if="exportSelecting" class="export-selection-bar">
       <span>已选择 <strong>{{ selectedExportIds.length }}</strong> 个链接</span>
       <div><el-button size="small" text :disabled="exporting" @click="cancelExportSelection">取消</el-button>
-        <el-button size="small" type="primary" :icon="Download" :loading="exporting"
+        <el-button size="small" type="primary" :icon="ExportConnectionsIcon" :loading="exporting"
                    :disabled="!selectedExportIds.length" @click="exportSelected">导出选中</el-button></div>
     </div>
     <el-empty v-if="!systems.length" class="manager-empty" description="先新增一个系统，再配置环境和数据库链接" :image-size="36">
@@ -58,9 +58,12 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ChevronRightIcon, ClearIcon, CloseIcon, ExportConnectionsIcon, ManageConnectionsIcon
+} from "../icons";
 import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Coin, Connection, Download, Folder, Plus, Search } from "@element-plus/icons-vue";
+import { Coin, Connection, Folder, Search } from "@element-plus/icons-vue";
 import type { AllowDragFunction, AllowDropFunction, ElTree } from "element-plus";
 import { rpc } from "../bridge/rpc";
 import IconTooltip from "./IconTooltip.vue";
@@ -146,7 +149,7 @@ async function nodeCommand(command:string,node:CatalogNode):Promise<void>{
   if(command==="rename"){const name=await promptName(`重命名${node.kind==="system"?"系统":"环境"}`,node.label,node.label);if(!name)return;
     return run(node.kind==="system"?"connection.system.update":"connection.environment.update",{id:node.id,name});}
   if(command==="delete"){try{await ElMessageBox.confirm(`删除“${node.label}”后将从连接目录隐藏，已有编辑会话不受影响。`,`删除${node.kind==="system"?"系统":node.kind==="environment"?"环境":"链接"}`,
-      {type:"warning",confirmButtonText:"删除",cancelButtonText:"取消"});}catch{return;}
+      { closeIcon: CloseIcon,type:"warning",confirmButtonText:"删除",cancelButtonText:"取消"});}catch{return;}
     return run(node.kind==="system"?"connection.system.delete":node.kind==="environment"?"connection.environment.delete":"connection.profile.delete",{id:node.id});}
 }
 async function cloneProfile(profile:SavedProfile):Promise<void>{
@@ -163,7 +166,7 @@ async function cloneProfile(profile:SavedProfile):Promise<void>{
   }catch(error){ElMessage.error(error instanceof Error?error.message:String(error));}
   finally{cloningProfileId.value="";}
 }
-async function promptName(title:string,placeholder:string,value=""):Promise<string|undefined>{try{const result=await ElMessageBox.prompt(placeholder,title,{inputValue:value,inputValidator:(raw)=>Boolean(raw.trim())||"名称不能为空",confirmButtonText:"确定",cancelButtonText:"取消"});return result.value.trim();}catch{return undefined;}}
+async function promptName(title:string,placeholder:string,value=""):Promise<string|undefined>{try{const result=await ElMessageBox.prompt(placeholder,title,{ closeIcon: CloseIcon,inputValue:value,inputValidator:(raw)=>Boolean(raw.trim())||"名称不能为空",confirmButtonText:"确定",cancelButtonText:"取消"});return result.value.trim();}catch{return undefined;}}
 async function run(type:string,payload:Record<string,unknown>):Promise<void>{try{await rpc.request(type,payload);emit("changed");ElMessage.success("连接目录已更新");}catch(error){ElMessage.error(error instanceof Error?error.message:String(error));}}
 </script>
 

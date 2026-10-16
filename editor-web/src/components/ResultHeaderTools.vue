@@ -8,20 +8,20 @@
                 :width="250" popper-class="result-filter-popover">
       <template #reference>
         <IconTooltip :content="`筛选 ${column.label}`" placement="top" :disabled="visible">
-          <el-button text circle size="small" :class="{ active: !!filter }" :icon="Filter"
+          <el-button text circle size="small" :class="{ active: !!filter }" :icon="FilterIcon"
                      :aria-label="`筛选 ${column.label}`" />
         </IconTooltip>
       </template>
       <div class="result-filter-editor" @keydown.capture="filterEditorKeydown">
         <strong>筛选 {{ column.label }}</strong>
-        <el-select v-model="operator" size="small" aria-label="筛选条件" :teleported="false">
+        <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="operator" size="small" aria-label="筛选条件" :teleported="false">
           <el-option v-for="option in operatorOptions" :key="option.value" :label="option.label" :value="option.value" />
         </el-select>
-        <el-select v-if="category === 'boolean' && needsValue" v-model="value" size="small" aria-label="筛选值"
+        <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-if="category === 'boolean' && needsValue" v-model="value" size="small" aria-label="筛选值"
                    :teleported="false">
           <el-option label="TRUE" value="true" /><el-option label="FALSE" value="false" />
         </el-select>
-        <el-input v-else-if="needsValue" v-model="value" size="small" clearable aria-label="筛选值"
+        <el-input :clear-icon="ClearIcon" v-else-if="needsValue" v-model="value" size="small" clearable aria-label="筛选值"
                   :placeholder="category === 'number' ? '输入数字' : category === 'date' ? '输入日期或时间' : '输入文本'"
                   @keyup.enter="apply" />
         <footer><el-button size="small" :disabled="!filter" @click="clear">清除</el-button>
@@ -33,8 +33,10 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ChevronDownIcon, ClearIcon, FilterIcon, SortAscendingIcon, SortDescendingIcon, SortNoneIcon
+} from "../icons";
 import { computed, ref, watch } from "vue";
-import { Filter, Sort, SortDown, SortUp } from "@element-plus/icons-vue";
 import type { QueryColumn } from "../types";
 import { filterCategory, type FilterOperator, type ResultFilter, type ResultSort } from "../resultGrid";
 import IconTooltip from "./IconTooltip.vue";
@@ -45,7 +47,7 @@ const emit = defineEmits<{ sort: []; apply: [filter: ResultFilter]; clear: [] }>
 const visible = ref(false); const operator = ref<FilterOperator>("contains"); const value = ref("");
 const category = computed(() => filterCategory(props.column));
 const needsValue = computed(() => operator.value !== "null" && operator.value !== "not-null");
-const sortIcon = computed(() => props.sort?.direction === "asc" ? SortUp : props.sort?.direction === "desc" ? SortDown : Sort);
+const sortIcon = computed(() => props.sort?.direction === "asc" ? SortAscendingIcon : props.sort?.direction === "desc" ? SortDescendingIcon : SortNoneIcon);
 const sortTitle = computed(() => props.sort?.direction === "asc" ? `按 ${props.column.label} 降序`
   : props.sort?.direction === "desc" ? `取消 ${props.column.label} 排序` : `按 ${props.column.label} 升序`);
 const operatorOptions = computed(() => {

@@ -8,7 +8,7 @@
         <div class="connection-pill-wrap" :class="{ connected: ['ready','active'].includes(editors.active?.connectionState ?? ''), suspended: editors.active?.connectionState === 'suspended', stale: editors.active?.connection?.stale || editors.active?.connection?.unavailable }">
           <ConnectionSpectrum :enabled="['ready', 'active'].includes(editors.active?.connectionState ?? '')
             && !editors.active?.connection?.stale && !editors.active?.connection?.unavailable" />
-          <el-cascader ref="connectionCascader" class="connection-pill" :model-value="activeConnectionValue"
+          <el-cascader :clear-icon="ClearIcon" ref="connectionCascader" class="connection-pill" :model-value="activeConnectionValue"
                        :options="connections.cascaderOptions" :props="connectionCascaderProps"
                        :show-all-levels="false" filterable clearable :disabled="!editors.active || activeDatabaseBusy || app.transportState !== 'ready'"
                        :placeholder="activeConnectionDisplay" aria-label="当前编辑标签的数据库链接"
@@ -22,14 +22,14 @@
 
       <div class="toolbar-cluster file-actions" aria-label="文件操作">
         <IconTooltip :content="actionTooltip('新建查询', 'file.newQuery')" placement="bottom">
-          <el-button text :icon="Plus" aria-label="新建查询" @click="newEditor()" />
+          <el-button text :icon="NewQueryIcon" aria-label="新建查询" @click="newEditor()" />
         </IconTooltip>
         <IconTooltip :content="actionTooltip('打开 SQL', 'file.openSql')" placement="bottom">
-          <el-button text :icon="FolderOpened" aria-label="打开 SQL 文件" @click="openFile" />
+          <el-button text :icon="OpenSqlIcon" aria-label="打开 SQL 文件" @click="openFile" />
         </IconTooltip>
         <el-dropdown trigger="click" @command="openRecent">
           <IconTooltip content="最近打开的 SQL 文件" placement="bottom">
-            <el-button text :icon="ArrowDown" aria-label="最近打开的 SQL 文件" />
+            <el-button text :icon="ChevronDownIcon" aria-label="最近打开的 SQL 文件" />
           </IconTooltip>
           <template #dropdown>
             <el-dropdown-menu>
@@ -39,54 +39,54 @@
           </template>
         </el-dropdown>
         <IconTooltip :content="actionTooltip('保存', 'file.saveSql')" placement="bottom">
-          <el-button text :icon="DocumentChecked" aria-label="保存 SQL" :disabled="!editors.active" @click="saveActive(false)" />
+          <el-button text :icon="SaveSqlIcon" aria-label="保存 SQL" :disabled="!editors.active" @click="saveActive(false)" />
         </IconTooltip>
       </div>
 
       <div class="toolbar-cluster editor-actions" aria-label="SQL 编辑操作">
         <IconTooltip :content="actionTooltip('格式化 SQL', 'editor.format')" placement="bottom">
-          <el-button text :icon="MagicStick" aria-label="格式化 SQL" :disabled="!canTransformSql"
+          <el-button text :icon="FormatSqlIcon" aria-label="格式化 SQL" :disabled="!canTransformSql"
                      @click="requestSqlTransform('format')" />
         </IconTooltip>
         <IconTooltip :content="actionTooltip('压缩 SQL', 'editor.compact')" placement="bottom">
-          <el-button text :icon="Fold" aria-label="压缩 SQL" :disabled="!canTransformSql"
+          <el-button text :icon="CompactSqlIcon" aria-label="压缩 SQL" :disabled="!canTransformSql"
                      @click="requestSqlTransform('compact')" />
         </IconTooltip>
         <el-divider direction="vertical" />
         <IconTooltip :content="actionTooltip('转换大写', 'editor.uppercase')" placement="bottom">
-          <el-button text :icon="Top" aria-label="转换大写" :disabled="!canEditSelection"
+          <el-button text :icon="SqlUppercaseIcon" aria-label="转换大写" :disabled="!canEditSelection"
                      @click="runEditorSelectionAction('uppercase')" />
         </IconTooltip>
         <IconTooltip :content="actionTooltip('转换小写', 'editor.lowercase')" placement="bottom">
-          <el-button text :icon="Bottom" aria-label="转换小写" :disabled="!canEditSelection"
+          <el-button text :icon="SqlLowercaseIcon" aria-label="转换小写" :disabled="!canEditSelection"
                      @click="runEditorSelectionAction('lowercase')" />
         </IconTooltip>
         <IconTooltip :content="actionTooltip('转换为in语句', 'editor.toInClause')" placement="bottom">
-          <el-button text :icon="List" aria-label="转换为in语句" :disabled="!canEditSelection"
+          <el-button text :icon="SqlInIcon" aria-label="转换为in语句" :disabled="!canEditSelection"
                      @click="runEditorSelectionAction('toInClause')" />
         </IconTooltip>
         <el-divider direction="vertical" />
         <IconTooltip :content="actionTooltip('单行注释', 'editor.toggleLineComment')" placement="bottom">
-          <el-button text :icon="ChatDotSquare" aria-label="单行注释" :disabled="!canEditSelection"
+          <el-button text :icon="LineCommentIcon" aria-label="单行注释" :disabled="!canEditSelection"
                      @click="runEditorSelectionAction('lineComment')" />
         </IconTooltip>
         <IconTooltip :content="actionTooltip('全部注释', 'editor.toggleBlockComment')" placement="bottom">
-          <el-button text :icon="ChatLineSquare" aria-label="全部注释" :disabled="!canEditSelection"
+          <el-button text :icon="BlockCommentIcon" aria-label="全部注释" :disabled="!canEditSelection"
                      @click="runEditorSelectionAction('blockComment')" />
         </IconTooltip>
       </div>
 
       <el-tooltip v-if="activeExecutionRunning" :content="cancelExecutionTooltip" placement="bottom">
-        <el-button class="execute-control cancel-execution-control" type="warning" :icon="Close"
+        <el-button class="execute-control cancel-execution-control" type="warning" :icon="StopExecutionIcon"
                    aria-label="取消执行" :loading="activeCancellationPhase === 'cancelling'"
                    :disabled="!canCancelExecution" @click="cancelActive">
           {{ activeCancellationPhase === "cancelling" ? "正在取消…" : "取消执行" }}
         </el-button>
       </el-tooltip>
       <el-tooltip v-else :content="actionTooltip('执行当前语句', 'query.executeCurrent')" placement="bottom">
-        <el-dropdown class="execute-control" split-button type="primary" :icon="VideoPlay" :disabled="!canExecute"
+        <el-dropdown class="execute-control" split-button type="primary" :disabled="!canExecute"
                      @click="triggerEditorExecution('current')" @command="executeCommand">
-          执行
+          <el-icon class="execute-start-icon"><ExecuteSqlIcon /></el-icon><span>执行</span>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="current"><span>执行当前语句</span><kbd v-if="settings.shortcuts['query.executeCurrent']">{{ displayShortcut(settings.shortcuts["query.executeCurrent"]) }}</kbd></el-dropdown-item>
@@ -99,46 +99,48 @@
       </el-tooltip>
 
       <Transition name="transaction-actions">
-        <el-button-group v-if="hasActiveTransaction" class="query-actions" aria-label="事务操作">
-          <IconTooltip :content="actionTooltip('提交事务', 'transaction.commit')" placement="bottom">
-            <el-button type="success" :icon="Select" aria-label="提交事务"
-                       :loading="editors.active?.transactionOperation === 'committing'"
-                       :disabled="!canOperateTransaction" @click="commitActive" />
-          </IconTooltip>
-          <IconTooltip :content="actionTooltip('回滚事务', 'transaction.rollback')" placement="bottom">
-            <el-button type="danger" :icon="RefreshLeft" aria-label="回滚事务"
-                       :loading="editors.active?.transactionOperation === 'rolling-back'"
-                       :disabled="!canOperateTransaction" @click="rollbackActive" />
-          </IconTooltip>
-        </el-button-group>
+        <div v-if="hasActiveTransaction" class="transaction-actions-shell">
+          <div class="query-actions" role="group" aria-label="事务操作">
+            <IconTooltip :content="actionTooltip('提交事务', 'transaction.commit')" placement="bottom">
+              <el-button type="success" :icon="CommitTransactionIcon" aria-label="提交事务"
+                         :loading="editors.active?.transactionOperation === 'committing'"
+                         :disabled="!canOperateTransaction" @click="commitActive" />
+            </IconTooltip>
+            <IconTooltip :content="actionTooltip('回滚事务', 'transaction.rollback')" placement="bottom">
+              <el-button type="danger" :icon="RollbackTransactionIcon" aria-label="回滚事务"
+                         :loading="editors.active?.transactionOperation === 'rolling-back'"
+                         :disabled="!canOperateTransaction" @click="rollbackActive" />
+            </IconTooltip>
+          </div>
+        </div>
       </Transition>
 
       <span class="toolbar-spacer" />
       <el-dropdown @command="dataCommand">
         <IconTooltip content="更多操作" placement="bottom">
-          <el-button text circle :icon="MoreFilled" aria-label="更多操作" />
+          <el-button text circle :icon="MoreIcon" aria-label="更多操作" />
         </IconTooltip>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="import" :icon="Upload" :disabled="!activeConnected || app.transportState !== 'ready'"><span>导入 CSV / TSV</span><kbd v-if="settings.shortcuts['data.import']">{{ displayShortcut(settings.shortcuts["data.import"]) }}</kbd></el-dropdown-item>
-            <el-dropdown-item command="history" :icon="Clock"><span>查询历史</span><kbd v-if="settings.shortcuts['history.open']">{{ displayShortcut(settings.shortcuts["history.open"]) }}</kbd></el-dropdown-item>
-            <el-dropdown-item command="tasks" :icon="Monitor"><span>任务管理器</span></el-dropdown-item>
-            <el-dropdown-item divided command="settings" :icon="Setting"><span>设置</span><kbd v-if="settings.shortcuts['settings.open']">{{ displayShortcut(settings.shortcuts["settings.open"]) }}</kbd></el-dropdown-item>
-            <el-dropdown-item divided command="exit" :icon="SwitchButton"><span>退出 DBStudio</span><kbd v-if="settings.shortcuts['app.exit']">{{ displayShortcut(settings.shortcuts["app.exit"]) }}</kbd></el-dropdown-item>
+            <el-dropdown-item command="import" :icon="ImportDataIcon" :disabled="!activeConnected || app.transportState !== 'ready'"><span>导入 CSV / TSV</span><kbd v-if="settings.shortcuts['data.import']">{{ displayShortcut(settings.shortcuts["data.import"]) }}</kbd></el-dropdown-item>
+            <el-dropdown-item command="history" :icon="QueryHistoryIcon"><span>查询历史</span><kbd v-if="settings.shortcuts['history.open']">{{ displayShortcut(settings.shortcuts["history.open"]) }}</kbd></el-dropdown-item>
+            <el-dropdown-item command="tasks" :icon="TaskManagerIcon"><span>任务管理器</span></el-dropdown-item>
+            <el-dropdown-item divided command="settings" :icon="SettingsIcon"><span>设置</span><kbd v-if="settings.shortcuts['settings.open']">{{ displayShortcut(settings.shortcuts["settings.open"]) }}</kbd></el-dropdown-item>
+            <el-dropdown-item divided command="exit" :icon="ExitAppIcon"><span>退出 DBStudio</span><kbd v-if="settings.shortcuts['app.exit']">{{ displayShortcut(settings.shortcuts["app.exit"]) }}</kbd></el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
       <IconTooltip :content="actionTooltip(app.theme === 'dark' ? '切换亮色主题' : '切换深色主题', 'ui.toggleTheme')" placement="bottom">
-        <el-button text circle :icon="app.theme === 'dark' ? Sunny : Moon" aria-label="切换界面主题"
+        <el-button text circle :icon="app.theme === 'dark' ? SunIcon : MoonIcon" aria-label="切换界面主题"
                    @click="updateTheme(app.theme === 'dark' ? 'light' : 'dark')" />
       </IconTooltip>
     </el-header>
 
     <el-main class="workspace">
       <nav class="activity-bar" aria-label="工作区工具导航">
-        <IconTooltip :content="actionTooltip('数据库对象', 'workspace.objects')" placement="right"><el-button text :icon="Coin" aria-label="数据库对象"
+        <IconTooltip :content="actionTooltip('数据库对象', 'workspace.objects')" placement="right"><el-button text :icon="DatabaseObjectsIcon" aria-label="数据库对象"
           :class="{ active: activeTool === 'objects' && panelVisible }" :aria-pressed="activeTool === 'objects' && panelVisible" @click="selectTool('objects')" /></IconTooltip>
-        <IconTooltip :content="actionTooltip('连接管理', 'workspace.connections')" placement="right"><el-button text :icon="Connection" aria-label="连接管理"
+        <IconTooltip :content="actionTooltip('连接管理', 'workspace.connections')" placement="right"><el-button text :icon="ConnectionManagerIcon" aria-label="连接管理"
           :class="{ active: activeTool === 'connections' && panelVisible }" :aria-pressed="activeTool === 'connections' && panelVisible" @click="selectTool('connections')" /></IconTooltip>
       </nav>
       <el-splitter class="workbench" lazy>
@@ -338,38 +340,18 @@
 </template>
 
 <script setup lang="ts">
+import {
+  BlockCommentIcon, ChevronDownIcon, ClearIcon, CloseIcon, CommitTransactionIcon, CompactSqlIcon,
+  ConnectionManagerIcon, DatabaseObjectsIcon, ExecuteSqlIcon, ExitAppIcon, FormatSqlIcon, ImportDataIcon,
+  LineCommentIcon, MoonIcon, MoreIcon, NewQueryIcon, OpenSqlIcon, QueryHistoryIcon,
+  RollbackTransactionIcon, SaveSqlIcon, SettingsIcon, SqlInIcon, SqlLowercaseIcon, SqlUppercaseIcon,
+  StopExecutionIcon, SunIcon, TaskManagerIcon
+} from "./icons";
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus";
 import ConnectionSpectrum from "./components/ConnectionSpectrum.vue";
 import type { CascaderProps } from "element-plus";
-import {
-  ArrowDown,
-  Bottom, ChatDotSquare,
-  ChatLineRound, ChatLineSquare,
-  Clock,
-  Close,
-  Coin,
-  Comment,
-  Connection,
-  Document,
-  DocumentChecked,
-  Fold,
-  FolderOpened,
-  List,
-  MagicStick,
-  Monitor,
-  Moon,
-  MoreFilled,
-  Plus,
-  RefreshLeft,
-  Select,
-  Setting,
-  Sunny,
-  SwitchButton,
-  Top,
-  Upload,
-  VideoPlay
-} from "@element-plus/icons-vue";
+import { Coin, Document } from "@element-plus/icons-vue";
 import { rpc } from "./bridge/rpc";
 import ConnectionDialog from "./components/ConnectionDialog.vue";
 import ConnectionManagerPanel from "./components/ConnectionManagerPanel.vue";
@@ -1069,7 +1051,7 @@ const executionNotifications = createExecutionNotificationScheduler({
     return Boolean(tab?.busy && tab.activeExecutionId === executionId);
   },
   getEditorTitle: (editorId) => editors.tabs.find((item) => item.id === editorId)?.title,
-  notify: (request) => ElNotification(request),
+  notify: (request) => ElNotification({ ...{ ...request, closeIcon: CloseIcon } , closeIcon: CloseIcon }),
   openExecution: openExecutionResult
 });
 let confirmedShortcutBindings: ShortcutBindings = { ...DEFAULT_SHORTCUT_BINDINGS };
@@ -1110,7 +1092,7 @@ onMounted(async () => {
     await refreshWorkspaces();
   } catch (error) {
     app.status = "启动失败";
-    ElNotification.error({ title: "DBStudio 启动失败", message: message(error), duration: 0 });
+    ElNotification.error({ closeIcon: CloseIcon, title: "DBStudio 启动失败", message: message(error), duration: 0 });
   } finally { workspaceLoading.value = false; }
   window.addEventListener("pagehide", flushDrafts);
   window.addEventListener("resize", measureResultContentOffset);
@@ -1534,7 +1516,7 @@ function installEventHandlers(): void {
       transactionOperation: "idle", transactionDirty: false, resultChangesDirty: false,
       transactionState: data.transactionLost ? "lost" : "none", connectionState: "ready" });
     scheduleDraft(data.editorId);
-    ElNotification.warning({ title: "JDBC 连接已强制断开",
+    ElNotification.warning({ closeIcon: CloseIcon, title: "JDBC 连接已强制断开",
       message: data.message ?? "旧连接已丢弃，下次执行时将建立新连接" });
   }));
   disposers.push(rpc.on("transaction.status", (raw) => {
@@ -1573,7 +1555,7 @@ function installEventHandlers(): void {
       editors.patch(tab.id, { transactionDirty: false, transactionState: "auto-rolled-back" });
       scheduleDraft(tab.id);
     }
-    ElNotification.warning({ title: "事务已自动回滚", message: data.message ?? "断连事务已超过保护时间并自动回滚" });
+    ElNotification.warning({ closeIcon: CloseIcon, title: "事务已自动回滚", message: data.message ?? "断连事务已超过保护时间并自动回滚" });
   }));
 }
 
@@ -1619,7 +1601,7 @@ async function renameWorkspace(workspace: WorkspaceSummary, name: string): Promi
 
 async function deleteWorkspace(workspace: WorkspaceSummary): Promise<void> {
   try {
-    await ElMessageBox.confirm(`删除“${workspace.name}”？该空间保存的编辑器检查点和恢复草稿将不再可用。`, "删除工作空间", {
+    await ElMessageBox.confirm(`删除“${workspace.name}”？该空间保存的编辑器检查点和恢复草稿将不再可用。`, "删除工作空间", { closeIcon: CloseIcon,
       type: "warning", confirmButtonText: "删除", cancelButtonText: "取消"
     });
     await rpc.deleteWorkspace(workspace.id); await refreshWorkspaces();
@@ -1641,7 +1623,7 @@ async function openWorkspace(workspace: WorkspaceSummary): Promise<void> {
     workspaceOpened.value = true;
     await bootstrapWorkspace(opened.editors ?? []);
     if (opened.transactionRolledBack || opened.processRestarted && (opened.recovery?.transactionCount ?? 0) > 0) {
-      ElNotification.warning({ title: "事务未恢复", message: "上次未提交事务已随数据库连接断开而回滚；SQL内容已恢复。", duration: 0 });
+      ElNotification.warning({ closeIcon: CloseIcon, title: "事务未恢复", message: "上次未提交事务已随数据库连接断开而回滚；SQL内容已恢复。", duration: 0 });
     }
     showReleaseNotesIfNeeded();
   } catch (error) {
@@ -1655,7 +1637,7 @@ async function askRecoveryDecision(opened: WorkspaceOpenResponse): Promise<"rest
   const summary = opened.recovery;
   const details = `${summary?.unsavedEditorCount ?? 0} 个未保存标签${summary?.transactionCount ? `，${summary.transactionCount} 个事务状态` : ""}`;
   try {
-    await ElMessageBox({
+    await ElMessageBox({ closeIcon: CloseIcon,
       title: "似乎上次还有些东西遗漏了，是否要恢复？",
       message: `检测到 ${details}。恢复只包含编辑器内容，不恢复查询结果。`, type: "warning",
       showCancelButton: true, showClose: true, distinguishCancelAndClose: true,
@@ -1952,7 +1934,7 @@ async function resultChangesActionForExecution(editorId: string): Promise<"apply
       resolve(action);
       ElMessageBox.close();
     };
-    void ElMessageBox({
+    void ElMessageBox({ closeIcon: CloseIcon,
       title: "未应用的数据修改",
       message: h("div", { class: "result-transaction-decision" }, [
         h("p", "似乎还有数据修改后没有应用，请先确认"),
@@ -2599,7 +2581,7 @@ async function refreshConnectionCatalog(): Promise<void> {
       environmentId: current?.environmentId ?? tab.connection.environmentId, unavailable, stale } });
     if (newlyChanged && tab.id === editors.activeId) {
       app.status = unavailable ? "链接配置已删除，当前会话仍可继续使用" : "配置已更新，重新选择链接后生效";
-      ElNotification.warning({ title: unavailable ? "链接配置已删除" : "链接配置已更新",
+      ElNotification.warning({ closeIcon: CloseIcon, title: unavailable ? "链接配置已删除" : "链接配置已更新",
         message: unavailable ? "当前编辑标签继续使用原连接快照；该链接不能再绑定到新标签。" : "当前编辑标签继续使用旧配置，重新选择该链接后生效。" });
     }
   }
@@ -2648,7 +2630,7 @@ async function connectionSelectionChanged(value: unknown): Promise<void> {
 async function transactionActionForSwitch(tab: EditorTab): Promise<"commit" | "rollback" | "cancel" | ""> {
   if (!tab.transactionDirty) return "";
   try {
-    await ElMessageBox({ title: "未提交事务", message: "切换数据库链接前请选择提交或回滚。", type: "warning",
+    await ElMessageBox({ closeIcon: CloseIcon, title: "未提交事务", message: "切换数据库链接前请选择提交或回滚。", type: "warning",
       showCancelButton: true, showClose: true, distinguishCancelAndClose: true,
       confirmButtonText: "提交并切换", cancelButtonText: "回滚并切换" });
     if (resultEdits.hasPending(tab.id)) await postEditorPendingChanges(tab.id);
@@ -2658,12 +2640,12 @@ async function transactionActionForSwitch(tab: EditorTab): Promise<"commit" | "r
 
 async function requestConnectionPassword(): Promise<{ password: string; remember: boolean } | undefined> {
   try {
-    const result = await ElMessageBox.prompt("该链接没有可用的密码，请输入后继续。", "输入数据库密码", {
+    const result = await ElMessageBox.prompt("该链接没有可用的密码，请输入后继续。", "输入数据库密码", { closeIcon: CloseIcon,
       inputType: "password", confirmButtonText: "继续", cancelButtonText: "取消"
     });
     let remember = false;
     try {
-      await ElMessageBox.confirm("是否将密码保存到系统密钥库？", "记住密码", {
+      await ElMessageBox.confirm("是否将密码保存到系统密钥库？", "记住密码", { closeIcon: CloseIcon,
         confirmButtonText: "记住密码", cancelButtonText: "仅本次使用", distinguishCancelAndClose: true
       }); remember = true;
     } catch (choice) { if (choice !== "cancel") return undefined; }
@@ -2879,7 +2861,7 @@ async function closeTab(id: string): Promise<boolean> {
   editors.activeId = id;
   if (tab.dirty) {
     try {
-      await ElMessageBox({ title: "保存修改？", message: `${tab.title} 有未保存的修改。`, type: "warning", showCancelButton: true,
+      await ElMessageBox({ closeIcon: CloseIcon, title: "保存修改？", message: `${tab.title} 有未保存的修改。`, type: "warning", showCancelButton: true,
         showClose: true, distinguishCancelAndClose: true, confirmButtonText: "保存", cancelButtonText: "不保存" });
       if (!await saveActive(false)) return false;
     } catch (action) { if (action !== "cancel") return false; }
@@ -2899,7 +2881,7 @@ async function closeTab(id: string): Promise<boolean> {
   if (state.requiresTransactionDecision) {
     let action: "commit" | "rollback";
     try {
-      await ElMessageBox({ title: "未提交事务", message: "关闭前请选择提交或回滚。", type: "warning", showCancelButton: true,
+      await ElMessageBox({ closeIcon: CloseIcon, title: "未提交事务", message: "关闭前请选择提交或回滚。", type: "warning", showCancelButton: true,
         showClose: true, distinguishCancelAndClose: true, confirmButtonText: "提交", cancelButtonText: "回滚" });
       action = "commit";
     } catch (choice) { if (choice !== "cancel") return false; action = "rollback"; }
@@ -2941,7 +2923,7 @@ async function renameEditorTab(id: string): Promise<void> {
   if (!tab) return;
   const previousTitle = tab.title;
   try {
-    const result = await ElMessageBox.prompt("请输入新的窗口名称", "重命名", {
+    const result = await ElMessageBox.prompt("请输入新的窗口名称", "重命名", { closeIcon: CloseIcon,
       inputValue: previousTitle,
       inputValidator: (value) => Boolean(value.trim()) || "名称不能为空",
       confirmButtonText: "确定",
@@ -2991,7 +2973,7 @@ async function closeApplication(activeTasks = 0): Promise<void> {
   try {
     if (activeTasks > 0) {
       try {
-        await ElMessageBox.confirm(`仍有 ${activeTasks} 个导入或导出任务正在运行，退出将取消任务。`, "后台任务未完成", {
+        await ElMessageBox.confirm(`仍有 ${activeTasks} 个导入或导出任务正在运行，退出将取消任务。`, "后台任务未完成", { closeIcon: CloseIcon,
           type: "warning", confirmButtonText: "仍然退出", cancelButtonText: "继续等待"
         });
       } catch {
@@ -3004,7 +2986,7 @@ async function closeApplication(activeTasks = 0): Promise<void> {
       editors.activeId = tab.id;
       if (tab.dirty) {
         try {
-          await ElMessageBox({ title: "保存修改？", message: `${tab.title} 有未保存的修改。`, type: "warning",
+          await ElMessageBox({ closeIcon: CloseIcon, title: "保存修改？", message: `${tab.title} 有未保存的修改。`, type: "warning",
             showCancelButton: true, showClose: true, distinguishCancelAndClose: true,
             confirmButtonText: "保存", cancelButtonText: "不保存" });
           if (!await saveActive(false)) { await rpc.request("app.closeDecision", { allow: false }); return; }
@@ -3015,7 +2997,7 @@ async function closeApplication(activeTasks = 0): Promise<void> {
       }
       if (tab.transactionDirty) {
         try {
-          await ElMessageBox({ title: "未提交事务", message: `${tab.title} 仍有未提交事务。`, type: "warning",
+          await ElMessageBox({ closeIcon: CloseIcon, title: "未提交事务", message: `${tab.title} 仍有未提交事务。`, type: "warning",
             showCancelButton: true, showClose: true, distinguishCancelAndClose: true,
             confirmButtonText: "提交", cancelButtonText: "回滚" });
           if (resultEdits.hasPending(tab.id)) await postEditorPendingChanges(tab.id);
@@ -3402,7 +3384,7 @@ async function clearCompletionCaches(): Promise<void> {
     await ElMessageBox.confirm(
       `将清理约 ${size}（${stats.environmentCount}个环境）的补全缓存和已加载的对象树缓存。数据库连接和查询结果不会受到影响。`,
       "清理补全缓存",
-      { type: "warning", confirmButtonText: "清理", cancelButtonText: "取消" }
+      { closeIcon: CloseIcon, type: "warning", confirmButtonText: "清理", cancelButtonText: "取消" }
     );
   } catch {
     return;
@@ -3596,6 +3578,7 @@ function message(error: unknown): string { return error instanceof Error ? error
 .toolbar-cluster :deep(.el-button) { width: 28px; min-height: 28px; padding: 0; border-radius: 7px; }
 .toolbar-cluster :deep(.el-dropdown) { display: inline-flex; }
 .execute-control { flex: none; }
+.execute-control :deep(.execute-start-icon) { margin-right: 6px; }
 .execute-control :deep(.el-button-group > .el-button:first-child) { min-width: 82px; border-radius: 10px 0 0 10px; }
 .execute-control :deep(.el-button-group > .el-button:last-child) { border-radius: 0 10px 10px 0; }
 .cancel-execution-control {
@@ -3619,23 +3602,34 @@ function message(error: unknown): string { return error instanceof Error ? error
   background: var(--db-warning);
   opacity: 0.58;
 }
-.query-actions {
-  display: inline-flex;
+.transaction-actions-shell {
+  --transaction-button-width: 32px;
+  --transaction-button-gap: 6px;
+  --transaction-actions-width: calc(2 * var(--transaction-button-width) + var(--transaction-button-gap));
   flex: none;
-  width: 64px;
-  max-width: 64px;
+  width: var(--transaction-actions-width);
+  max-width: var(--transaction-actions-width);
   height: 34px;
-  overflow: hidden;
-  border-radius: 10px;
   transform-origin: left center;
   will-change: max-width, opacity, transform;
 }
+.query-actions {
+  display: inline-flex;
+  gap: var(--transaction-button-gap);
+  width: var(--transaction-actions-width);
+  height: 100%;
+}
+.query-actions :deep(.icon-tooltip-trigger) {
+  flex: 0 0 var(--transaction-button-width);
+}
 .query-actions :deep(.el-button) {
-  width: 32px;
+  flex: 0 0 var(--transaction-button-width);
+  width: var(--transaction-button-width);
   height: 34px;
   min-height: 34px;
   margin: 0;
   padding: 0;
+  border-radius: 10px;
   color: #fff;
 }
 .query-actions :deep(.el-button--success),
@@ -3655,8 +3649,12 @@ function message(error: unknown): string { return error instanceof Error ? error
   background: var(--db-danger);
 }
 .query-actions :deep(.el-button.is-disabled) { opacity: 0.58; }
-.transaction-actions-enter-active { animation: transaction-actions-in 360ms cubic-bezier(.22, 1.35, .36, 1); }
+.transaction-actions-enter-active {
+  overflow: hidden;
+  animation: transaction-actions-in 360ms cubic-bezier(.22, 1.35, .36, 1);
+}
 .transaction-actions-leave-active {
+  overflow: hidden;
   transition: max-width var(--duration-quick) var(--ease-smooth-out),
               opacity var(--duration-quick) var(--ease-smooth-out),
               transform var(--duration-quick) var(--ease-smooth-out);
@@ -3668,9 +3666,9 @@ function message(error: unknown): string { return error instanceof Error ? error
 }
 @keyframes transaction-actions-in {
   0% { max-width: 0; opacity: 0; transform: translateX(-12px) scale(.9); }
-  68% { max-width: 68px; opacity: 1; transform: translateX(3px) scale(1.04); }
-  84% { max-width: 62px; transform: translateX(-1px) scale(.99); }
-  100% { max-width: 64px; opacity: 1; transform: translateX(0) scale(1); }
+  68% { max-width: var(--transaction-actions-width); opacity: 1; transform: translateX(3px) scale(1.04); }
+  84% { max-width: var(--transaction-actions-width); transform: translateX(-1px) scale(.99); }
+  100% { max-width: var(--transaction-actions-width); opacity: 1; transform: translateX(0) scale(1); }
 }
 .app-toolbar :deep(.el-divider--vertical) { margin: 0 2px; border-color: var(--db-border); }
 .app-toolbar :deep(kbd),
@@ -3683,6 +3681,7 @@ function message(error: unknown): string { return error instanceof Error ? error
 .workspace { display: flex; gap: 6px; padding: 8px 8px 6px 0; min-height: 0; overflow: hidden; }
 .activity-bar { width: 40px; flex:none; display:flex; flex-direction:column; align-items:center; gap:4px; padding:5px 3px; border:1px solid var(--db-border); border-left:0; border-radius:0 11px 11px 0; background:var(--db-panel-soft); box-shadow:var(--db-shadow-sm); }
 .activity-bar :deep(.el-button) { position:relative; width:32px; height:32px; margin:0; padding:0; border-radius:8px; color:var(--db-text-secondary); }
+.activity-bar :deep(.el-button .el-icon) { width:22px; height:22px; font-size:22px; }
 .activity-bar :deep(.el-button:hover) { background:var(--db-control-hover); color:var(--db-text); }
 .activity-bar :deep(.el-button.active) { background:var(--db-accent-soft); color:var(--db-accent); }
 .activity-bar :deep(.el-button.active::before) { content:""; position:absolute; left:-4px; width:2px; height:18px; border-radius:2px; background:var(--db-accent); }
@@ -3798,6 +3797,6 @@ function message(error: unknown): string { return error instanceof Error ? error
   .transaction-actions-enter-active,
   .transaction-actions-leave-active { animation: none; transition: opacity 100ms linear; }
   .transaction-actions-enter-from,
-  .transaction-actions-leave-to { opacity: 0; transform: none; }
+  .transaction-actions-leave-to { max-width: var(--transaction-actions-width); opacity: 0; transform: none; }
 }
 </style>

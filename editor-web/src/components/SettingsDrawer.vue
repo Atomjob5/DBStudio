@@ -8,14 +8,14 @@
         </div>
         <el-form-item label="界面主题">
           <el-radio-group :model-value="theme" class="theme-options" @update:model-value="themeChanged">
-            <el-radio-button value="system"><el-icon><Monitor /></el-icon>跟随系统</el-radio-button>
-            <el-radio-button value="light"><el-icon><Sunny /></el-icon>亮色</el-radio-button>
-            <el-radio-button value="dark"><el-icon><Moon /></el-icon>深色</el-radio-button>
+            <el-radio-button value="system"><el-icon><FollowSystemIcon /></el-icon>跟随系统</el-radio-button>
+            <el-radio-button value="light"><el-icon><SunIcon /></el-icon>亮色</el-radio-button>
+            <el-radio-button value="dark"><el-icon><MoonIcon /></el-icon>深色</el-radio-button>
           </el-radio-group>
         </el-form-item>
         <button type="button" class="navigation-setting-row navigation-setting-row--separated" @click="$emit('openAppearance')">
           <span class="setting-label"><span>配置配色方案</span></span>
-          <el-icon class="navigation-setting-arrow" aria-hidden="true"><ArrowRight /></el-icon>
+          <el-icon class="navigation-setting-arrow" aria-hidden="true"><ChevronRightIcon /></el-icon>
         </button>
       </section>
 
@@ -25,7 +25,7 @@
         </div>
         <button type="button" class="navigation-setting-row" @click="$emit('openShortcuts')">
           <span class="setting-label"><span>配置快捷键</span></span>
-          <el-icon class="navigation-setting-arrow" aria-hidden="true"><ArrowRight /></el-icon>
+          <el-icon class="navigation-setting-arrow" aria-hidden="true"><ChevronRightIcon /></el-icon>
         </button>
       </section>
 
@@ -87,7 +87,7 @@
               </el-tooltip>
             </div>
           </template>
-          <el-select v-model="executionWarningSelectValues" class="execution-warning-select" multiple filterable
+          <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="executionWarningSelectValues" class="execution-warning-select" multiple filterable
                      allow-create default-first-option clearable collapse-tags :max-collapse-tags="1"
                      :reserve-keyword="false" placeholder="输入分钟数" aria-label="SQL 执行超时预警时间">
             <el-option v-for="minute in executionWarningOptions" :key="minute" :label="`${minute} 分钟`"
@@ -118,7 +118,10 @@
             </div>
           </template>
           <el-input-number class="compact-number" size="small" :model-value="maxActiveSessions" :min="1" :max="100" controls-position="right"
-                           @update:model-value="$emit('update:maxActiveSessions', $event ?? 10)" />
+            @update:model-value="$emit('update:maxActiveSessions', $event ?? 10)">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number>
         </el-form-item>
         <el-form-item class="compact-setting-row">
           <template #label>
@@ -129,7 +132,10 @@
             </div>
           </template>
           <div class="number-with-unit"><el-input-number class="compact-number" size="small" :model-value="idleTimeoutMinutes" :min="1" :max="1440" controls-position="right"
-                           @update:model-value="$emit('update:idleTimeoutMinutes', $event ?? 10)" /></div>
+            @update:model-value="$emit('update:idleTimeoutMinutes', $event ?? 10)">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number></div>
         </el-form-item>
         <el-form-item class="compact-setting-row">
           <template #label>
@@ -141,7 +147,10 @@
           </template>
           <div class="number-with-unit"><el-input-number class="compact-number" size="small"
             :model-value="transactionDisconnectRollbackMinutes" :min="1" :max="1440" controls-position="right"
-            @update:model-value="$emit('update:transactionDisconnectRollbackMinutes', $event ?? 10)" /></div>
+            @update:model-value="$emit('update:transactionDisconnectRollbackMinutes', $event ?? 10)">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number></div>
         </el-form-item>
       </section>
 
@@ -167,8 +176,11 @@
             </div>
           </template>
           <el-input-number class="compact-number" size="small" :model-value="completionCandidateLimit"
-                           :min="10" :max="1000" :step="10" controls-position="right"
-                           @update:model-value="$emit('update:completionCandidateLimit', $event ?? 100)" />
+            :min="10" :max="1000" :step="10" controls-position="right"
+            @update:model-value="$emit('update:completionCandidateLimit', $event ?? 100)">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number>
         </el-form-item>
         <el-form-item class="compact-setting-row completion-cache-row navigation-setting-predecessor">
           <template #label>
@@ -180,13 +192,13 @@
           </template>
           <div class="completion-cache-control">
             <span data-testid="completion-cache-stats">约 {{ completionCacheSize }} · {{ completionCacheEnvironmentCount }}个环境<span v-if="completionCacheLoadingCount"> · {{ completionCacheLoadingCount }}项加载中</span></span>
-            <el-button text type="danger" size="small" :icon="Delete" aria-label="清理全部补全缓存"
+            <el-button text type="danger" size="small" :icon="ClearCacheIcon" aria-label="清理全部补全缓存"
                        :disabled="!canClearCompletionCaches" @click="$emit('clearCompletionCaches')">清理</el-button>
           </div>
         </el-form-item>
         <button type="button" class="navigation-setting-row" @click="$emit('openCompletionSnippets')">
           <span class="setting-label"><span>管理 SQL 片段</span></span>
-          <el-icon class="navigation-setting-arrow" aria-hidden="true"><ArrowRight /></el-icon>
+          <el-icon class="navigation-setting-arrow" aria-hidden="true"><ChevronRightIcon /></el-icon>
         </button>
       </section>
 
@@ -201,7 +213,10 @@
             </div>
           </template>
           <el-input-number class="compact-number" size="small" :model-value="maxRows" :min="1" :max="100000" :step="500" controls-position="right"
-                           @update:model-value="$emit('update:maxRows', $event ?? 1000)" />
+            @update:model-value="$emit('update:maxRows', $event ?? 1000)">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number>
         </el-form-item>
         <el-form-item class="compact-setting-row">
           <template #label>
@@ -212,7 +227,10 @@
             </div>
           </template>
           <el-input-number class="compact-number" size="small" :model-value="streamBatchRows" :min="1" :max="1000" :step="50" controls-position="right"
-                           @update:model-value="$emit('update:streamBatchRows', $event ?? 100)" />
+            @update:model-value="$emit('update:streamBatchRows', $event ?? 100)">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number>
         </el-form-item>
         <el-form-item class="compact-setting-row">
           <template #label>
@@ -224,7 +242,10 @@
           </template>
           <div class="number-with-unit"><el-input-number class="compact-number" size="small"
             :model-value="clobMaxCharacters" :min="1" :max="1000000" :step="1000" controls-position="right"
-            @update:model-value="$emit('update:clobMaxCharacters', $event ?? 10000)" /></div>
+            @update:model-value="$emit('update:clobMaxCharacters', $event ?? 10000)">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number></div>
         </el-form-item>
         <el-form-item class="compact-setting-row">
           <template #label>
@@ -236,7 +257,10 @@
           </template>
           <div class="number-with-unit"><el-input-number class="compact-number" size="small"
             :model-value="Math.round(maxLobBytes / 1048576)" :min="1" :max="1024" :step="16" controls-position="right"
-            @update:model-value="$emit('update:maxLobBytes', ($event ?? 256) * 1048576)" /></div>
+            @update:model-value="$emit('update:maxLobBytes', ($event ?? 256) * 1048576)">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number></div>
         </el-form-item>
         <el-form-item class="compact-setting-row">
           <template #label>
@@ -248,9 +272,12 @@
           </template>
           <div class="number-with-unit">
             <el-input-number class="compact-number" size="small" aria-label="预渲染缓冲"
-                             :model-value="scrollOptimizationBufferScreens"
-                             :min="0.5" :max="3" :step="0.5" :precision="1" controls-position="right"
-                             @update:model-value="$emit('update:scrollOptimizationBufferScreens', $event ?? 1)" />
+              :model-value="scrollOptimizationBufferScreens"
+              :min="0.5" :max="3" :step="0.5" :precision="1" controls-position="right"
+              @update:model-value="$emit('update:scrollOptimizationBufferScreens', $event ?? 1)">
+              <template #increase-icon><ChevronUpIcon /></template>
+              <template #decrease-icon><ChevronDownIcon /></template>
+            </el-input-number>
           </div>
         </el-form-item>
         <el-form-item class="compact-setting-row">
@@ -333,8 +360,12 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClearCacheIcon, ClearIcon, FollowSystemIcon, MoonIcon,
+  SunIcon
+} from "../icons";
 import { computed } from "vue";
-import { ArrowRight, Delete, Monitor, Moon, QuestionFilled, Sunny } from "@element-plus/icons-vue";
+import { QuestionFilled } from "@element-plus/icons-vue";
 import type { ResolvedTheme, ThemePreference } from "../types";
 import type { ColumnLayoutScope } from "../columnLayout";
 import type { CopySeparator } from "../resultCopy";

@@ -5,34 +5,36 @@
            style="--result-action-burst-width: 58px" role="group" aria-label="计划展开操作">
         <span class="result-action-burst-item execution-plan-burst-item">
           <IconTooltip content="展开全部" :show-after="1000">
-            <el-button text :icon="Expand" aria-label="展开全部" @click="expandAll" />
+            <el-button text :icon="ExpandPlanIcon" aria-label="展开全部" @click="expandAll" />
           </IconTooltip>
         </span>
         <span class="result-action-burst-item execution-plan-burst-item">
           <IconTooltip content="折叠全部" :show-after="1000">
-            <el-button text :icon="Fold" aria-label="折叠全部" @click="collapseAll" />
+            <el-button text :icon="CollapsePlanIcon" aria-label="折叠全部" @click="collapseAll" />
           </IconTooltip>
         </span>
       </div>
     </Transition>
     <IconTooltip :content="mode === 'tree' ? '切换到原始文本' : '切换到树形表格'" :show-after="1000">
       <el-button text class="execution-plan-view-toggle"
-                 :icon="mode === 'tree' ? Document : Grid"
+                 :icon="mode === 'tree' ? PlanTextIcon : PlanTreeIcon"
                  :aria-label="mode === 'tree' ? '切换到原始文本' : '切换到树形表格'"
                  :aria-pressed="mode === 'tree'"
                  :disabled="mode === 'text' && !plan.nodes.length"
                  @click="toggleMode" />
     </IconTooltip>
     <IconTooltip content="复制完整计划" :show-after="1000">
-      <el-button text :icon="CopyDocument" aria-label="复制完整计划" @click="copy" />
+      <el-button text :icon="CopyIcon" aria-label="复制完整计划" @click="copy" />
     </IconTooltip>
   </div>
 </template>
 
 <script setup lang="ts">
+import {
+  CollapsePlanIcon, CopyIcon, ExpandPlanIcon, PlanTextIcon, PlanTreeIcon
+} from "../icons";
 import { toRefs } from "vue";
 import { ElMessage } from "element-plus";
-import { CopyDocument, Document, Expand, Fold, Grid } from "@element-plus/icons-vue";
 import type { ExecutionPlan } from "../types";
 import { writeClipboardText } from "../clipboard";
 import { planViewState } from "../planViewState";

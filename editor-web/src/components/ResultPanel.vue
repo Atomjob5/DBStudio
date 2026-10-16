@@ -21,33 +21,33 @@
                    role="group" aria-label="结果编辑操作">
                 <span class="result-action-burst-item result-edit-operation">
                   <IconTooltip :content="applyResultChangesTooltip">
-                    <el-button text :icon="CircleCheck" aria-label="应用更改"
+                    <el-button text :icon="ApplyChangesIcon" aria-label="应用更改"
                                :type="canApplyResultChanges ? 'success' : 'default'"
                                :disabled="!canApplyResultChanges" @click="$emit('apply-result-changes')" />
                   </IconTooltip>
                 </span>
                 <span class="result-action-burst-item result-edit-operation">
                   <IconTooltip content="撤销最后一项本地草稿">
-                    <el-button text :icon="RefreshLeft" aria-label="撤销结果草稿"
+                    <el-button text :icon="UndoDraftIcon" aria-label="撤销结果草稿"
                                :disabled="editDraftCount === 0" @click="undoResultDraft" />
                   </IconTooltip>
                 </span>
                 <span class="result-action-burst-item result-edit-operation">
                   <IconTooltip content="新增一条本地草稿记录">
-                    <el-button text :icon="Plus" aria-label="新增行"
+                    <el-button text :icon="AddRowIcon" aria-label="新增行"
                                :disabled="!activeResult?.mutationTarget?.insertSupported"
                                @click="addResultRow" />
                   </IconTooltip>
                 </span>
                 <span class="result-action-burst-item result-edit-operation">
                   <IconTooltip content="将所选记录标记为待删除">
-                    <el-button text :icon="Minus" aria-label="删除行"
+                    <el-button text :icon="RemoveRowIcon" aria-label="删除行"
                                :disabled="!canDeleteSelectedRows" @click="deleteSelectedResultRows" />
                   </IconTooltip>
                 </span>
                 <span class="result-action-burst-item result-edit-operation">
                   <IconTooltip content="查看旧值、新值和参数化 SQL">
-                    <el-button text :icon="Document" aria-label="变更清单"
+                    <el-button text :icon="ChangeListIcon" aria-label="变更清单"
                                :disabled="editDraftCount + editAppliedCount === 0" @click="openChangesDialog" />
                   </IconTooltip>
                 </span>
@@ -55,7 +55,7 @@
             </Transition>
             <IconTooltip :content="resultEditTooltip">
               <el-button text class="result-edit-mode" :type="resultEditUnlocked ? 'primary' : 'default'"
-                         :icon="EditPen" :disabled="!canToggleResultEdit"
+                         :icon="EditResultIcon" :disabled="!canToggleResultEdit"
                          :aria-pressed="resultEditUnlocked" aria-label="切换结果编辑模式"
                          @click="$emit('toggle-result-edit')">
                 {{ resultEditUnlocked ? "编辑中" : "编辑模式" }}
@@ -64,9 +64,9 @@
             <span class="result-action-divider" aria-hidden="true" />
           </template>
           <IconTooltip v-if="showRestoreLayout" :content="restoreLayoutTitle">
-            <el-button text :icon="RefreshLeft" aria-label="复原列布局" @click="restoreLayout" />
+            <el-button text :icon="RestoreColumnsIcon" aria-label="复原列布局" @click="restoreLayout" />
           </IconTooltip>
-          <el-select v-model="selectedColumnIndices" multiple filterable clearable collapse-tags collapse-tags-tooltip
+          <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="selectedColumnIndices" multiple filterable clearable collapse-tags collapse-tags-tooltip
                      fit-input-width
                      :max-collapse-tags="1" :filter-method="filterColumns" placeholder="筛选字段" size="small"
                      aria-label="筛选展示字段">
@@ -80,22 +80,22 @@
           <Transition name="single-record-navigation">
             <div v-if="singleRecordMode" class="single-record-navigation" role="group" aria-label="单记录导航">
               <IconTooltip content="上一条记录">
-                <el-button text :icon="ArrowLeft" aria-label="上一条记录"
+                <el-button text :icon="ChevronLeftIcon" aria-label="上一条记录"
                            :disabled="!canNavigatePrevious" @click="navigateSingleRecord(-1)" />
               </IconTooltip>
               <IconTooltip content="下一条记录">
-                <el-button text :icon="ArrowRight" aria-label="下一条记录"
+                <el-button text :icon="ChevronRightIcon" aria-label="下一条记录"
                            :disabled="!canNavigateNext" @click="navigateSingleRecord(1)" />
               </IconTooltip>
             </div>
           </Transition>
           <IconTooltip content="跳转列" placement="top">
-            <el-button text class="column-jump-button" :icon="Grid" aria-label="跳转列"
+            <el-button text class="column-jump-button" :icon="JumpColumnIcon" aria-label="跳转列"
                        :aria-expanded="columnJumpOpen && canJumpColumn" :type="columnJumpOpen && canJumpColumn ? 'primary' : 'default'"
                        :disabled="!canJumpColumn" @click="columnJumpOpen = !columnJumpOpen" />
           </IconTooltip>
           <IconTooltip :content="singleRecordTitle" placement="top">
-            <el-button text class="single-record-button" :icon="Postcard"
+            <el-button text class="single-record-button" :icon="singleRecordMode ? ResultTableIcon : SingleRecordIcon"
                        :type="singleRecordMode ? 'primary' : 'default'"
                        :disabled="!canViewSingleRecord"
                        :aria-label="singleRecordMode ? '返回结果表格' : '单个记录查看'"
@@ -104,7 +104,7 @@
           </IconTooltip>
           <div class="record-compare-control" role="group" aria-label="比较记录">
             <IconTooltip :content="recordComparisonTitle" placement="top">
-              <el-button text class="record-compare-button" :icon="ScaleToOriginal"
+              <el-button text class="record-compare-button" :icon="CompareRecordsIcon"
                          :type="recordComparisonEnabled ? 'primary' : 'default'"
                          :disabled="!canToggleRecordComparison"
                          :aria-pressed="recordComparisonEnabled" aria-label="比较记录"
@@ -113,36 +113,36 @@
             <el-dropdown trigger="click" :disabled="singleRecordMode || !activeResult?.columns.length"
                          @command="recordComparisonCommand">
               <IconTooltip content="比较记录选项" placement="top">
-                <el-button text class="record-compare-options" :icon="ArrowDown" aria-label="比较记录选项" />
+                <el-button text class="record-compare-options" :icon="ChevronDownIcon" aria-label="比较记录选项" />
               </IconTooltip>
               <template #dropdown>
                 <el-dropdown-menu class="record-compare-menu">
                   <el-dropdown-item command="highlight-identical">
-                    <el-icon><Check v-if="settings.compareHighlightMode === 'identical'" /></el-icon>高亮显示相同
+                    <el-icon><CheckIcon v-if="settings.compareHighlightMode === 'identical'" /></el-icon>高亮显示相同
                   </el-dropdown-item>
                   <el-dropdown-item command="highlight-different">
-                    <el-icon><Check v-if="settings.compareHighlightMode === 'different'" /></el-icon>高亮显示差异
+                    <el-icon><CheckIcon v-if="settings.compareHighlightMode === 'different'" /></el-icon>高亮显示差异
                   </el-dropdown-item>
                   <el-dropdown-item divided command="scope-column">
-                    <el-icon><Check v-if="settings.compareScope === 'column'" /></el-icon>比较单列
+                    <el-icon><CheckIcon v-if="settings.compareScope === 'column'" /></el-icon>比较单列
                   </el-dropdown-item>
                   <el-dropdown-item command="scope-record">
-                    <el-icon><Check v-if="settings.compareScope === 'record'" /></el-icon>比较完整记录
+                    <el-icon><CheckIcon v-if="settings.compareScope === 'record'" /></el-icon>比较完整记录
                   </el-dropdown-item>
                   <el-dropdown-item divided command="toggle-case-sensitive">
-                    <el-icon><Check v-if="settings.compareCaseSensitive" /></el-icon>区分大小写
+                    <el-icon><CheckIcon v-if="settings.compareCaseSensitive" /></el-icon>区分大小写
                   </el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
           </div>
           <IconTooltip :content="copySelectionTitle" placement="top">
-            <el-button text :icon="CopyDocument" :aria-label="copySelectionTitle" :disabled="!hasDataSelection" @click="copyCurrentSelection()" />
+            <el-button text :icon="CopyIcon" :aria-label="copySelectionTitle" :disabled="!hasDataSelection" @click="copyCurrentSelection()" />
           </IconTooltip>
           <div class="result-export-control">
             <el-dropdown :disabled="!activeResult?.columns.length || serverExportBlocked" @command="exportCommand">
               <IconTooltip content="导出结果" placement="top">
-                <el-button text :icon="Download" aria-label="导出结果" />
+                <el-button text :icon="ExportDataIcon" aria-label="导出结果" />
               </IconTooltip>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -293,7 +293,7 @@
                             :column-index="largeValueEditor.columnIndex"
                             :column-name="activeResult.columns[largeValueEditor.columnIndex]"
                             @save="saveLargeValueDraft" />
-    <el-dialog v-model="changesDialogVisible" title="结果变更清单" width="760px" append-to-body>
+    <el-dialog :close-icon="CloseIcon" v-model="changesDialogVisible" title="结果变更清单" width="760px" append-to-body>
       <div class="result-change-summary">
         <span>目标表：{{ activeResult?.mutationTarget?.qualifiedName || "—" }}</span>
         <span>锁策略：{{ activeResult?.mutationTarget?.lockMode || "WAIT" }}</span>
@@ -313,14 +313,16 @@
 </template>
 
 <script setup lang="ts">
+import {
+  AddRowIcon, ApplyChangesIcon, ChangeListIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon,
+  ChevronRightIcon, ClearIcon, CloseIcon, CompareRecordsIcon, CopyIcon, EditResultIcon, ExportDataIcon,
+  JumpColumnIcon, RemoveRowIcon, RestoreColumnsIcon, ResultTableIcon, SingleRecordIcon, UndoDraftIcon
+} from "../icons";
 import { computed, h, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import ExecutionPlanView from "./ExecutionPlanView.vue";
 import ExecutionPlanToolbar from "./ExecutionPlanToolbar.vue";
 import { ElMessage } from "element-plus";
-import {
-  ArrowDown, ArrowLeft, ArrowRight, Check, CircleCheck, CopyDocument, DataAnalysis, Document, Download, EditPen,
-  Grid, Minus, Plus, Postcard, RefreshLeft, ScaleToOriginal
-} from "@element-plus/icons-vue";
+import { DataAnalysis } from "@element-plus/icons-vue";
 import type { TabsPaneContext } from "element-plus";
 import type { QueryColumn, QueryExecutionState, QueryResult, ResultExportFormat, ResultExportRequest,
   ExecutionTimelineStage, SelectedResultColumn } from "../types";

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="editor-web/public/assets/branding/dbstudio-cat-only.png" width="96" alt="DBStudio 标志">
+  <img src="editor-web/public/assets/branding/dbstudio-logo-rounded.png" width="96" alt="DBStudio 标志">
 </p>
 
 <h1 align="center">DBStudio</h1>

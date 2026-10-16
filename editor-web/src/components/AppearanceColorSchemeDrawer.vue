@@ -8,8 +8,8 @@
           <span>亮色和深色分别保存，当前草稿只在保存后应用</span>
         </div>
         <el-radio-group v-model="mode" size="small" aria-label="配色方案模式">
-          <el-radio-button value="light"><Sunny /> 亮色</el-radio-button>
-          <el-radio-button value="dark"><Moon /> 深色</el-radio-button>
+          <el-radio-button value="light"><SunIcon /> 亮色</el-radio-button>
+          <el-radio-button value="dark"><MoonIcon /> 深色</el-radio-button>
         </el-radio-group>
       </div>
 
@@ -25,7 +25,7 @@
               <i /><i /><i />
             </span>
             <span class="appearance-preset-copy"><strong>{{ preset.label }}</strong><small>{{ preset.description }}</small></span>
-            <el-icon v-if="activeScheme.presetId === preset.id"><Check /></el-icon>
+            <el-icon v-if="activeScheme.presetId === preset.id"><CheckIcon /></el-icon>
           </button>
         </div>
       </section>
@@ -56,8 +56,14 @@
         <div class="appearance-section-heading"><div><strong>编辑器</strong><span>字体、尺寸与编辑器基础颜色</span></div></div>
         <div class="appearance-fields appearance-fields-three">
           <label>字体<select :value="activeScheme.editor.fontFamily" @change="updateFont('editor', $event)"><option v-for="font in fonts" :key="font.id" :value="font.id">{{ font.label }}</option></select></label>
-          <label>字号<el-input-number :model-value="activeScheme.editor.fontSize" :min="10" :max="24" size="small" controls-position="right" @update:model-value="activeScheme.editor.fontSize = $event ?? 13; markCustom()" /></label>
-          <label>行高<el-input-number :model-value="activeScheme.editor.lineHeight" :min="14" :max="36" size="small" controls-position="right" @update:model-value="activeScheme.editor.lineHeight = $event ?? 21; markCustom()" /></label>
+          <label>字号<el-input-number :model-value="activeScheme.editor.fontSize" :min="10" :max="24" size="small" controls-position="right" @update:model-value="activeScheme.editor.fontSize = $event ?? 13; markCustom()">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number></label>
+          <label>行高<el-input-number :model-value="activeScheme.editor.lineHeight" :min="14" :max="36" size="small" controls-position="right" @update:model-value="activeScheme.editor.lineHeight = $event ?? 21; markCustom()">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number></label>
         </div>
         <div class="appearance-fields appearance-fields-four">
           <ColorField label="背景" :value="activeScheme.editor.background" @update="updateColor('editor', 'background', $event)" />
@@ -98,7 +104,7 @@
               <span class="appearance-loading-preview" :style="{ background: activeScheme.result.background }">
                 <img :src="mode === 'dark' ? '/assets/branding/dbstudio-sql-loading-v4-dark.webp' : '/assets/branding/dbstudio-sql-loading-v4.webp'" alt="" />
               </span>
-              <span><strong>DBStudio</strong><small>品牌插画</small></span><Check v-if="activeScheme.result.loadingAnimation === 'dbstudio'" />
+              <span><strong>DBStudio</strong><small>品牌插画</small></span><CheckIcon v-if="activeScheme.result.loadingAnimation === 'dbstudio'" />
             </button>
             <button type="button" class="appearance-loading-option"
                     :class="{ active: activeScheme.result.loadingAnimation === 'wave-physics' }"
@@ -107,7 +113,7 @@
               <span class="appearance-loading-preview" :style="{ background: activeScheme.result.background }">
                 <WavePhysicsLoader :theme="mode" compact />
               </span>
-              <span><strong>Wave Physics</strong><small>弹跳波浪</small></span><Check v-if="activeScheme.result.loadingAnimation === 'wave-physics'" />
+              <span><strong>Wave Physics</strong><small>弹跳波浪</small></span><CheckIcon v-if="activeScheme.result.loadingAnimation === 'wave-physics'" />
             </button>
             <button type="button" class="appearance-loading-option"
                     :class="{ active: activeScheme.result.loadingAnimation === 'sql-timeline' }"
@@ -117,13 +123,16 @@
                 <SqlExecutionTimelineLoader stage="planning" :started-at="previewStartedAt"
                                             :color="activeScheme.result.selectionBorder" compact />
               </span>
-              <span><strong>SQL Timeline</strong><small>SQL 执行时间线</small></span><Check v-if="activeScheme.result.loadingAnimation === 'sql-timeline'" />
+              <span><strong>SQL Timeline</strong><small>SQL 执行时间线</small></span><CheckIcon v-if="activeScheme.result.loadingAnimation === 'sql-timeline'" />
             </button>
           </div>
         </div>
         <div class="appearance-fields appearance-fields-two">
           <label>字体<select :value="activeScheme.result.fontFamily" @change="updateFont('result', $event)"><option v-for="font in fonts" :key="font.id" :value="font.id">{{ font.label }}</option></select></label>
-          <label>字号<el-input-number :model-value="activeScheme.result.fontSize" :min="10" :max="24" size="small" controls-position="right" @update:model-value="activeScheme.result.fontSize = $event ?? 12; markCustom()" /></label>
+          <label>字号<el-input-number :model-value="activeScheme.result.fontSize" :min="10" :max="24" size="small" controls-position="right" @update:model-value="activeScheme.result.fontSize = $event ?? 12; markCustom()">
+            <template #increase-icon><ChevronUpIcon /></template>
+            <template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number></label>
         </div>
         <div class="appearance-fields appearance-fields-four">
           <ColorField label="表格背景" :value="activeScheme.result.background" @update="updateColor('result', 'background', $event)" />
@@ -157,8 +166,10 @@
 </template>
 
 <script setup lang="ts">
+import {
+  CheckIcon, ChevronDownIcon, ChevronUpIcon, MoonIcon, SunIcon
+} from "../icons";
 import { computed, defineComponent, h, ref, watch } from "vue";
-import { Check, Moon, Sunny } from "@element-plus/icons-vue";
 import type { ColorSchemeSettings, AppearanceMode, ModeColorScheme, FontFamilyId, ResultLoadingAnimation, TextStyle } from "../appearance";
 import { applyPreset, cloneColorSchemes, COLOR_SCHEME_PRESETS, FONT_FAMILY_OPTIONS, fontFamilyCss } from "../appearance";
 import SqlExecutionTimelineLoader from "./SqlExecutionTimelineLoader.vue";

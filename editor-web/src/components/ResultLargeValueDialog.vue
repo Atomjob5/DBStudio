@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" :title="dialogTitle" width="680px" append-to-body
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" :title="dialogTitle" width="680px" append-to-body
              @update:model-value="$emit('update:modelValue', $event)">
     <el-alert v-if="family === 'blob'" title="BLOB 不在表格中展开；请选择文件作为草稿，应用时流式写入数据库。"
               type="info" :closable="false" show-icon />
@@ -22,6 +22,9 @@
 </template>
 
 <script setup lang="ts">
+import {
+  CloseIcon
+} from "../icons";
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { rpc } from "../bridge/rpc";

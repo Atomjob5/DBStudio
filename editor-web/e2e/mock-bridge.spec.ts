@@ -143,6 +143,39 @@ test.beforeEach(async ({ page }, testInfo) => {
   if (!releaseNotesTest) await ensureMockWorkspace(page);
 });
 
+test("uses semantic action icons and larger workspace navigation in both themes", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  await connectMock(page);
+  const nav = page.getByRole("navigation", { name: "工作区工具导航" });
+  for (const [label, icon] of [["数据库对象", "database-objects"], ["连接管理", "connection-manager"]]) {
+    const button = nav.getByRole("button", { name: label, exact: true });
+    await expect(button.locator("svg")).toHaveAttribute("data-icon", icon);
+    const glyph = await button.locator("svg").boundingBox();
+    const target = await button.boundingBox();
+    expect(glyph?.width).toBe(22);
+    expect(glyph?.height).toBe(22);
+    expect(target?.width).toBe(32);
+    expect(target?.height).toBe(32);
+    expect(Math.abs(glyph!.x + 11 - (target!.x + 16))).toBeLessThan(1);
+  }
+  await expect(page.getByRole("button", { name: "转换大写", exact: true }).locator("svg")).toHaveAttribute("data-icon", "sql-uppercase");
+  await expect(page.getByRole("button", { name: "全部注释", exact: true }).locator("svg")).toHaveAttribute("data-icon", "block-comment");
+  await expect(page.getByRole("button", { name: "执行", exact: true }).locator("svg")).toHaveAttribute("data-icon", "execute-sql");
+  await replaceSql(page, "select * from sample");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "跳转列", exact: true }).locator("svg")).toHaveAttribute("data-icon", "jump-column");
+  await page.locator(".connection-pill-wrap").hover();
+  await page.mouse.move(720, 420);
+  await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("icon-workbench-light.png") });
+  await page.getByRole("button", { name: "切换界面主题", exact: true }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.mouse.move(720, 420);
+  await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("icon-workbench-dark.png") });
+});
+
 test("shows execution plans as independent result tabs", async ({ page, context }, testInfo) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:4173" });
@@ -306,8 +339,8 @@ test("keeps result status actions evenly spaced", async ({ page }) => {
   expect(Math.abs((centers[1] - centers[0]) - (centers[2] - centers[1]))).toBeLessThanOrEqual(1);
 });
 
-test("previews connection workbook imports in a responsive confirmation dialog", async ({ page }) => {
-  await page.getByRole("button", { name: "新增或批量管理数据库链接" }).click();
+test("previews connection workbook imports in a responsive confirmation dialog", async ({ page }, testInfo) => {
+  await page.locator('button[aria-label="新增或批量管理数据库链接"]').click();
   await page.getByRole("menuitem", { name: "批量导入链接" }).click();
   const dialog = page.getByRole("dialog", { name: "批量导入数据库链接" });
   await expect(dialog).toBeVisible();
@@ -329,6 +362,7 @@ test("previews connection workbook imports in a responsive confirmation dialog",
   expect(bounds).not.toBeNull();
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(1440);
+  await page.screenshot({ path: testInfo.outputPath("icon-connection-import.png") });
 
   await dialog.getByRole("button", { name: "编辑导入信息" }).click();
   const drawer = page.getByRole("dialog", { name: "修改待导入链接" });
@@ -1043,6 +1077,7 @@ test("shares completion cache across editors and refreshes it only from the obje
 });
 
 test("edits a FOR UPDATE result in two stages before committing", async ({ page }) => {
+  test.setTimeout(60_000);
   await connectMock(page);
   await dismissCompletionSchemaDialog(page);
   const editor = page.locator(".monaco-editor .view-lines");
@@ -1051,6 +1086,33 @@ test("edits a FOR UPDATE result in two stages before committing", async ({ page 
   await page.keyboard.insertText("select id, name from sample for update");
   await page.getByRole("button", { name: "执行", exact: true }).click();
   await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+
+  const transactionShell = page.locator(".transaction-actions-shell");
+  await expect.poll(() => transactionShell.evaluate(element => getComputedStyle(element).animationName)).toBe("none");
+  for (const [width, theme] of [[1440, "light"], [1440, "dark"], [1024, "dark"], [1024, "light"]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    if (await page.locator("html").getAttribute("data-theme") !== theme) {
+      await page.getByRole("button", { name: "切换界面主题", exact: true }).click();
+    }
+    const geometry = await page.getByRole("group", { name: "事务操作", exact: true }).evaluate(group => {
+      const shell = group.parentElement!.getBoundingClientRect();
+      const buttons = [...group.querySelectorAll("button")].map(button => {
+        const rect = button.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, right: rect.right, width: rect.width, height: rect.height,
+          visibleWidth: Math.min(rect.right, shell.right) - Math.max(rect.left, shell.left),
+          radius: getComputedStyle(button).borderRadius };
+      });
+      return { width: shell.width, buttons, gap: buttons[1].x - buttons[0].right };
+    });
+    expect(geometry.width).toBe(70);
+    expect(geometry.gap).toBe(6);
+    expect(geometry.buttons).toHaveLength(2);
+    expect(geometry.buttons[0].y).toBe(geometry.buttons[1].y);
+    for (const button of geometry.buttons) {
+      expect(button).toMatchObject({ width: 32, height: 34, visibleWidth: 32, radius: "10px" });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   const unlock = page.getByRole("button", { name: "切换结果编辑模式", exact: true });
   const post = page.getByRole("button", { name: "应用更改", exact: true });
@@ -1706,7 +1768,7 @@ test("supports Apple appearance, system theme settings and compact windows", asy
   await expect(page.getByText("斑马纹", { exact: true })).toBeVisible();
   await expect(page.getByText("多列复制分隔符", { exact: true })).toBeVisible();
   const compactRows = page.locator(".settings-drawer .compact-setting-row");
-  await expect(compactRows).toHaveCount(24);
+  await expect(compactRows).toHaveCount(27);
   expect(await compactRows.evaluateAll((rows) => rows.every((row) => {
     const style = getComputedStyle(row);
     const label = row.querySelector(".el-form-item__label")?.getBoundingClientRect();

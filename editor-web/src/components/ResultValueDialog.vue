@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" class="result-value-dialog" width="min(760px, 86vw)"
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" class="result-value-dialog" width="min(760px, 86vw)"
              append-to-body destroy-on-close :show-close="true"
              @update:model-value="$emit('update:modelValue', $event)">
     <el-tabs v-if="formattedJson !== undefined" v-model="activeView" class="result-value-tabs">
@@ -15,6 +15,9 @@
 </template>
 
 <script setup lang="ts">
+import {
+  CloseIcon
+} from "../icons";
 import { computed, ref, watch } from "vue";
 import { formatJsonValue } from "../resultGrid";
 

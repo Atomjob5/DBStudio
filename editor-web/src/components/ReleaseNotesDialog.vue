@@ -1,5 +1,5 @@
 <template>
-  <el-dialog
+  <el-dialog :close-icon="CloseIcon"
     :model-value="modelValue"
     class="release-notes-dialog"
     modal-class="release-notes-overlay"
@@ -55,16 +55,11 @@
 </template>
 
 <script setup lang="ts">
-import Lenis, { type VirtualScrollData } from "lenis";
 import {
-  ArrowDown,
-  CircleCheckFilled,
-  CopyDocument,
-  DataAnalysis,
-  DocumentChecked,
-  MagicStick,
-  Timer
-} from "@element-plus/icons-vue";
+  CloseIcon
+} from "../icons";
+import Lenis, { type VirtualScrollData } from "lenis";
+import { ArrowDown, CircleCheckFilled, CopyDocument, DataAnalysis, DocumentChecked, MagicStick, Timer } from "@element-plus/icons-vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component, type ComponentPublicInstance } from "vue";
 import { compareReleaseVersions, type ReleaseNoteIcon, type ReleaseNoteItem, type ReleaseNoteTone, type ReleaseNotesRelease } from "../releaseNotes";
 

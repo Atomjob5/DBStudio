@@ -12,7 +12,7 @@
       <div v-if="!planActive" class="status-result-actions" role="toolbar" aria-label="结果操作工具栏">
         <span class="auto-refresh-trigger" @contextmenu.prevent.stop="autoRefreshMenuVisible = true">
           <IconTooltip :content="autoRefreshTooltip" placement="top">
-            <el-button text :icon="RefreshRight" aria-label="切换定时刷新"
+            <el-button text :icon="AutoRefreshIcon" aria-label="切换定时刷新"
                        :aria-pressed="autoRefreshEnabled" :disabled="!canAutoRefresh"
                        :class="{ 'is-auto-refresh-enabled': autoRefreshEnabled }"
                        @click.stop="$emit('toggle-auto-refresh')" />
@@ -21,21 +21,21 @@
                aria-label="定时刷新周期" @click.stop @contextmenu.prevent>
             <button v-for="seconds in AUTO_REFRESH_PRESETS" :key="seconds" type="button" role="menuitem"
                     @click="selectAutoRefreshInterval(seconds)">
-              <el-icon><Check v-if="autoRefreshIntervalSeconds === seconds" /></el-icon>
+              <el-icon><CheckIcon v-if="autoRefreshIntervalSeconds === seconds" /></el-icon>
               <span>{{ seconds }} 秒</span>
             </button>
             <button class="custom-interval" type="button" role="menuitem" @click="openCustomAutoRefreshInterval">
-              <el-icon><Check v-if="!AUTO_REFRESH_PRESETS.includes(autoRefreshIntervalSeconds)" /></el-icon>
+              <el-icon><CheckIcon v-if="!AUTO_REFRESH_PRESETS.includes(autoRefreshIntervalSeconds)" /></el-icon>
               <span>自定义…</span>
             </button>
           </div>
         </span>
         <IconTooltip :content="nextPageTooltip" placement="top">
-          <el-button text :icon="ArrowDown" aria-label="下一页数据" :disabled="!canLoadMore"
+          <el-button text :icon="LoadNextPageIcon" aria-label="下一页数据" :disabled="!canLoadMore"
                      :loading="loadingMode === 'next'" @click="$emit('load-next')" />
         </IconTooltip>
         <IconTooltip :content="allRowsTooltip" placement="top">
-          <el-button text :icon="DArrowRight" style="rotate: 90deg;" aria-label="获取全部数据"
+          <el-button text :icon="LoadAllRowsIcon" aria-label="获取全部数据"
                      :disabled="!canLoadMore" :loading="loadingMode === 'all'" @click="$emit('load-all')" />
         </IconTooltip>
       </div>
@@ -52,7 +52,7 @@
         <template #reference>
           <button class="system-status-summary" type="button" aria-label="系统状态和通知"
                   @focus="systemPopoverVisible = true" @blur="systemPopoverVisible = false">
-            <component :is="systemIcon(currentSystemItem)"
+            <component :is="systemActionIcon(currentSystemItem)"
                        :class="{ 'is-loading': currentSystemItem?.tone === 'running' }" />
             <span>{{ currentSystemItem?.message }}</span>
             <small v-if="sortedSystemItems.length > 1">
@@ -72,7 +72,7 @@
       </el-popover>
     </div>
 
-    <el-dialog v-model="remarksDialog" title="字段备注" width="520px" append-to-body>
+    <el-dialog :close-icon="CloseIcon" v-model="remarksDialog" title="字段备注" width="520px" append-to-body>
       <dl v-if="selectedColumn" class="column-remarks-detail">
         <dt>字段</dt><dd>{{ selectedColumn.label }}</dd>
         <dt>完整路径</dt><dd>{{ columnPath }}</dd>
@@ -81,26 +81,20 @@
       </dl>
       <template #footer>
         <el-button @click="remarksDialog = false">关闭</el-button>
-        <el-button type="primary" :icon="CopyDocument" @click="copyRemarks">复制备注</el-button>
+        <el-button type="primary" :icon="CopyIcon" @click="copyRemarks">复制备注</el-button>
       </template>
     </el-dialog>
   </el-footer>
 </template>
 
 <script setup lang="ts">
+import {
+  AutoRefreshIcon, CheckIcon, CloseIcon, CopyIcon, LoadAllRowsIcon, LoadNextPageIcon, StatusErrorIcon,
+  StatusInfoIcon, StatusSuccessIcon, StatusWarningIcon
+} from "../icons";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import {
-  ArrowDown,
-  Check,
-  CircleCheckFilled,
-  CopyDocument,
-  DArrowRight,
-  InfoFilled,
-  Loading,
-  RefreshRight,
-  WarningFilled
-} from "@element-plus/icons-vue";
+import { CircleCheckFilled, InfoFilled, Loading, WarningFilled } from "@element-plus/icons-vue";
 import { writeClipboardText } from "../clipboard";
 import IconTooltip from "./IconTooltip.vue";
 import type { SelectedResultColumn, StatusBarSystemItem } from "../types";
@@ -182,6 +176,14 @@ function stopRotation(): void {
   rotationTimer = undefined;
 }
 
+function systemActionIcon(item?: StatusBarSystemItem) {
+  if (item?.tone === "error") return StatusErrorIcon;
+  if (item?.tone === "warning") return StatusWarningIcon;
+  if (item?.tone === "running") return Loading;
+  if (item?.tone === "success") return StatusSuccessIcon;
+  return StatusInfoIcon;
+}
+
 function systemIcon(item?: StatusBarSystemItem) {
   if (item?.tone === "error" || item?.tone === "warning") return WarningFilled;
   if (item?.tone === "running") return Loading;
@@ -217,7 +219,7 @@ function selectAutoRefreshInterval(seconds: number): void {
 async function openCustomAutoRefreshInterval(): Promise<void> {
   closeAutoRefreshMenu();
   try {
-    const response = await ElMessageBox.prompt("请输入 1 到 3600 之间的整数秒数", "自定义定时刷新周期", {
+    const response = await ElMessageBox.prompt("请输入 1 到 3600 之间的整数秒数", "自定义定时刷新周期", { closeIcon: CloseIcon,
       inputValue: String(props.autoRefreshIntervalSeconds),
       inputValidator: (value) => {
         const seconds = Number(value);

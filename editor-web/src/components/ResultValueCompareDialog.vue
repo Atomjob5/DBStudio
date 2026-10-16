@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" class="result-value-compare-dialog"
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" class="result-value-compare-dialog"
              :data-theme="theme" modal-class="result-value-compare-overlay"
              transition="result-compare"
              width="min(1100px, 90vw)" append-to-body destroy-on-close
@@ -13,6 +13,9 @@
 </template>
 
 <script setup lang="ts">
+import {
+  CloseIcon
+} from "../icons";
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import * as monaco from "../monaco";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";

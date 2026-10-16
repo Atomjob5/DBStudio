@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" title="导入 CSV / TSV" width="820px" class="csv-dialog" :close-on-click-modal="false"
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" title="导入 CSV / TSV" width="820px" class="csv-dialog" :close-on-click-modal="false"
              @update:model-value="$emit('update:modelValue', $event)">
     <el-steps :active="step" finish-status="success" align-center class="csv-steps">
       <el-step title="选择文件" /><el-step title="预览与映射" /><el-step title="导入" />
@@ -15,7 +15,7 @@
         </div>
         <el-form label-position="top" class="csv-options">
           <el-form-item label="本地文件" class="span-two"><el-input :model-value="preview?.name" readonly placeholder="尚未选择文件" /></el-form-item>
-          <el-form-item label="文本编码"><el-select v-model="charset"><el-option v-for="item in ['UTF-8','GB18030','UTF-16LE']" :key="item" :value="item" /></el-select></el-form-item>
+          <el-form-item label="文本编码"><el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="charset"><el-option v-for="item in ['UTF-8','GB18030','UTF-16LE']" :key="item" :value="item" /></el-select></el-form-item>
           <el-form-item label="字段分隔符"><el-radio-group v-model="delimiter"><el-radio-button value=",">逗号</el-radio-button><el-radio-button value="\t">制表符</el-radio-button></el-radio-group></el-form-item>
         </el-form>
       </template>
@@ -47,6 +47,9 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ChevronDownIcon, ClearIcon, CloseIcon
+} from "../icons";
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { Document } from "@element-plus/icons-vue";

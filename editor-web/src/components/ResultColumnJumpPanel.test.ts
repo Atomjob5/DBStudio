@@ -20,6 +20,9 @@ describe("ResultColumnJumpPanel", () => {
     expect(wrapper.emitted("jump")).toEqual([[2]]);
     expect(wrapper.emitted("update:query")).toBeUndefined();
     expect(wrapper.get("input").element.value).toBe("NAME");
+    expect(wrapper.get('[aria-label="固定跳转列面板"] svg').attributes("data-icon")).toBe("pin");
+    await wrapper.setProps({ pinned: true });
+    expect(wrapper.get('[aria-label="固定跳转列面板"] svg').attributes("data-icon")).toBe("unpin");
     await wrapper.setProps({ query: "CUSTOMER" });
     expect(wrapper.findAll(".column-jump-item")).toHaveLength(1);
     await wrapper.setProps({ query: "商品" });

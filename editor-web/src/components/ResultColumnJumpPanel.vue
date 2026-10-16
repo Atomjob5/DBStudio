@@ -1,14 +1,14 @@
 <template>
   <aside class="column-jump-panel" aria-label="跳转列面板" @keydown.stop="handleKeydown" @pointermove.stop>
     <header>
-      <el-icon><Grid /></el-icon><strong>跳转列</strong>
+      <el-icon><JumpColumnIcon /></el-icon><strong>跳转列</strong>
       <IconTooltip :content="pinned ? '取消固定跳转列面板' : '固定跳转列面板'">
-        <el-button text :icon="Location" :type="pinned ? 'primary' : 'default'"
+        <el-button text :icon="pinned ? UnpinIcon : PinIcon" :type="pinned ? 'primary' : 'default'"
                    :aria-pressed="pinned" aria-label="固定跳转列面板" @click="$emit('update:pinned', !pinned)" />
       </IconTooltip>
-      <el-button text :icon="Close" aria-label="关闭跳转列面板" @click="$emit('close')" />
+      <el-button text :icon="CloseIcon" aria-label="关闭跳转列面板" @click="$emit('close')" />
     </header>
-    <el-input ref="search" class="column-jump-search" :model-value="query" :prefix-icon="Search" clearable
+    <el-input :clear-icon="ClearIcon" ref="search" class="column-jump-search" :model-value="query" :prefix-icon="Search" clearable
               placeholder="搜索列/注释..." aria-label="搜索跳转列"
               @update:model-value="$emit('update:query', $event)" />
     <div ref="list" class="column-jump-list" aria-label="可跳转列">
@@ -26,8 +26,11 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ClearIcon, CloseIcon, JumpColumnIcon, PinIcon, UnpinIcon
+} from "../icons";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { Close, Grid, Location, Search } from "@element-plus/icons-vue";
+import { Search } from "@element-plus/icons-vue";
 import { matchesColumnQuery, type ColumnOption } from "../columnFilter";
 import IconTooltip from "./IconTooltip.vue";
 

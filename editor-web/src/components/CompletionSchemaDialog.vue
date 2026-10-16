@@ -1,12 +1,12 @@
 <template>
-  <el-dialog :model-value="modelValue" :title="refresh ? '刷新 SQL 补全缓存' : '选择 SQL 补全 Schema'"
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" :title="refresh ? '刷新 SQL 补全缓存' : '选择 SQL 补全 Schema'"
              width="560px" :close-on-click-modal="false" destroy-on-close
              @close="cancel">
     <p class="schema-intro">
       {{ refresh ? "请选择本次要重新缓存的 Schema。刷新失败时会继续使用旧缓存。"
         : "仅缓存选中的表、视图和字段；以后可从数据库对象面板手工刷新。" }}
     </p>
-    <el-input v-model="filter" clearable placeholder="筛选 Schema" aria-label="筛选补全Schema" />
+    <el-input :clear-icon="ClearIcon" v-model="filter" clearable placeholder="筛选 Schema" aria-label="筛选补全Schema" />
     <div class="schema-list">
       <section v-if="regularNamespaces.length">
         <div class="group-title">
@@ -47,6 +47,9 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ClearIcon, CloseIcon
+} from "../icons";
 import { computed, ref, watch } from "vue";
 import type { CompletionNamespaceDescriptor } from "../types";
 

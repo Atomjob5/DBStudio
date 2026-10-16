@@ -1109,6 +1109,17 @@ describe("App result loading status toolbar", () => {
     expect(settings.colorSchemes).toEqual(saved);
   });
 
+  it("uses distinct semantic glyphs for SQL operations and workspace navigation", () => {
+    const actions = {
+      "转换大写": "sql-uppercase", "转换小写": "sql-lowercase", "转换为in语句": "sql-in",
+      "单行注释": "line-comment", "全部注释": "block-comment", "格式化 SQL": "format-sql",
+      "压缩 SQL": "compact-sql", "数据库对象": "database-objects", "连接管理": "connection-manager"
+    };
+    for (const [label, icon] of Object.entries(actions)) {
+      expect(wrapper.get(`button[aria-label="${label}"] svg`).attributes("data-icon")).toBe(icon);
+    }
+  });
+
   it("formats a selection and compacts the whole document from icon toolbar buttons", async () => {
     const editors = useEditorStore();
     const formatButton = wrapper.get('button[aria-label="格式化 SQL"]');
@@ -2573,12 +2584,25 @@ describe("App result loading status toolbar", () => {
     editors.patch("bootstrap-editor", { transactionDirty: true, transactionState: "active" });
     await nextTick();
     const group = wrapper.get(".query-actions");
+    expect(group.attributes("role")).toBe("group");
+    expect(group.attributes("aria-label")).toBe("事务操作");
+    expect(group.classes()).not.toContain("el-button-group");
     const commit = group.get('button[aria-label="提交事务"]');
     const rollback = group.get('button[aria-label="回滚事务"]');
     expect(commit.classes()).toContain("el-button--success");
     expect(rollback.classes()).toContain("el-button--danger");
     expect(commit.attributes("disabled")).toBeUndefined();
     expect(rollback.attributes("disabled")).toBeUndefined();
+
+    editors.patch("bootstrap-editor", { transactionOperation: "committing" });
+    await nextTick();
+    expect(commit.classes()).toContain("is-loading");
+    expect(rollback.attributes("disabled")).toBeDefined();
+    editors.patch("bootstrap-editor", { transactionOperation: "rolling-back" });
+    await nextTick();
+    expect(rollback.classes()).toContain("is-loading");
+    expect(commit.attributes("disabled")).toBeDefined();
+    editors.patch("bootstrap-editor", { transactionOperation: "idle" });
 
     editors.patch("bootstrap-editor", { busy: true, executionPhase: "running", activeExecutionId: "execution-dml" });
     await nextTick();

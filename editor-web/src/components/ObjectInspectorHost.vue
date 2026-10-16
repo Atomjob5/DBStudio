@@ -19,7 +19,7 @@
             <template #reference>
               <button class="icon-button" :class="{ active: windowState.opacityOpen }" title="窗口透明度"
                       aria-label="窗口透明度" :aria-expanded="windowState.opacityOpen">
-                <el-icon :size="15"><View /></el-icon>
+                <el-icon :size="15"><WindowOpacityIcon /></el-icon>
               </button>
             </template>
             <div class="opacity-popover" @pointerdown.stop>
@@ -32,10 +32,10 @@
                   :title="windowState.pinned ? '取消钉住' : '钉住窗口'"
                   :aria-label="windowState.pinned ? '取消钉住' : '钉住窗口'"
                   @click="togglePin(windowState)">
-            <el-icon :size="15"><LocationFilled /></el-icon>
+            <el-icon :size="15"><UnpinIcon v-if="windowState.pinned" /><PinIcon v-else /></el-icon>
           </button>
           <button class="icon-button" title="关闭" aria-label="关闭" @click="close(windowState.id)">
-            <el-icon :size="15"><Close /></el-icon>
+            <el-icon :size="15"><CloseIcon /></el-icon>
           </button>
         </div>
       </header>
@@ -121,8 +121,10 @@
 </template>
 
 <script setup lang="ts">
+import {
+  CloseIcon, PinIcon, UnpinIcon, WindowOpacityIcon
+} from "../icons";
 import { onBeforeUnmount, onMounted, reactive } from "vue";
-import { Close, LocationFilled, View } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
 import ObjectDdlViewer from "./ObjectDdlViewer.vue";
 import type { ObjectColumnInfo, ObjectDescriptor, ObjectIndexColumnInfo, ObjectIndexInfo,

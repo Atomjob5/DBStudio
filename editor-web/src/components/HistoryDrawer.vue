@@ -6,28 +6,28 @@
         <h2 :id="titleId" :class="titleClass">查询历史</h2>
         <div class="history-actions">
           <el-tooltip content="重置全部历史筛选" :show-after="800" :enterable="false" popper-class="history-filter-hint">
-            <el-button text circle :icon="RefreshLeft" aria-label="重置历史筛选" @click="reset" />
+            <el-button text circle :icon="ResetFilterIcon" aria-label="重置历史筛选" @click="reset" />
           </el-tooltip>
           <el-tooltip content="刷新查询历史" :show-after="800" :enterable="false" popper-class="history-filter-hint">
-            <el-button text circle :icon="Refresh" aria-label="刷新查询历史" :loading="loading" @click="refresh" />
+            <el-button text circle :icon="RefreshIcon" aria-label="刷新查询历史" :loading="loading" @click="refresh" />
           </el-tooltip>
         </div>
       </div>
     </template>
     <div class="history-content">
       <div class="history-toolbar">
-        <el-input v-model="keyword" :prefix-icon="Search" clearable placeholder="搜索 SQL" aria-label="搜索历史 SQL" />
+        <el-input :clear-icon="ClearIcon" v-model="keyword" :prefix-icon="Search" clearable placeholder="搜索 SQL" aria-label="搜索历史 SQL" />
         <div class="history-filter-icons" aria-label="历史筛选工具">
           <HistoryFilterPopover :visible="activeFilter === 'category'" label="筛选历史类别" title="筛选类别"
-                                :icon="Filter" :active="category !== 'ALL'" :summary="categorySummary"
+                                :icon="FilterIcon" :active="category !== 'ALL'" :summary="categorySummary"
                                 :clear-disabled="category === 'ALL'" @update:visible="setFilterVisible('category', $event)"
                                 @apply="applyCategory" @clear="clearCategory">
-            <el-select v-model="draftCategory" aria-label="历史类别" :teleported="false">
+            <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="draftCategory" aria-label="历史类别" :teleported="false">
               <el-option v-for="item in categories" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
           </HistoryFilterPopover>
           <HistoryFilterPopover :visible="activeFilter === 'time'" label="筛选历史时间" title="筛选时间（北京时间）"
-                                :icon="Calendar" :active="!!dateRange" :summary="timeSummary"
+                                :icon="CalendarIcon" :active="!!dateRange" :summary="timeSummary"
                                 :clear-disabled="!dateRange" :apply-disabled="!validDraftDates"
                                 @update:visible="setFilterVisible('time', $event)" @apply="applyTime" @clear="clearTime">
             <div class="history-date-shortcuts">
@@ -35,22 +35,32 @@
                 {{ days === 1 ? '今天' : `最近 ${days} 天` }}
               </el-button>
             </div>
-            <el-date-picker v-model="draftFrom" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
-                            placeholder="开始日期（北京时间）" aria-label="历史开始日期" :teleported="false" />
-            <el-date-picker v-model="draftTo" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
-                            placeholder="结束日期" aria-label="历史结束日期" :teleported="false" />
+            <el-date-picker :clear-icon="ClearIcon" v-model="draftFrom" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
+              placeholder="开始日期（北京时间）" aria-label="历史开始日期" :teleported="false">
+              <template #prev-month><ChevronLeftIcon /></template>
+              <template #next-month><ChevronRightIcon /></template>
+              <template #prev-year><DoubleChevronLeftIcon /></template>
+              <template #next-year><DoubleChevronRightIcon /></template>
+            </el-date-picker>
+            <el-date-picker :clear-icon="ClearIcon" v-model="draftTo" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
+              placeholder="结束日期" aria-label="历史结束日期" :teleported="false">
+              <template #prev-month><ChevronLeftIcon /></template>
+              <template #next-month><ChevronRightIcon /></template>
+              <template #prev-year><DoubleChevronLeftIcon /></template>
+              <template #next-year><DoubleChevronRightIcon /></template>
+            </el-date-picker>
             <span v-if="draftFrom && draftTo && draftFrom > draftTo" class="history-date-error" role="status">结束日期不能早于开始日期</span>
           </HistoryFilterPopover>
           <HistoryFilterPopover :visible="activeFilter === 'context'" label="筛选历史归属" title="筛选归属"
-                                :icon="Connection" :active="contextActive" :summary="contextSummary" :clear-disabled="!contextActive"
+                                :icon="ConnectionManagerIcon" :active="contextActive" :summary="contextSummary" :clear-disabled="!contextActive"
                                 @update:visible="setFilterVisible('context', $event)" @apply="applyContext" @clear="clearContext">
-            <el-select v-model="draftSystemId" clearable filterable placeholder="全部系统" aria-label="筛选历史系统" :teleported="false">
+            <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="draftSystemId" clearable filterable placeholder="全部系统" aria-label="筛选历史系统" :teleported="false">
               <el-option v-for="option in systemOptions" :key="option.id" :label="option.name" :value="option.id" />
             </el-select>
-            <el-select v-model="draftEnvironmentId" clearable filterable placeholder="全部环境" aria-label="筛选历史环境" :teleported="false">
+            <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="draftEnvironmentId" clearable filterable placeholder="全部环境" aria-label="筛选历史环境" :teleported="false">
               <el-option v-for="option in environmentOptions" :key="option.id" :label="option.name" :value="option.id" />
             </el-select>
-            <el-select v-model="draftProfileId" clearable filterable placeholder="全部链接" aria-label="筛选历史链接" :teleported="false">
+            <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-model="draftProfileId" clearable filterable placeholder="全部链接" aria-label="筛选历史链接" :teleported="false">
               <el-option v-for="option in profileOptions" :key="option.id" :label="option.name" :value="option.id" />
             </el-select>
           </HistoryFilterPopover>
@@ -91,7 +101,7 @@
       </el-table>
       <div class="history-footer">
         <span>共 {{ total }} 条 · 最近保留 5000 条</span>
-        <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total"
+        <el-pagination :prev-icon="ChevronLeftIcon" :next-icon="ChevronRightIcon" v-model:current-page="page" :page-size="pageSize" :total="total"
                        layout="prev, pager, next" size="small" background :disabled="loading" />
       </div>
     </div>
@@ -101,8 +111,12 @@
 </template>
 
 <script setup lang="ts">
+import {
+  CalendarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClearIcon, ConnectionManagerIcon,
+  DoubleChevronLeftIcon, DoubleChevronRightIcon, FilterIcon, RefreshIcon, ResetFilterIcon
+} from "../icons";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { Search, Refresh, RefreshLeft, Filter, Calendar, Connection } from "@element-plus/icons-vue";
+import { Search } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
 import { formatHistoryTime } from "../historyTime";
 import { historyCategoryLabel, historyContextId, historyDateRange, historyOptions, historyStatusLabel, historyStatusType } from "../history";

@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" title="查询历史详情" class="history-detail-dialog" width="min(960px, 94vw)" append-to-body
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" title="查询历史详情" class="history-detail-dialog" width="min(960px, 94vw)" append-to-body
              destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!opening"
              @update:model-value="$emit('update:modelValue', $event)">
     <div v-loading="loading" class="history-detail-content">
@@ -41,6 +41,9 @@
 </template>
 
 <script setup lang="ts">
+import {
+  CloseIcon
+} from "../icons";
 import { onBeforeUnmount, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { rpc } from "../bridge/rpc";

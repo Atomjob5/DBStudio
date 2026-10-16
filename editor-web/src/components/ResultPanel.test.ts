@@ -664,6 +664,7 @@ describe("ResultPanel streaming rendering", () => {
     expect(button().attributes("aria-label")).toBe("单个记录查看");
     expect(button().text()).toBe("");
     expect(button().find("svg").exists()).toBe(true);
+    expect(button().get("svg").attributes("data-icon")).toBe("single-record");
     const select = wrapper.findComponent({ name: "ElSelect" });
     select.vm.$emit("update:modelValue", [1]);
     await nextTick();
@@ -677,6 +678,7 @@ describe("ResultPanel streaming rendering", () => {
     await button().trigger("click");
     await nextTick();
     expect(wrapper.findComponent({ name: "ResultSingleRecordView" }).exists()).toBe(true);
+    expect(button().get("svg").attributes("data-icon")).toBe("result-table");
     const singleRecord = wrapper.findComponent({ name: "ResultSingleRecordView" });
     expect(singleRecord.exists()).toBe(true);
     expect(singleRecord.props("columns").map((column: { label: string }) => column.label))

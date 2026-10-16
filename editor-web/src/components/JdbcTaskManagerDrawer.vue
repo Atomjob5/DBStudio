@@ -9,11 +9,11 @@
           <span v-if="overLimitCount" class="is-warning">{{ overLimitCount }} 个超额占用</span>
         </div>
         <div class="jdbc-manager-actions">
-          <el-input v-model="filterText" clearable :prefix-icon="Search" placeholder="筛选线程、连接或编辑器"
+          <el-input :clear-icon="ClearIcon" v-model="filterText" clearable :prefix-icon="Search" placeholder="筛选线程、连接或编辑器"
                     aria-label="筛选JDBC线程" />
-          <el-button text :icon="Delete" aria-label="清理过期数据" :disabled="actionId !== ''"
+          <el-button text :icon="ClearHistoryIcon" aria-label="清理过期数据" :disabled="actionId !== ''"
                      @click="cleanup">清理过期数据</el-button>
-          <el-button text :icon="Refresh" aria-label="刷新JDBC线程" :loading="loading" @click="load()">刷新</el-button>
+          <el-button text :icon="RefreshIcon" aria-label="刷新JDBC线程" :loading="loading" @click="load()">刷新</el-button>
         </div>
       </div>
 
@@ -25,7 +25,7 @@
             <button class="jdbc-slot-toggle" type="button" :aria-expanded="expandedIds.has(slot.slotId)"
                     :aria-label="`${expandedIds.has(slot.slotId) ? '收起' : '展开'}线程 ${slot.slotNumber}`"
                     @click="toggle(slot)">
-              <el-icon class="jdbc-slot-arrow"><ArrowRight /></el-icon>
+              <el-icon class="jdbc-slot-arrow"><ChevronRightIcon /></el-icon>
               <span class="jdbc-slot-number">线程 {{ String(slot.slotNumber).padStart(2, "0") }}</span>
             </button>
             <div class="jdbc-slot-main">
@@ -55,12 +55,12 @@
             <div class="jdbc-slot-actions" @click.stop>
               <el-tooltip :content="probeTooltip(slot)" placement="top">
                 <span>
-                  <el-button size="small" :icon="Connection" :loading="actionId === `probe:${slot.slotId}`"
+                  <el-button size="small" :icon="ProbeConnectionIcon" :loading="actionId === `probe:${slot.slotId}`"
                              :disabled="!canProbe(slot) || actionId !== ''"
                              :aria-label="`探活线程 ${slot.slotNumber}`" @click="probe(slot)">探活</el-button>
                 </span>
               </el-tooltip>
-              <el-button size="small" type="danger" plain :icon="SwitchButton"
+              <el-button size="small" type="danger" plain :icon="DisconnectIcon"
                          :loading="actionId === `abort:${slot.slotId}`"
                          :disabled="!canAbort(slot) || actionId !== ''"
                          :aria-label="`强制断开线程 ${slot.slotNumber}`" @click="abortSlot(slot)">
@@ -97,7 +97,7 @@
       </div>
     </div>
 
-    <el-dialog v-model="sqlDialogVisible" title="完整 SQL" width="720px" append-to-body
+    <el-dialog :close-icon="CloseIcon" v-model="sqlDialogVisible" title="完整 SQL" width="720px" append-to-body
                class="jdbc-sql-dialog" @closed="sqlDetail = null">
       <div v-loading="sqlLoading" class="jdbc-sql-content">
         <div v-if="sqlDetail" class="jdbc-sql-meta">
@@ -111,9 +111,12 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ChevronRightIcon, ClearHistoryIcon, ClearIcon, CloseIcon, DisconnectIcon, ProbeConnectionIcon, RefreshIcon
+} from "../icons";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ArrowRight, Connection, Delete, Refresh, Search, SwitchButton } from "@element-plus/icons-vue";
+import { Search } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
 import type { JdbcConnectionSlotSnapshot, JdbcConnectionSlotsResponse, JdbcConnectionState,
   JdbcExecutionDetail, JdbcExecutionState, JdbcExecutionSummary } from "../types";
@@ -212,7 +215,7 @@ async function probe(slot: JdbcConnectionSlotSnapshot): Promise<void> {
 
 async function abortSlot(slot: JdbcConnectionSlotSnapshot): Promise<void> {
   try {
-    await ElMessageBox.confirm(abortMessage(slot), "强制断开 JDBC 连接", {
+    await ElMessageBox.confirm(abortMessage(slot), "强制断开 JDBC 连接", { closeIcon: CloseIcon,
       type: "error", confirmButtonText: "强制断开", cancelButtonText: "取消",
       confirmButtonClass: "el-button--danger", dangerouslyUseHTMLString: false
     });
@@ -233,7 +236,7 @@ async function cleanup(): Promise<void> {
   try {
     await ElMessageBox.confirm(
       "将清除所有线程中已完成的 SQL 记录，并重置已断开或异常的空线程。活动连接和运行中的 SQL 不受影响。",
-      "清理过期数据", { type: "warning", confirmButtonText: "清理", cancelButtonText: "取消" });
+      "清理过期数据", { closeIcon: CloseIcon, type: "warning", confirmButtonText: "清理", cancelButtonText: "取消" });
   } catch { return; }
   actionId.value = "cleanup";
   try {
