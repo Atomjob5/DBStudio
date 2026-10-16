@@ -1229,9 +1229,10 @@ test("transforms and comments only the selected SQL with Monaco undo support", a
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:4173" });
   const uppercase = page.getByRole("button", { name: "转换大写", exact: true });
   const lowercase = page.getByRole("button", { name: "转换小写", exact: true });
+  const toInClause = page.getByRole("button", { name: "转换为in语句", exact: true });
   const lineComment = page.getByRole("button", { name: "单行注释", exact: true });
   const blockComment = page.getByRole("button", { name: "全部注释", exact: true });
-  const localActions = [uppercase, lowercase, lineComment, blockComment];
+  const localActions = [uppercase, lowercase, toInClause, lineComment, blockComment];
   for (const action of localActions) await expect(action).toBeDisabled();
 
   const editor = page.locator(".monaco-editor .view-lines");
@@ -1281,6 +1282,51 @@ test("transforms and comments only the selected SQL with Monaco undo support", a
 
   await page.keyboard.press("ArrowRight");
   for (const action of localActions) await expect(action).toBeDisabled();
+});
+
+test("converts selected lines to an IN clause without a connection and supports undo and redo", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:4173" });
+  const convert = page.getByRole("button", { name: "转换为in语句", exact: true });
+  await expect(convert).toBeDisabled();
+  await expect(page.getByRole("button", { name: "执行", exact: true })).toBeDisabled();
+
+  const prefix = "select * from orders where code ";
+  const values = " A \n\nO'Reilly\n001\nA,B\nA";
+  const suffix = "\n-- keep this SQL";
+  const original = prefix + values + suffix;
+  const clause = "IN ('A', 'O''Reilly', '001', 'A,B', 'A')";
+  await replaceSql(page, original);
+  await expect(convert).toBeDisabled();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ArrowLeft");
+  for (let index = 0; index < prefix.length; index++) await page.keyboard.press("ArrowRight");
+  for (let index = 0; index < values.length; index++) await page.keyboard.press("Shift+ArrowRight");
+  await expect(convert).toBeEnabled();
+  await convert.click();
+
+  const expectCopiedText = async (text: string) => {
+    await page.keyboard.press("ControlOrMeta+C");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  };
+  // The replacement remains selected and the surrounding SQL is untouched.
+  await expectCopiedText(clause);
+  await page.keyboard.press("ControlOrMeta+A");
+  await expectCopiedText(prefix + clause + suffix);
+  await page.keyboard.press("ControlOrMeta+Z");
+  await page.keyboard.press("ControlOrMeta+A");
+  await expectCopiedText(original);
+  await page.keyboard.press("ControlOrMeta+Shift+Z");
+  await page.keyboard.press("ControlOrMeta+A");
+  await expectCopiedText(prefix + clause + suffix);
+  await page.keyboard.press("ArrowRight");
+  await expect(convert).toBeDisabled();
+
+  await replaceSql(page, "  \n\t\n ");
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+C");
+  const whitespace = await page.evaluate(() => navigator.clipboard.readText());
+  await convert.click();
+  await expectCopiedText(whitespace);
 });
 
 test("uses a static spectrum edge when reduced motion is enabled", async ({ page }) => {
@@ -1765,8 +1811,9 @@ test("supports Apple appearance, system theme settings and compact windows", asy
   await expect(shortcutDrawer).toBeVisible();
   await expect(shortcutDrawer.getByRole("heading", { name: "快捷键", exact: true })).toBeVisible();
   await expect(shortcutDrawer.locator(".shortcut-group")).toHaveCount(5);
-  await expect(shortcutDrawer.locator(".shortcut-row")).toHaveCount(33);
-  await expect(shortcutDrawer.getByText("文件、查询、事务与全局操作 · 14 项", { exact: true })).toBeVisible();
+  await expect(shortcutDrawer.locator(".shortcut-row")).toHaveCount(35);
+  await expect(shortcutDrawer.getByText("文件、查询、事务与全局操作 · 15 项", { exact: true })).toBeVisible();
+  await expect(shortcutDrawer.getByText("编辑、排版与补全 · 10 项", { exact: true })).toBeVisible();
   await expect(shortcutDrawer.getByText("结果复制、布局、比较与导出 · 5 项", { exact: true })).toBeVisible();
   await expect(shortcutDrawer.getByText("结果数据加载 · 2 项", { exact: true })).toBeVisible();
   const shortcutBounds = await shortcutDrawer.boundingBox();

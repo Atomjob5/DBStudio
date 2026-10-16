@@ -33,6 +33,7 @@ export const SHORTCUT_ACTIONS = [
   { id: "editor.compact", group: "sqlEditor", label: "压缩 SQL", defaultBinding: null },
   { id: "editor.uppercase", group: "sqlEditor", label: "转换大写", defaultBinding: null },
   { id: "editor.lowercase", group: "sqlEditor", label: "转换小写", defaultBinding: null },
+  { id: "editor.toInClause", group: "sqlEditor", label: "转换为in语句", defaultBinding: null },
   { id: "editor.toggleLineComment", group: "sqlEditor", label: "单行注释", defaultBinding: null },
   { id: "editor.toggleBlockComment", group: "sqlEditor", label: "全部注释", defaultBinding: null },
   { id: "editor.complete", group: "sqlEditor", label: "触发 SQL 补全", defaultBinding: null },

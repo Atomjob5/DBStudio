@@ -104,7 +104,7 @@ export type ObjectDdlStreamEvent =
   | { type: "error"; code: string; message: string };
 
 export type SqlTransformApplyResult = "applied" | "unchanged" | "stale" | "missing";
-export type SqlEditorSelectionAction = "uppercase" | "lowercase" | "lineComment" | "blockComment";
+export type SqlEditorSelectionAction = "uppercase" | "lowercase" | "toInClause" | "lineComment" | "blockComment";
 
 export interface ConnectionField {
   key: string;

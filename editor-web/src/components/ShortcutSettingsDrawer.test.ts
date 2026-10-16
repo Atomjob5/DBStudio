@@ -20,14 +20,14 @@ describe("ShortcutSettingsDrawer", () => {
     await flushPromises();
     expect(wrapper.findAll(".shortcut-settings-section")).toHaveLength(6);
     expect(wrapper.findAll(".shortcut-group")).toHaveLength(5);
-    expect(wrapper.findAll(".shortcut-row")).toHaveLength(34);
+    expect(wrapper.findAll(".shortcut-row")).toHaveLength(35);
     expect(wrapper.get(".shortcut-overview").text()).toContain("录制说明");
     expect(wrapper.text()).toContain("主工具栏");
     expect(wrapper.text()).toContain("工作区侧栏");
     expect(wrapper.text()).toContain("SQL 编辑器");
     expect(wrapper.text()).toContain("文件、查询、事务与全局操作 · 15 项");
     expect(wrapper.text()).toContain("对象与连接面板 · 3 项");
-    expect(wrapper.text()).toContain("编辑、排版与补全 · 9 项");
+    expect(wrapper.text()).toContain("编辑、排版与补全 · 10 项");
     expect(wrapper.text()).toContain("结果复制、布局、比较与导出 · 5 项");
     expect(wrapper.text()).toContain("结果数据加载 · 2 项");
     expect(wrapper.text()).toContain("切换 Minimap");
@@ -35,6 +35,7 @@ describe("ShortcutSettingsDrawer", () => {
     expect(wrapper.text()).toContain("压缩 SQL");
     expect(wrapper.text()).toContain("转换大写");
     expect(wrapper.text()).toContain("转换小写");
+    expect(wrapper.text()).toContain("转换为in语句");
     expect(wrapper.text()).toContain("单行注释");
     expect(wrapper.text()).toContain("全部注释");
     expect(wrapper.text()).toContain("比较记录");
@@ -106,7 +107,7 @@ describe("ShortcutSettingsDrawer", () => {
     await flushPromises();
 
     expect(wrapper.get(".shortcut-reset-button").attributes("disabled")).toBeDefined();
-    expect(wrapper.findAll(".shortcut-recorder")).toHaveLength(34);
+    expect(wrapper.findAll(".shortcut-recorder")).toHaveLength(35);
     expect(wrapper.findAll(".shortcut-recorder").every((control) => control.attributes("disabled") !== undefined)).toBe(true);
     expect(wrapper.findAll(".shortcut-clear-button").every((control) => control.attributes("disabled") !== undefined)).toBe(true);
     wrapper.unmount();

@@ -26,6 +26,7 @@ import { completionDocumentation, truncateCompletionComment } from "../completio
 import { compileSqlSnippet, matchingSnippetCandidates } from "../completion/snippets";
 import type { SqlCompletionSnippet } from "../types";
 import { resolveSqlObjectReference } from "../objectReference";
+import { toInClause } from "../sqlSelection";
 import type { ModeColorScheme, TextStyle } from "../appearance";
 import { DEFAULT_COLOR_SCHEMES, fontFamilyCss } from "../appearance";
 import { rpc } from "../bridge/rpc";
@@ -540,7 +541,7 @@ function triggerCompletion(): void {
   void instance.value?.trigger("shortcut", "editor.action.triggerSuggest", {});
 }
 
-const selectionActionCommands: Record<SqlEditorSelectionAction, string> = {
+const selectionActionCommands: Record<Exclude<SqlEditorSelectionAction, "toInClause">, string> = {
   uppercase: "editor.action.transformToUppercase",
   lowercase: "editor.action.transformToLowercase",
   lineComment: "editor.action.commentLine",
@@ -561,6 +562,13 @@ function runSelectionAction(action: SqlEditorSelectionAction): boolean {
     return false;
   }
   const selectedText = model.getValueInRange(selection);
+  if (action === "toInClause") {
+    const replacement = toInClause(selectedText);
+    const target = captureSqlTransformTarget();
+    editor.focus();
+    if (replacement === undefined || !target?.selected) return false;
+    return applySqlTransform(target, replacement) === "applied";
+  }
   if ((action === "uppercase" && selectedText === selectedText.toLocaleUpperCase())
       || (action === "lowercase" && selectedText === selectedText.toLocaleLowerCase())) {
     editor.focus();

@@ -34,6 +34,7 @@ describe("shortcuts", () => {
     expect(DEFAULT_SHORTCUT_BINDINGS["editor.compact"]).toBeNull();
     expect(DEFAULT_SHORTCUT_BINDINGS["editor.uppercase"]).toBeNull();
     expect(DEFAULT_SHORTCUT_BINDINGS["editor.lowercase"]).toBeNull();
+    expect(DEFAULT_SHORTCUT_BINDINGS["editor.toInClause"]).toBeNull();
     expect(DEFAULT_SHORTCUT_BINDINGS["editor.toggleLineComment"]).toBeNull();
     expect(DEFAULT_SHORTCUT_BINDINGS["editor.toggleBlockComment"]).toBeNull();
     expect(DEFAULT_SHORTCUT_BINDINGS["result.toggleEditMode"]).toBeNull();
@@ -88,6 +89,7 @@ describe("shortcuts", () => {
     expect(parsed["file.newQuery"]).toBeNull();
     expect(parsed["editor.uppercase"]).toBeNull();
     expect(parsed["editor.lowercase"]).toBeNull();
+    expect(parsed["editor.toInClause"]).toBeNull();
     expect(parsed["editor.toggleLineComment"]).toBeNull();
     expect(parsed["editor.toggleBlockComment"]).toBeNull();
     expect(parsed["result.toggleEditMode"]).toBeNull();

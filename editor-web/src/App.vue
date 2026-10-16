@@ -61,6 +61,10 @@
           <el-button text :icon="Bottom" aria-label="转换小写" :disabled="!canEditSelection"
                      @click="runEditorSelectionAction('lowercase')" />
         </IconTooltip>
+        <IconTooltip :content="actionTooltip('转换为in语句', 'editor.toInClause')" placement="bottom">
+          <el-button text :icon="List" aria-label="转换为in语句" :disabled="!canEditSelection"
+                     @click="runEditorSelectionAction('toInClause')" />
+        </IconTooltip>
         <el-divider direction="vertical" />
         <IconTooltip :content="actionTooltip('单行注释', 'editor.toggleLineComment')" placement="bottom">
           <el-button text :icon="ChatDotSquare" aria-label="单行注释" :disabled="!canEditSelection"
@@ -351,6 +355,7 @@ import {
   DocumentChecked,
   Fold,
   FolderOpened,
+  List,
   MagicStick,
   Monitor,
   Moon,
@@ -2751,6 +2756,10 @@ function runShortcutAction(actionId: ShortcutActionId): void {
   }
   if (actionId === "editor.lowercase") {
     runEditorSelectionAction("lowercase");
+    return;
+  }
+  if (actionId === "editor.toInClause") {
+    runEditorSelectionAction("toInClause");
     return;
   }
   if (actionId === "editor.toggleLineComment") {

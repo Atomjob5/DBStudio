@@ -1171,12 +1171,13 @@ describe("App result loading status toolbar", () => {
       "压缩 SQL",
       "转换大写",
       "转换小写",
+      "转换为in语句",
       "单行注释",
       "全部注释",
     ]);
     expect(wrapper.findAll(".editor-actions .el-divider--vertical")).toHaveLength(2);
 
-    const localActionLabels = ["转换大写", "转换小写", "单行注释", "全部注释"];
+    const localActionLabels = ["转换大写", "转换小写", "转换为in语句", "单行注释", "全部注释"];
     for (const label of localActionLabels) {
       expect(wrapper.get(`button[aria-label="${label}"]`).attributes("disabled")).toBeDefined();
     }
@@ -1193,6 +1194,7 @@ describe("App result loading status toolbar", () => {
     expect(runSelectionAction.mock.calls.map(([action]) => action)).toEqual([
       "uppercase",
       "lowercase",
+      "toInClause",
       "lineComment",
       "blockComment",
     ]);
@@ -1284,6 +1286,7 @@ describe("App result loading status toolbar", () => {
     const settings = useSettingsStore();
     settings.setShortcut("editor.uppercase", "F2");
     settings.setShortcut("editor.lowercase", "F3");
+    settings.setShortcut("editor.toInClause", "F9");
     settings.setShortcut("editor.toggleLineComment", "F4");
     settings.setShortcut("editor.toggleBlockComment", "F6");
     await nextTick();
@@ -1291,17 +1294,20 @@ describe("App result loading status toolbar", () => {
       .map((tooltip) => String(tooltip.props("content")));
     expect(tooltips).toContain("转换大写 · F2");
     expect(tooltips).toContain("转换小写 · F3");
+    expect(tooltips).toContain("转换为in语句 · F9");
     expect(tooltips).toContain("单行注释 · F4");
     expect(tooltips).toContain("全部注释 · F6");
 
-    document.body.dispatchEvent(new KeyboardEvent("keydown", {
-      key: "F2", code: "F2", bubbles: true, cancelable: true,
-    }));
+    for (const key of ["F2", "F9"]) {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", {
+        key, code: key, bubbles: true, cancelable: true,
+      }));
+    }
     expect(runSelectionAction).not.toHaveBeenCalled();
 
     wrapper.getComponent(MonacoEditorStub).vm.$emit("selection-change", true);
     await nextTick();
-    for (const key of ["F2", "F3", "F4", "F6"]) {
+    for (const key of ["F2", "F3", "F9", "F4", "F6"]) {
       document.body.dispatchEvent(new KeyboardEvent("keydown", {
         key, code: key, bubbles: true, cancelable: true,
       }));
@@ -1310,6 +1316,7 @@ describe("App result loading status toolbar", () => {
     expect(runSelectionAction.mock.calls.map(([action]) => action)).toEqual([
       "uppercase",
       "lowercase",
+      "toInClause",
       "lineComment",
       "blockComment",
     ]);
@@ -1319,7 +1326,10 @@ describe("App result loading status toolbar", () => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", {
       key: "F2", code: "F2", bubbles: true, cancelable: true,
     }));
-    expect(runSelectionAction).toHaveBeenCalledTimes(4);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "F9", code: "F9", bubbles: true, cancelable: true,
+    }));
+    expect(runSelectionAction).toHaveBeenCalledTimes(5);
   });
 
   it("does not overwrite or dirty an editor after a stale transform response", async () => {
