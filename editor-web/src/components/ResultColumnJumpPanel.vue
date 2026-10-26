@@ -29,7 +29,7 @@
 import {
   ClearIcon, CloseIcon, JumpColumnIcon, PinIcon, UnpinIcon
 } from "../icons";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { Search } from "@element-plus/icons-vue";
 import { matchesColumnQuery, type ColumnOption } from "../columnFilter";
 import IconTooltip from "./IconTooltip.vue";
@@ -43,6 +43,8 @@ const search = ref<{ focus: () => void }>();
 const list = ref<HTMLElement>();
 const selectedIndex = ref(0);
 const filteredColumns = computed(() => props.columns.filter(column => matchesColumnQuery(column, props.query)));
+
+function focusSearch(): void { search.value?.focus(); }
 
 function revealSelection(): void {
   void nextTick(() => list.value?.querySelectorAll("button")[selectedIndex.value]?.scrollIntoView?.({ block: "nearest" }));
@@ -66,7 +68,7 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 watch(() => props.query, () => { selectedIndex.value = 0; revealSelection(); });
 watch(filteredColumns, columns => { selectedIndex.value = Math.min(selectedIndex.value, Math.max(0, columns.length - 1)); });
-onMounted(() => search.value?.focus());
+defineExpose({ focusSearch });
 </script>
 
 <style scoped>

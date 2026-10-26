@@ -16,8 +16,8 @@ const execution = (executionId = "one"): QueryExecutionState => ({
     rows: Array.from({ length: 80 }, (_, row) => Array.from({ length: 30 }, (_, i) => `${row}:${i}`)),
     updateCount: -1, truncated: false, durationMs: 1, complete: true }]
 });
-function mountPanel(executions = [execution()]) {
-  return mount(ResultPanel, { props: { executions, activeResultIndex: executions[0].executionId },
+function mountPanel(executions = [execution()], attachTo?: HTMLElement) {
+  return mount(ResultPanel, { attachTo, props: { executions, activeResultIndex: executions[0].executionId },
     global: { plugins: [getActivePinia()!, ElementPlus] } });
 }
 
@@ -27,6 +27,41 @@ describe("column jump integration", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   });
   afterEach(() => vi.useRealTimers());
+
+  it.each([false, true])("focuses the search when manually opening the panel (pinned: %s)", async pinned => {
+    useSettingsStore().initialize({ "result.columnJumpPanelPinned": String(pinned) }, []);
+    const wrapper = mountPanel([execution()], document.body);
+    if (pinned) await wrapper.get('[aria-label="关闭跳转列面板"]').trigger("click");
+    await wrapper.get(".column-jump-button").trigger("click");
+    expect(document.activeElement).toBe(wrapper.get('.column-jump-search input').element);
+    await wrapper.get('[aria-label="关闭跳转列面板"]').trigger("click");
+    await wrapper.get(".column-jump-button").trigger("click");
+    expect(document.activeElement).toBe(wrapper.get('.column-jump-search input').element);
+  });
+
+  it("preserves outside focus when pinned panels mount, refresh and switch results", async () => {
+    const editor = document.createElement("textarea");
+    document.body.append(editor);
+    editor.focus();
+    try {
+      useSettingsStore().initialize({ "result.columnJumpPanelPinned": "true" }, []);
+      const wrapper = mountPanel([execution(), execution("two")], document.body);
+      expect(wrapper.find('.column-jump-panel').exists()).toBe(true);
+      expect(document.activeElement).toBe(editor);
+      await wrapper.setProps({ activeResultIndex: "two" });
+      expect(wrapper.find('.column-jump-panel').exists()).toBe(true);
+      expect(document.activeElement).toBe(editor);
+      for (const executionId of ["three", "four"]) {
+        await wrapper.setProps({ executing: true });
+        expect(wrapper.find('.column-jump-panel').exists()).toBe(false);
+        await wrapper.setProps({ executions: [execution(executionId)], activeResultIndex: executionId, executing: false });
+        expect(wrapper.find('.column-jump-panel').exists()).toBe(true);
+        expect(document.activeElement).toBe(editor);
+      }
+    } finally {
+      editor.remove();
+    }
+  });
 
   it("places the button before single record and retains per-result searches across close and tab switches", async () => {
     const wrapper = mountPanel([execution(), execution("two")]);

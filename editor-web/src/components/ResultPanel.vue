@@ -92,7 +92,7 @@
           <IconTooltip content="跳转列" placement="top">
             <el-button text class="column-jump-button" :icon="JumpColumnIcon" aria-label="跳转列"
                        :aria-expanded="columnJumpOpen && canJumpColumn" :type="columnJumpOpen && canJumpColumn ? 'primary' : 'default'"
-                       :disabled="!canJumpColumn" @click="columnJumpOpen = !columnJumpOpen" />
+                       :disabled="!canJumpColumn" @click="toggleColumnJumpPanel" />
           </IconTooltip>
           <IconTooltip :content="singleRecordTitle" placement="top">
             <el-button text class="single-record-button" :icon="singleRecordMode ? ResultTableIcon : SingleRecordIcon"
@@ -237,7 +237,7 @@
           </div>
         </Transition>
       </div>
-      <ResultColumnJumpPanel v-if="columnJumpOpen && canJumpColumn" :key="resultKey"
+      <ResultColumnJumpPanel v-if="columnJumpOpen && canJumpColumn" :key="resultKey" ref="columnJumpPanel"
                              v-model:query="columnJumpQuery" :columns="columnOptions"
                              :pinned="settings.columnJumpPanelPinned"
                              @update:pinned="$emit('update-column-jump-panel-pinned', $event)"
@@ -631,6 +631,7 @@ function initialScrollPosition(): ResultGridScrollPosition | undefined {
   return scrollKey.value ? queries.resultScrollPositions[scrollKey.value] : undefined;
 }
 const columnJumpOpen = ref(false);
+const columnJumpPanel = ref<InstanceType<typeof ResultColumnJumpPanel>>();
 const canJumpColumn = computed(() => !!activeResult.value?.columns.length
   && !isPlan.value && !activeResult.value?.errorMessage && !showExecutionLoading.value);
 const columnJumpQuery = computed({
@@ -643,6 +644,14 @@ watch([resultKey, canJumpColumn], () => {
 watch(() => settings.columnJumpPanelPinned, pinned => {
   if (pinned && canJumpColumn.value) columnJumpOpen.value = true;
 });
+
+async function toggleColumnJumpPanel(): Promise<void> {
+  columnJumpOpen.value = !columnJumpOpen.value;
+  if (!columnJumpOpen.value) return;
+  const key = resultKey.value;
+  await nextTick();
+  if (columnJumpOpen.value && canJumpColumn.value && resultKey.value === key) columnJumpPanel.value?.focusSearch();
+}
 
 async function jumpToColumn(sourceIndex: number): Promise<void> {
   if (!canJumpColumn.value || !columnOptions.value.some(column => column.index === sourceIndex)) return;

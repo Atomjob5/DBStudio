@@ -563,6 +563,29 @@ test("manages global JDBC slots, execution history, probing, abort and cleanup",
   await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
 });
 
+test("pinned column jump preserves editor focus after repeated SQL execution", async ({ page }) => {
+  await connectMock(page);
+  await replaceSql(page, "select wide_result");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await page.getByRole("button", { name: "跳转列", exact: true }).click();
+  const search = page.getByRole("textbox", { name: "搜索跳转列" });
+  await expect(search).toBeFocused();
+  await page.getByRole("button", { name: "固定跳转列面板", exact: true }).click();
+  await expect(page.getByRole("button", { name: "固定跳转列面板", exact: true })).toHaveAttribute("aria-pressed", "true");
+  for (const sql of ["select id, name from sample", "select wide_result"]) {
+    await replaceSql(page, sql);
+    await expect(page.getByRole("textbox", { name: "Editor content", exact: true })).toBeFocused();
+    const previousResult = await page.locator('.result-tabs [role="tab"]').getAttribute("id");
+    await page.keyboard.press("F8");
+    await expect(page.locator('.result-tabs [role="tab"]')).not.toHaveAttribute("id", previousResult!);
+    await expect(search).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Editor content", exact: true })).toBeFocused();
+  }
+  await page.getByRole("button", { name: "关闭跳转列面板", exact: true }).click();
+  await page.getByRole("button", { name: "跳转列", exact: true }).click();
+  await expect(search).toBeFocused();
+});
+
 test("column jump preserves search and scroll position in both themes and locates single record fields", async ({ page }, testInfo) => {
   await connectMock(page);
   await replaceSql(page, "select wide_result");

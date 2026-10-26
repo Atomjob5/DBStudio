@@ -33,11 +33,13 @@ describe("ResultColumnJumpPanel", () => {
     expect(wrapper.emitted("jump")).toHaveLength(1);
   });
 
-  it("focuses the search, wraps keyboard selection, isolates keys and preserves search after Enter and Escape", async () => {
+  it("focuses the search on request, wraps keyboard selection, isolates keys and preserves search after Enter and Escape", async () => {
     const wrapper = mount(ResultColumnJumpPanel, {
       props: { columns, query: "name", pinned: true }, attachTo: document.body, global: { plugins: [ElementPlus] }
     });
     const input = wrapper.get("input");
+    expect(document.activeElement).not.toBe(input.element);
+    wrapper.vm.focusSearch();
     expect(document.activeElement).toBe(input.element);
     await input.trigger("keydown", { key: "ArrowUp" });
     expect(wrapper.get(".column-jump-item.active").attributes("data-column-index")).toBe("2");
