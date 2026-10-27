@@ -178,7 +178,7 @@
       <template v-else-if="isPlan" />
       <div v-else-if="activeResult?.columns.length" class="result-content">
       <div ref="tableHost" class="table-host" tabindex="0"
-           @keydown="tableKeydown" @paste="tablePaste" @copy="tableCopy" @scroll.capture="updatePastePosition" @pointermove="autoScrollSelection">
+           @keydown="tableKeydown" @paste="tablePaste" @copy="tableCopy" @scroll.capture="updatePasteAnchor" @pointermove="autoScrollSelection">
         <Transition name="record-view" @before-leave="deactivateRecordView">
           <div v-if="singleRecordMode && selectedRecordRow" key="detail" class="record-view record-view--detail">
             <ResultSingleRecordView ref="singleRecordView"
@@ -237,7 +237,7 @@
           </div>
         </Transition>
       </div>
-      <ResultPastePopover v-if="pasteDialog" :key="pasteDialog.id" :position="pastePosition"
+      <ResultPastePopover v-if="pasteDialog" :key="pasteDialog.id" :anchor="pasteAnchor"
                           :preview="pastePreview?.cells" :new-row-count="pastePreview?.inserts.length ?? 0" :error="pasteError" :source-rows="pasteSourceRows"
                           :source-columns="pasteSourceColumns" :initial-header="!!pasteDialog.data?.headers"
                           :initial-delimiter="pasteDialog.delimiter" @close="closePaste" @change="clearPastePreview"
@@ -344,6 +344,7 @@ import { resultColumnRemarksText, resultCopyText, type ResultCopyMode } from "..
 import { writeClipboardText, writeGridClipboard, readClipboardContent } from "../clipboard";
 import { checkClipboardSize, gridClipboardHtml, readGridClipboard, hasTabDelimiter, parsePasteText,
   planPaste, type GridClipboard, type PasteCell, type PasteContext, type PastePlan } from "../resultPaste";
+import type { PasteAnchorRect } from "../pastePopoverPosition";
 import ResultPastePopover, { type PasteOptions } from "./ResultPastePopover.vue";
 import { appendVisibleRows, cellSelectionKey, copyCellSql, copyEqualsSql, copyGrid, copyInPredicate, copyRowSql, copySelectSql, normalizeRange, selectRows,
   sumDecimalValues, visibleRows, type CellPoint, type CellRange, type DecimalSumResult,
@@ -2394,7 +2395,8 @@ const pasteDialog = ref<{ id: number; text: string; data?: GridClipboard; delimi
   key: string; context: PasteContext; signature: string }>();
 const pastePreview = ref<PastePlan>();
 const pasteError = ref("");
-const pastePosition = ref({ x: 0, y: 0 });
+const pasteAnchor = ref<PasteAnchorRect>({ left: 0, top: 0, right: 0, bottom: 0 });
+let pasteAnchorObserver: ResizeObserver | undefined;
 const pasteSourceRows = ref(0); const pasteSourceColumns = ref(0);
 let pasteRequest = 0; let nextPasteDelimited = false;
 const pasteSignature = computed(() => JSON.stringify({ key: resultKey.value, mode: selectionMode.value,
@@ -2418,7 +2420,7 @@ function closePaste(restoreFocus = false): void {
   pasteDialog.value = undefined; clearPastePreview();
   if (restoreFocus) tableHost.value?.focus({ preventScroll: true });
 }
-function updatePastePosition(): void {
+function updatePasteAnchor(): void {
   const pending = pasteDialog.value; if (!pending) return;
   const row = Math.min(...pending.context.selected.map(cell => cell.row));
   const column = Math.min(...pending.context.selected.map(cell => cell.column));
@@ -2427,8 +2429,7 @@ function updatePastePosition(): void {
   const viewport = tableHost.value?.querySelector(".result-virtual-grid__viewport")?.getBoundingClientRect();
   if (!rect || !viewport || rect.bottom <= viewport.top || rect.top >= viewport.bottom
       || rect.right <= viewport.left || rect.left >= viewport.right) { closePaste(false); return; }
-  pastePosition.value = { x: Math.max(12, Math.min(rect.left, window.innerWidth - 692)),
-    y: Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 460)) };
+  pasteAnchor.value = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
 function getPasteMatrix(options: PasteOptions): (string | null)[][] {
   const pending = pasteDialog.value!;
@@ -2506,7 +2507,7 @@ async function receivePaste(text: string, html: string, forceDelimited = false):
   await nextTick();
   if (request !== pasteRequest || signature !== pasteSignature.value) return;
   pasteDialog.value = { id: request, text, data, delimiter: tab || data ? "\t" : "", key: resultKey.value, context, signature };
-  updatePastePosition();
+  updatePasteAnchor();
 }
 function tablePaste(event: ClipboardEvent): void {
   if (singleRecordMode.value || !resultEditUnlocked.value || nativeTextTarget(event.target) || !event.clipboardData) return;
@@ -2529,7 +2530,14 @@ async function pasteFromMenu(delimited: boolean): Promise<void> {
     } else ElMessage.warning((error as Error).message);
   }
 }
-window.addEventListener("resize", updatePastePosition);
+watch(() => pasteDialog.value?.id, () => {
+  pasteAnchorObserver?.disconnect();
+  pasteAnchorObserver = undefined;
+  if (!pasteDialog.value || !tableHost.value) return;
+  pasteAnchorObserver = new ResizeObserver(updatePasteAnchor);
+  pasteAnchorObserver.observe(tableHost.value);
+}, { flush: "post" });
+window.addEventListener("resize", updatePasteAnchor);
 
 function startEditCell(rowIndex: number, columnIndex: number): void {
   const result = activeResult.value;
@@ -2782,7 +2790,8 @@ defineExpose({
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("resize", updatePastePosition);
+  pasteAnchorObserver?.disconnect();
+  window.removeEventListener("resize", updatePasteAnchor);
   finishColumnResize(); finishCellSelection(); finishRowSelection(); finishColumnSelection(); endColumnDrag(); closeHeaderMenu(); closeDataMenu();
   window.removeEventListener("pointerup", finishCellSelection);
   window.removeEventListener("pointerup", finishRowSelection);

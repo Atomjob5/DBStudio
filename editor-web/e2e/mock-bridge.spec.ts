@@ -2466,6 +2466,92 @@ test("paste expansion previews five final rows and all 120 columns without creat
   await popup.locator(".paste-preview-scroll").evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await expect(popup.getByRole("columnheader", { name: /column_120/ })).toBeVisible();
   await expect(popup.getByRole("cell", { name: "B4_119", exact: true })).toBeVisible();
+  await expectPasteActionsReachable(page);
   await expect(page.locator(".result-cell-pending")).toHaveCount(0); await expect(page.locator(".result-row-inserted")).toHaveCount(0);
   await popup.getByRole("button", { name: "取消", exact: true }).click();
+});
+
+async function expectPasteActionsReachable(page: Page): Promise<void> {
+  const popup = page.getByRole("dialog", { name: "粘贴选项", exact: true });
+  await expect.poll(() => popup.evaluate(element => {
+    const rect = element.getBoundingClientRect(); const viewport = window.visualViewport;
+    const left = (viewport?.offsetLeft ?? 0) + 12; const top = (viewport?.offsetTop ?? 0) + 12;
+    const right = left + (viewport?.width ?? innerWidth) - 24;
+    const bottom = top + (viewport?.height ?? innerHeight) - 24;
+    return rect.left >= left - 1 && rect.top >= top - 1 && rect.right <= right + 1 && rect.bottom <= bottom + 1
+      && [...element.querySelectorAll(".paste-actions button")].every(button => {
+        const bounds = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+        return bounds.top >= top && bounds.bottom <= bottom + 1 && !!hit && button.contains(hit);
+      });
+  })).toBe(true);
+}
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 640 }, { width: 546, height: 664 }]) {
+  test(`paste preview keeps actions clickable at viewport edges ${viewport.width}x${viewport.height}`, async ({ page, context }) => {
+    test.setTimeout(60_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize(viewport);
+    await connectMock(page); await dismissCompletionSchemaDialog(page);
+    await page.getByRole("navigation", { name: "工作区工具导航" }).getByRole("button", { name: "连接管理", exact: true }).click();
+    await replaceSql(page, "select wide_result_120 for update"); await page.getByRole("button", { name: "执行", exact: true }).click();
+    await page.getByRole("button", { name: "切换结果编辑模式", exact: true }).click();
+    const text = Array.from({ length: 50 }, (_, row) => Array.from({ length: 7 }, (_, column) =>
+      `数据${row + 1}_${column + 1}这是较长的字段内容用于复现预览高度变化`.repeat(3)).join(",")).join("\n");
+    const points = await page.locator(".result-cell").evaluateAll(elements => {
+      const viewport = elements[0].closest(".result-virtual-grid__viewport")!.getBoundingClientRect();
+      const visible = elements.filter(element => {
+        const rect = element.getBoundingClientRect();
+        return rect.top >= viewport.top && rect.bottom <= viewport.bottom
+          && rect.left >= viewport.left + 34 && rect.right <= viewport.right;
+      }) as HTMLElement[];
+      return [visible[0], visible.at(-1)!].map(element => ({ row: element.dataset.gridRow!, column: element.dataset.gridColumn! }));
+    });
+    for (const [index, point] of points.entries()) {
+      const cell = page.locator(`.result-cell[data-grid-row="${point.row}"][data-grid-column="${point.column}"]`);
+      await cell.click(); await page.keyboard.press("Shift+ArrowRight");
+      await page.evaluate(value => navigator.clipboard.writeText(value), text); await page.keyboard.press("ControlOrMeta+V");
+      const popup = page.getByRole("dialog", { name: "粘贴选项", exact: true });
+      await expectPasteActionsReachable(page);
+      await popup.getByRole("textbox", { name: "粘贴分隔符" }).fill(",");
+      await popup.getByRole("button", { name: "预览", exact: true }).click();
+      await expect(popup).toContainText("仅预览前 5 行，共 50 行"); await expectPasteActionsReachable(page);
+      await popup.locator(".paste-preview-scroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
+      await expectPasteActionsReachable(page);
+      if (index === 0) {
+        await popup.press("Escape"); await expect(page.locator(".table-host")).toBeFocused();
+        await expect(page.locator(".result-cell-pending")).toHaveCount(0);
+      } else {
+        await popup.getByRole("button", { name: "确认", exact: true }).click();
+        await expect(popup).toBeHidden(); await expect(cell).toHaveText(text.split("\n")[0].split(",")[0]);
+        await expect(page.locator(".table-host")).toBeFocused();
+        await expect(page.getByRole("button", { name: "撤销结果草稿", exact: true })).toBeEnabled();
+      }
+    }
+  });
+}
+
+test("paste preview keeps its footer during resizing and validation errors", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await connectMock(page); await dismissCompletionSchemaDialog(page);
+  await page.getByRole("navigation", { name: "工作区工具导航" }).getByRole("button", { name: "连接管理", exact: true }).click();
+  await replaceSql(page, "select wide_result_120 for update"); await page.getByRole("button", { name: "执行", exact: true }).click();
+  await page.getByRole("button", { name: "切换结果编辑模式", exact: true }).click();
+  await page.locator('.result-cell[data-grid-row="0"][data-grid-column="0"]').click(); await page.keyboard.press("Shift+ArrowRight");
+  const text = Array.from({ length: 6 }, () => Array.from({ length: 120 }, () => "长文本".repeat(100)).join("||")).join("\n");
+  await page.evaluate(value => navigator.clipboard.writeText(value), text); await page.keyboard.press("ControlOrMeta+V");
+  const popup = page.getByRole("dialog", { name: "粘贴选项", exact: true });
+  await popup.getByRole("textbox", { name: "粘贴分隔符" }).fill("||"); await popup.getByRole("button", { name: "预览", exact: true }).click();
+  await expectPasteActionsReachable(page);
+  await page.setViewportSize({ width: 546, height: 420 }); await expectPasteActionsReachable(page);
+  expect(await popup.locator(".paste-body").evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await popup.locator(".paste-preview-scroll").evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await expect(popup.getByRole("columnheader", { name: /column_120/ })).toBeVisible(); await expectPasteActionsReachable(page);
+  await popup.getByRole("textbox", { name: "粘贴分隔符" }).fill("长");
+  await expect(popup.getByRole("table")).toHaveCount(0);
+  await popup.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(popup.getByRole("alert")).toBeVisible(); await expectPasteActionsReachable(page);
+  await expect(page.locator(".result-cell-pending")).toHaveCount(0);
+  await popup.getByRole("button", { name: "取消", exact: true }).click(); await expect(page.locator(".table-host")).toBeFocused();
 });
