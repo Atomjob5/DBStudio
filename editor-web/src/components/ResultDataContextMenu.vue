@@ -3,7 +3,7 @@
     <div v-if="visible" ref="menuHost" class="result-data-context-menu"
          :style="{ left: `${position.x}px`, top: `${position.y}px`,
                    visibility: position.ready ? 'visible' : 'hidden' }">
-      <el-menu :collapse="true" :collapse-transition="false" @select="selectCommand">
+      <el-menu :collapse="true" :collapse-transition="false" :popper-style="{ zIndex: 4001 }" @select="selectCommand">
         <el-sub-menu index="copy" popper-class="result-data-context-submenu" :teleported="true"
                      :show-timeout="100" :hide-timeout="220">
           <template #title>复制</template>
@@ -29,6 +29,7 @@
           <el-menu-item index="export-csv" :disabled="!canExportCsv">CSV</el-menu-item>
           <el-menu-item index="export-excel" :disabled="!canExportExcel">Excel</el-menu-item>
           <el-menu-item index="export-sql" :disabled="!canExportSql">SQL 文件</el-menu-item>
+          <el-menu-item v-if="showSnapshot" index="snapshot" :disabled="!canSnapshot">截图</el-menu-item>
         </el-sub-menu>
         <el-menu-item v-if="mode === 'rows' && showClone" index="clone" :disabled="!canClone || cloneBusy">
           {{ cloneBusy ? "正在克隆…" : "克隆" }}
@@ -50,11 +51,12 @@ import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { fitContextMenuPosition } from "../contextMenuPosition";
 
 export type DataMenuCommand = "copy-data" | "copy-in" | "copy-all" | "copy-insert" | "copy-update" | "copy-delete"
-  | "copy-select" | "copy-equals" | "export-csv" | "export-excel" | "export-sql" | "clone" | "set-null" | "compare" | "sum" | "paste" | "paste-delimited";
+  | "copy-select" | "copy-equals" | "export-csv" | "export-excel" | "export-sql" | "clone" | "set-null" | "compare" | "sum" | "paste" | "paste-delimited" | "snapshot";
 const props = defineProps<{ visible: boolean; x: number; y: number; mode: "cells" | "rows";
   canIn: boolean; canSelect?: boolean; canEquals?: boolean; canInsert: boolean; canUpdate: boolean; canDelete: boolean;
   canCompare: boolean; canSum: boolean; canSetNull?: boolean;
   canExportCsv?: boolean; canExportExcel?: boolean; canExportSql?: boolean;
+  showSnapshot?: boolean; canSnapshot?: boolean;
   showPaste?: boolean; showClone?: boolean; canClone?: boolean; cloneBusy?: boolean }>();
 const emit = defineEmits<{ close: []; command: [command: DataMenuCommand] }>();
 const menuHost = ref<HTMLElement>();
@@ -88,7 +90,7 @@ watch([() => props.visible, () => props.x, () => props.y], async ([visible], pre
 });
 function selectCommand(index: string): void {
   if (["copy-data", "copy-in", "copy-all", "copy-insert", "copy-select", "copy-equals", "copy-update", "copy-delete",
-    "export-csv", "export-excel", "export-sql", "clone", "set-null", "compare", "sum", "paste", "paste-delimited"].includes(index)) {
+    "export-csv", "export-excel", "export-sql", "clone", "set-null", "compare", "sum", "paste", "paste-delimited", "snapshot"].includes(index)) {
     emit("command", index as DataMenuCommand); emit("close");
   }
 }

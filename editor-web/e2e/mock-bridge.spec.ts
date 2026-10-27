@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Locator } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { gridClipboardHtml } from "../src/resultPaste";
 import { CURRENT_RELEASE, releaseNotesStorageKey } from "../src/releaseNotes";
 
@@ -1244,6 +1245,166 @@ test("clones all selected result rows as local insert drafts", async ({ page }) 
   await expect(page.getByText("201 行 · 38 ms", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "撤销结果草稿", exact: true }).click();
   await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+});
+
+async function setSnapshotSwitch(dialog: Locator, name: string, checked: boolean): Promise<void> {
+  const input = dialog.getByRole("switch", { name, exact: true });
+  if (await input.isChecked() !== checked) await input.locator("..").click();
+  await expect(input).toBeChecked({ checked });
+}
+
+async function openSnapshotFromExportMenu(page: Page): Promise<void> {
+  const menu = page.locator(".result-data-context-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator(":scope > .el-menu > .el-menu-item").filter({ hasText: /截图/ })).toHaveCount(0);
+  await menu.locator(".el-sub-menu__title").filter({ hasText: "导出为" }).hover();
+  const screenshot = page.getByRole("menuitem", { name: "截图", exact: true });
+  const submenu = page.locator(".result-data-context-submenu:visible").filter({ has: screenshot });
+  await expect(submenu.getByRole("menuitem")).toHaveText(["CSV", "Excel", "SQL 文件", "截图"]);
+  await screenshot.click();
+}
+
+test("grid snapshot exports the complete wide selection as PNG in dark theme", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  await connectMock(page);
+  await dismissCompletionSchemaDialog(page);
+  await replaceSql(page, "select * from wide_result");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+  await page.evaluate(async () => {
+    const path = "/src/stores/query.ts";
+    const store = (await import(path)).useQueryStore();
+    const execution = Object.values(store.executions).find((value: any) => value.results.length) as any;
+    store.updateCells(execution.editorId, 0, [
+      { rowIndex: 0, columnIndex: 1, value: "中文长文本".repeat(20) },
+      { rowIndex: 0, columnIndex: 2, value: null },
+      { rowIndex: 0, columnIndex: 3, value: "" },
+      { rowIndex: 0, columnIndex: 4, value: '<img src=x onerror="alert(1)">\n换行文本' },
+      { rowIndex: 41, columnIndex: 29, value: "末行末列✓" }
+    ]);
+  });
+  const grid = page.locator(".result-virtual-grid");
+  await grid.locator('[role="rowheader"][data-grid-source="0"]').click();
+  const viewport = grid.locator(".result-virtual-grid__viewport");
+  await viewport.evaluate(element => { element.scrollTop = 38 * 32; });
+  const lastRow = grid.locator('[role="rowheader"][data-grid-source="41"]');
+  await expect(lastRow).toBeVisible();
+  await lastRow.click({ modifiers: ["Shift"] });
+  await expect(page.locator(".execution-status")).toHaveText("已选中 42 行");
+  const scrollBefore = await viewport.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
+  await lastRow.click({ button: "right" });
+  await openSnapshotFromExportMenu(page);
+  const dialog = page.getByRole("dialog", { name: "网格截图", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".result-snapshot-counts")).toHaveText("42 行30 列1260 个单元格");
+  await expect(dialog.locator(".snapshot-null")).toHaveText("NULL");
+  await expect(dialog.locator("table img")).toHaveCount(0);
+  await expect(dialog.locator("tbody tr").last().locator("td").last()).toHaveText("末行末列✓");
+  await dialog.getByRole("button", { name: "深色", exact: true }).click();
+  await setSnapshotSwitch(dialog, "单元格自动换行", true);
+  await setSnapshotSwitch(dialog, "字段类型", true);
+  await setSnapshotSwitch(dialog, "字段描述", true);
+  const geometry = await dialog.locator(".result-snapshot-export").evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    const cell = element.querySelector("tbody tr:last-child td:last-child")!.getBoundingClientRect();
+    const preview = element.parentElement!;
+    return { width: rect.width, height: rect.height, point: { x: cell.left - rect.left + 3, y: cell.top - rect.top + 3 },
+      overflowsX: element.scrollWidth > preview.clientWidth, overflowsY: element.scrollHeight > preview.clientHeight };
+  });
+  expect(geometry.overflowsX).toBe(true);
+  expect(geometry.overflowsY).toBe(true);
+  await testInfo.attach("grid-snapshot-dialog-dark", {
+    body: await dialog.screenshot({ path: testInfo.outputPath("grid-snapshot-dialog-dark.png") }), contentType: "image/png"
+  });
+  const downloadPromise = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "保存 PNG", exact: true }).click();
+  const download = await downloadPromise;
+  await download.saveAs(testInfo.outputPath("grid-snapshot-complete.png"));
+  expect(download.suggestedFilename()).toMatch(/^demo\.sample-\d+\.png$/);
+  const png = await readFile((await download.path())!);
+  expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  const width = png.readUInt32BE(16); const height = png.readUInt32BE(20);
+  const scale = Math.min(2, Math.max(1, await page.evaluate(() => devicePixelRatio)),
+    16_384 / geometry.width, 16_384 / geometry.height, Math.sqrt(64 * 1024 * 1024 / (geometry.width * geometry.height)));
+  expect(width).toBeCloseTo(Math.floor(geometry.width * scale), -1);
+  expect(height).toBeCloseTo(Math.floor(geometry.height * scale), -1);
+  const pixel = await page.evaluate(async ({ url, x, y }) => {
+    const image = new Image(); image.src = url; await image.decode();
+    const canvas = document.createElement("canvas"); canvas.width = 1; canvas.height = 1;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, x, y, 1, 1, 0, 0, 1, 1);
+    return [...ctx.getImageData(0, 0, 1, 1).data];
+  }, { url: `data:image/png;base64,${png.toString("base64")}`, x: geometry.point.x * scale, y: geometry.point.y * scale });
+  expect(pixel).toEqual([40, 40, 43, 255]);
+  await testInfo.attach("grid-snapshot-complete.png", { body: png, contentType: "image/png" });
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await viewport.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }))).toEqual(scrollBefore);
+  await expect(page.locator(".execution-status")).toHaveText("已选中 42 行");
+});
+
+test("grid snapshot handles sparse cells, transpose, reset and clipboard success or refusal", async ({ page }, testInfo) => {
+  test.setTimeout(60_000);
+  await connectMock(page);
+  await dismissCompletionSchemaDialog(page);
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
+  const grid = page.locator(".result-virtual-grid");
+  const cell = (row: number, column: number) => grid.locator(`.result-cell[data-grid-row="${row}"][data-grid-column="${column}"]`);
+  await cell(0, 0).click();
+  await cell(2, 1).click({ modifiers: ["ControlOrMeta"] });
+  await cell(2, 1).click({ button: "right" });
+  await openSnapshotFromExportMenu(page);
+  const dialog = page.getByRole("dialog", { name: "网格截图", exact: true });
+  await expect(dialog.locator(".result-snapshot-counts")).toHaveText("3 行2 列2 个单元格");
+  await expect(dialog.locator("tbody tr").nth(0).locator("td").last()).toHaveText("");
+  await expect(dialog.locator("tbody tr").nth(1).locator("td").nth(1)).toHaveText("");
+  await setSnapshotSwitch(dialog, "转置", true);
+  await setSnapshotSwitch(dialog, "紧凑单元格", true);
+  await expect(dialog.locator("thead th")).toHaveText(["#", "字段名", "#1", "#2", "#3"]);
+  await setSnapshotSwitch(dialog, "字段类型", true);
+  await expect(dialog.locator(".snapshot-meta")).toHaveCount(2);
+  await setSnapshotSwitch(dialog, "字段名", false);
+  await expect(dialog.getByRole("switch", { name: "字段类型", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "重置", exact: true }).click();
+  await expect(dialog.getByRole("switch", { name: "转置", exact: true })).not.toBeChecked();
+  await dialog.getByRole("textbox", { name: "截图标题", exact: true }).fill("");
+  await setSnapshotSwitch(dialog, "窗口按钮", false);
+  await expect(dialog.locator(".result-snapshot-bar")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "重置", exact: true }).click();
+  await setSnapshotSwitch(dialog, "转置", true);
+  await testInfo.attach("grid-snapshot-dialog-light", {
+    body: await dialog.screenshot({ path: testInfo.outputPath("grid-snapshot-dialog-light.png") }), contentType: "image/png"
+  });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "write", { configurable: true, value: async (items: ClipboardItem[]) => {
+      const blob = await items[0].getType("image/png");
+      const bitmap = await createImageBitmap(blob);
+      (window as any).__snapshotClipboard = { type: blob.type, size: blob.size, width: bitmap.width, height: bitmap.height };
+      bitmap.close();
+    } });
+  });
+  await dialog.getByRole("button", { name: "复制到剪贴板", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "已复制", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__snapshotClipboard)).toMatchObject({ type: "image/png", size: expect.any(Number) });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "write", { configurable: true, value: () => Promise.reject(new DOMException("denied", "NotAllowedError")) });
+  });
+  await dialog.getByRole("button", { name: "已复制", exact: true }).click();
+  await expect(page.getByText("复制图片失败或权限被拒绝，请重试或使用“保存 PNG”", { exact: true })).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await cell(2, 1).click({ button: "right" });
+  await openSnapshotFromExportMenu(page);
+  await expect(dialog.getByRole("textbox", { name: "截图标题", exact: true })).toHaveValue("demo.sample");
+  await expect(dialog.getByRole("switch", { name: "转置", exact: true })).not.toBeChecked();
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.setViewportSize({ width: 600, height: 700 });
+  await cell(0, 0).click({ button: "right" });
+  await openSnapshotFromExportMenu(page);
+  await expect(dialog.getByRole("button", { name: "保存 PNG", exact: true })).toBeInViewport();
 });
 
 test("applies pending result edits into the transaction before executing more SQL", async ({ page }) => {

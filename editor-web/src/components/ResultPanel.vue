@@ -285,7 +285,9 @@
                            :can-export-sql="canExportDataSelectionSql"
                            :show-paste="resultEditUnlocked && !singleRecordMode" :show-clone="resultEditUnlocked" :can-clone="canCloneSelectedRows"
                            :clone-busy="cloneBusy"
+                           :show-snapshot="!singleRecordMode" :can-snapshot="canSnapshotSelection"
                            @close="closeDataMenu" @command="dataMenuCommand" />
+    <ResultSnapshotDialog v-if="snapshotSource" v-model="snapshotVisible" :source="snapshotSource" :theme="app.theme" />
     <ResultValueDialog v-model="valueDialog.visible" :value="valueDialog.value" />
     <ResultValueCompareDialog v-model="compareDialog" :left="compareValues.left" :right="compareValues.right"
                               :theme="app.theme" />
@@ -355,6 +357,8 @@ import ResultHeaderContextMenu, { type HeaderMenuCommand } from "./ResultHeaderC
 import ResultHeaderTools from "./ResultHeaderTools.vue";
 import IconTooltip from "./IconTooltip.vue";
 import ResultDataContextMenu, { type DataMenuCommand } from "./ResultDataContextMenu.vue";
+import ResultSnapshotDialog from "./ResultSnapshotDialog.vue";
+import { createResultSnapshot, snapshotTableTitle, type ResultSnapshotSource } from "../resultSnapshot";
 import ResultSingleRecordView, { type SingleRecordSelectionState } from "./ResultSingleRecordView.vue";
 import ResultVirtualGrid from "./ResultVirtualGrid.vue";
 import ResultColumnJumpPanel from "./ResultColumnJumpPanel.vue";
@@ -436,6 +440,8 @@ const resizing = ref<{ identity: string; startX: number; startWidth: number }>()
 const headerMenu = ref({ visible: false, x: 0, y: 0 });
 const dataMenu = ref<{ visible: boolean; x: number; y: number; mode: "cells" | "rows" }>(
   { visible: false, x: 0, y: 0, mode: "cells" });
+const snapshotVisible = ref(false);
+const snapshotSource = ref<ResultSnapshotSource | null>(null);
 const exportPromptVisible = ref(false);
 const pendingExportFormat = ref<ResultExportFormat>();
 // A synthetic metadata cell in the single-record adapter can still use the
@@ -1742,6 +1748,20 @@ const selectedRowsInDisplayOrder = computed(() => {
   const selected = new Set(selectedRowSources.value);
   return displayRows.value.filter((row) => selected.has(row.sourceIndex));
 });
+const canSnapshotSelection = computed(() => !singleRecordMode.value && (dataMenu.value.mode === "rows"
+  ? selectedRowsInDisplayOrder.value.length > 0 && visibleColumnOptions.value.length > 0
+  : selectedCellsInView.value.length > 0));
+
+function openSnapshot(): void {
+  if (!canSnapshotSelection.value) return;
+  const rowsSelected = dataMenu.value.mode === "rows";
+  const columns = rowsSelected ? visibleColumnOptions.value : selectedCellBounds.value.columns;
+  const rows = rowsSelected ? selectedRowsInDisplayOrder.value : selectedCellBounds.value.rows;
+  if (!columns.length || !rows.length) return;
+  snapshotSource.value = createResultSnapshot(columns, rows, snapshotTableTitle(columnOptions.value),
+    rowsSelected ? undefined : selectedCellKeySet.value);
+  snapshotVisible.value = true;
+}
 const selectedRecordRow = computed<ViewRow | undefined>(() => {
   if (singleRecordMode.value && singleRecordSourceIndex.value !== undefined) {
     return displayRows.value.find((row) => row.sourceIndex === singleRecordSourceIndex.value);
@@ -2070,6 +2090,7 @@ const canExportDataSelectionSql = computed(() => canExportDataSelection.value
   && canExportSqlColumns(exportDataColumns.value));
 
 function dataMenuCommand(command: DataMenuCommand): void {
+  if (command === "snapshot") { openSnapshot(); return; }
   if (command === "paste" || command === "paste-delimited") { void pasteFromMenu(command === "paste-delimited"); return; }
   if (command === "export-csv" || command === "export-excel" || command === "export-sql") {
     emitVisibleExport(command.replace("export-", "") as ResultExportFormat,
