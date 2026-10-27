@@ -111,6 +111,13 @@ public interface MetadataAdapter {
             String schema,
             String objectName) throws SQLException;
 
+    /** Complete positional mapping for INSERT without a column list; never guess from JDBC order alone. */
+    default MetadataPage<ColumnInfo> listImplicitInsertColumns(DatabaseSession session, String catalog,
+                                                              String schema, String objectName) throws SQLException {
+        return new MetadataPage<ColumnInfo>(Collections.<ColumnInfo>emptyList(), "", false,
+                "当前数据库无法确认隐式插入字段顺序，请在 INSERT 中补充字段列表");
+    }
+
     /** Completion-only fallback that may omit keys, defaults and other expensive structural details. */
     default List<ColumnInfo> listCompletionColumns(DatabaseSession session, String catalog, String schema,
                                                     String objectName) throws SQLException {

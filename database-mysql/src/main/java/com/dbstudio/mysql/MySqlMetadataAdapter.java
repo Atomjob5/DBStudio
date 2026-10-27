@@ -35,6 +35,36 @@ import org.slf4j.LoggerFactory;
 public final class MySqlMetadataAdapter implements MetadataAdapter {
     private static final Logger LOG = LoggerFactory.getLogger(MySqlMetadataAdapter.class);
     private static final int COMPLETION_CHUNK_SIZE = 500;
+
+    @Override
+    public MetadataPage<ColumnInfo> listImplicitInsertColumns(DatabaseSession session, String catalog,
+                                                              String schema, String objectName) throws SQLException {
+        List<ColumnInfo> columns = listColumns(session, catalog, schema, objectName);
+        List<String> names = new ArrayList<String>();
+        try (PreparedStatement statement = session.jdbcConnection().prepareStatement(
+                "SELECT COLUMN_NAME,EXTRA FROM information_schema.COLUMNS "
+                        + "WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION")) {
+            statement.setString(1, catalog == null || catalog.isEmpty() ? session.currentCatalog() : catalog);
+            statement.setString(2, objectName);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String extra = value(rows.getString(2)).toUpperCase(Locale.ROOT);
+                    if (extra.contains("INVISIBLE") || extra.contains("VIRTUAL GENERATED") || extra.contains("STORED GENERATED")) {
+                        return new MetadataPage<ColumnInfo>(Collections.<ColumnInfo>emptyList(), "", false,
+                                "表包含不可见列或生成列，请在 INSERT 中补充字段列表");
+                    }
+                    names.add(rows.getString(1));
+                }
+            }
+        }
+        if (names.isEmpty() || names.size() != columns.size()) return MetadataAdapter.super.listImplicitInsertColumns(session, catalog, schema, objectName);
+        for (int i = 0; i < names.size(); i++) {
+            if (!names.get(i).equals(columns.get(i).name()) || columns.get(i).generated()) {
+                return MetadataAdapter.super.listImplicitInsertColumns(session, catalog, schema, objectName);
+            }
+        }
+        return new MetadataPage<ColumnInfo>(columns, "", true, "");
+    }
     @Override
     public List<String> listCatalogs(DatabaseSession session) throws SQLException {
         List<String> catalogs = new ArrayList<String>();

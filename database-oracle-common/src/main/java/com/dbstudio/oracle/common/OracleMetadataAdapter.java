@@ -48,6 +48,35 @@ import org.slf4j.LoggerFactory;
 public class OracleMetadataAdapter implements MetadataAdapter {
     private static final Logger LOG = LoggerFactory.getLogger(OracleMetadataAdapter.class);
     private static final int COMPLETION_CHUNK_SIZE = 500;
+
+    @Override public MetadataPage<ColumnInfo> listImplicitInsertColumns(DatabaseSession session, String catalog,
+                                                                        String schema, String objectName) throws SQLException {
+        String owner = schema == null || schema.isEmpty() ? session.currentSchema() : schema;
+        List<ColumnInfo> columns = listColumns(session, catalog, owner, objectName);
+        List<String> names = new ArrayList<String>();
+        try (PreparedStatement statement = session.jdbcConnection().prepareStatement(
+                "SELECT COLUMN_NAME,HIDDEN_COLUMN,VIRTUAL_COLUMN FROM ALL_TAB_COLS "
+                        + "WHERE OWNER=? AND TABLE_NAME=? ORDER BY INTERNAL_COLUMN_ID")) {
+            statement.setString(1, owner);
+            statement.setString(2, objectName);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    if (!"NO".equalsIgnoreCase(rows.getString(2)) || !"NO".equalsIgnoreCase(rows.getString(3))) {
+                        return new MetadataPage<ColumnInfo>(Collections.<ColumnInfo>emptyList(), "", false,
+                                "表包含隐藏列、不可见列或虚拟列，请在 INSERT 中补充字段列表");
+                    }
+                    names.add(rows.getString(1));
+                }
+            }
+        }
+        if (names.isEmpty() || names.size() != columns.size()) return MetadataAdapter.super.listImplicitInsertColumns(session, catalog, schema, objectName);
+        for (int i = 0; i < names.size(); i++) {
+            if (!names.get(i).equals(columns.get(i).name()) || columns.get(i).generated()) {
+                return MetadataAdapter.super.listImplicitInsertColumns(session, catalog, schema, objectName);
+            }
+        }
+        return new MetadataPage<ColumnInfo>(columns, "", true, "");
+    }
     private static final int COMPLETION_OBJECT_BATCH_SIZE = 1000;
     private static final int COMPLETION_COLUMN_BATCH_SIZE = 2000;
     private static final Set<String> SYSTEM_SCHEMAS = Collections.unmodifiableSet(new LinkedHashSet<String>(Arrays.asList(

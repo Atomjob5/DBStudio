@@ -697,6 +697,11 @@ defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollT
   flex-direction: column;
 }
 .result-virtual-grid__viewport {
+  font-family: var(--db-result-font-family);
+  font-size: var(--db-result-font-size);
+  font-weight: var(--db-result-cell-font-weight);
+  font-style: var(--db-result-cell-font-style);
+  font-variant-numeric: tabular-nums;
   position: relative;
   width: 100%;
   min-height: 0;
@@ -774,6 +779,10 @@ defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollT
   width: 34px;
 }
 .result-virtual-grid__header .result-virtual-grid__gutter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
   position: absolute;
   z-index: 6;
   top: 0;
@@ -856,13 +865,6 @@ defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollT
   background: color-mix(in srgb, var(--db-result-header-bg) 72%, var(--db-result-bg) 28%);
   color: var(--db-result-header-color);
 }
-.result-virtual-grid__cell :deep(.result-cell), .result-virtual-grid__cell.result-cell {
-  color: var(--db-result-cell-color);
-  font-family: var(--db-result-font-family);
-  font-size: var(--db-result-font-size);
-  font-weight: var(--db-result-cell-font-weight);
-  font-style: var(--db-result-cell-font-style);
-}
 .result-virtual-grid__cell.result-cell.null-value {
   color: var(--db-result-null-color) !important;
   font-weight: var(--db-result-null-font-weight) !important;
@@ -899,5 +901,43 @@ defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollT
   border-radius: 8px;
   background: color-mix(in srgb, var(--db-muted) 48%, transparent);
   background-clip: padding-box;
+}
+
+/* Cell geometry belongs to the grid, including when rendered in floating panels. */
+.result-cell {
+  display: block;
+  width: calc(100% - 6px);
+  height: 27px;
+  margin: 2px 3px;
+  padding: 0 7px;
+  overflow: hidden;
+  border-radius: 6px;
+  font-family: var(--db-result-font-family);
+  font-size: var(--db-result-font-size);
+  font-weight: var(--db-result-cell-font-weight);
+  font-style: var(--db-result-cell-font-style);
+  color: var(--db-result-cell-color);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 27px;
+  cursor: cell;
+  user-select: none;
+}
+.result-cell.selected { outline: 1.5px solid var(--db-result-selection-border); background: var(--db-result-selection-bg); }
+.result-cell.column-selected { background: var(--db-result-selection-bg); }
+.result-row-number {
+  position: relative; display: block; width: 100%; height: 32px; margin: 0; border: 0; border-radius: 0;
+  background: var(--db-row-gutter-bg);
+  color: var(--db-result-row-number-color); font-family: var(--db-result-font-family); font-size: var(--db-result-font-size);
+  font-weight: var(--db-result-row-number-font-weight); font-style: var(--db-result-row-number-font-style); line-height: 32px; text-align: center; user-select: none; cursor: default;
+}
+.result-row-number-header { background: var(--db-result-header-bg); color: var(--db-result-header-color); font-weight: var(--db-result-header-font-weight); cursor: pointer; }
+.result-row-number:not(.result-row-number-header) { cursor: pointer; }
+.result-virtual-grid__row:hover .result-row-number { color: var(--db-text-secondary); }
+.result-row-number.selected { outline: 0; background: var(--db-row-gutter-bg); color: var(--db-accent); font-weight: 600; }
+.result-row-number.selected::before {
+  content: ""; position: absolute; top: 5px; bottom: 5px; left: 0; width: 2px;
+  border-radius: 0 2px 2px 0; background: var(--db-accent);
 }
 </style>

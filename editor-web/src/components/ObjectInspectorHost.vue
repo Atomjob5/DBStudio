@@ -127,6 +127,7 @@ import {
 import { onBeforeUnmount, onMounted, reactive } from "vue";
 import { rpc } from "../bridge/rpc";
 import ObjectDdlViewer from "./ObjectDdlViewer.vue";
+import { nextFloatingWindowZIndex } from "../floatingWindow";
 import type { ObjectColumnInfo, ObjectDescriptor, ObjectIndexColumnInfo, ObjectIndexInfo,
   ObjectPartitionInfo, ObjectSectionPage, SqlObjectReference } from "../types";
 
@@ -195,7 +196,7 @@ interface ColumnResizeState {
 }
 const props = defineProps<{ opacity: number }>();
 const emit = defineEmits<{ "update:opacity": [value: number]; "save-opacity": [value: number] }>();
-const windows = reactive<InspectorState[]>([]); let zIndex = 3000;
+const windows = reactive<InspectorState[]>([]);
 let columnResizeState: ColumnResizeState | undefined;
 const tabs = [{ key: "columns", label: "列" }, { key: "indexes", label: "索引" },
   { key: "partitions", label: "分区" }, { key: "ddl", label: "查看 SQL" }] as const;
@@ -217,7 +218,7 @@ function open(request: ObjectInspectorOpenRequest): void {
   const state = reactive<InspectorState>({ id: crypto.randomUUID(), key, reference: request.reference,
     editorId: request.editorId, sourceModelKey: request.modelKey, connectionDisplay: request.connectionDisplay,
     x: clamp(request.x + 12, 0, Math.max(0, innerWidth - 720)), y: clamp(request.y + 12, 0, Math.max(0, innerHeight - 480)),
-    width: Math.min(720, innerWidth), height: Math.min(480, innerHeight), z: ++zIndex, pinned: false,
+    width: Math.min(720, innerWidth), height: Math.min(480, innerHeight), z: nextFloatingWindowZIndex(), pinned: false,
     hovered: false, focused: false, opacityOpen: false, activeTab: "columns", columns: [], indexes: [], partitions: [],
     subpartitions: {}, expanded: new Set(), partitionNext: "", columnWidths: createColumnWidths(),
     loaded: { columns: false, indexes: false, partitions: false, ddl: false },
@@ -231,7 +232,7 @@ function closeTransient(): void { const preview = windows.find(item => !item.pin
 function sourceReleased(modelKey: string): void { windows.filter(item => item.sourceModelKey === modelKey).forEach(item => {
   item.sourceReleased = true; if (!item.pinned) close(item.id);
 }); }
-function bringToFront(state: InspectorState): void { state.z = ++zIndex; }
+function bringToFront(state: InspectorState): void { state.z = nextFloatingWindowZIndex(); }
 function togglePin(state: InspectorState): void { state.pinned = !state.pinned; }
 function activate(state: InspectorState, tab: Tab): void { state.activeTab = tab; state.error = ""; state.warning = "";
   if (!state.loaded[tab] && !state.loading[tab]) void loadSection(state, tab); }

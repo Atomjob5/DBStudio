@@ -121,6 +121,29 @@ export function activeParenthesisDepth(tokens: SqlToken[]): number {
   return depth;
 }
 
+/** Bounds of non-trivia SQL, including literals which the completion token stream omits. */
+export function sqlContentRange(sql: string, start: number, end: number,
+                                dialect: SqlCompletionDialect): SqlStatementRange {
+  let first = end, last = start, index = start;
+  while (index < end) {
+    const character = sql[index], next = sql[index + 1];
+    if (/\s/.test(character)) { index++; continue; }
+    if (character === "-" && next === "-" || dialect.hashComments && character === "#") {
+      index = skipLine(sql, index + 1, end); continue;
+    }
+    if (character === "/" && next === "*") { index = skipBlockComment(sql, index + 2, end); continue; }
+    first = Math.min(first, index);
+    if (dialect.id === "oracle" && /[qQ]/.test(character) && next === "'") {
+      const closing = oracleQuoteEnd(sql, index, end);
+      index = closing < 0 ? end : closing;
+    } else if (character === "'" || character === '"' || character === "`" && dialect.backtickIdentifiers) {
+      index = skipString(sql, index, character, dialect.backslashEscapes, end);
+    } else index++;
+    last = index;
+  }
+  return { start: first, end: Math.max(first, last) };
+}
+
 function statementBounds(sql: string, cursor: number, dialect: SqlCompletionDialect): { start: number; end: number } {
   let start = 0;
   let end = sql.length;

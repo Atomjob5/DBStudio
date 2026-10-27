@@ -1492,6 +1492,169 @@ test("selects result headers, reorders columns and resizes with the header handl
   expect(fitted?.width ?? 1000).toBeLessThanOrEqual(600);
 });
 
+test("edits INSERT values by field comments across both views and applies one undoable SQL edit", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:4173" });
+  await connectMock(page);
+  const sql = "SELECT 10;\nINSERT INTO product(id,name) VALUES (1,'张三'),(2,'李四');\nSELECT 20;";
+  const editor = page.locator(".monaco-editor .view-lines");
+  await editor.click(); await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.insertText(sql);
+  await editor.getByText("INSERT", { exact: true }).click({ modifiers: ["Control"] });
+  const panel = page.getByRole("region", { name: "INSERT 按字段编辑" });
+  await expect(panel).toBeVisible();
+  const search = panel.getByRole("textbox", { name: "搜索字段名或字段注释" });
+  await expect(search).toBeFocused();
+  await search.fill("名称");
+  await expect(panel.getByRole("cell", { name: "name", exact: true })).toBeVisible();
+  await panel.getByRole("cell", { name: "'张三'", exact: true }).dblclick();
+  const input = panel.getByRole("textbox", { name: "编辑结果值" });
+  await input.fill("'王五'"); await input.press("Enter");
+  await expect(panel).not.toHaveClass(/pinned/);
+  await panel.getByRole("button", { name: "钉住窗口", exact: true }).click();
+  await expect(panel).toHaveClass(/pinned/);
+  await panel.getByRole("button", { name: "网格", exact: true }).click();
+  await search.fill("主键");
+  await panel.locator('[data-grid-row="1"][data-grid-column="0"]').dblclick();
+  await input.fill("200"); await input.press("Enter");
+  await panel.getByRole("button", { name: "单行", exact: true }).click();
+  await expect(panel.locator(".insert-footer")).toContainText("第 2/2 条");
+  await expect(panel.getByRole("cell", { name: "200", exact: true })).toBeVisible();
+  await search.fill("not found");
+  await expect(panel.getByText("没有匹配的字段")).toBeVisible();
+  await panel.getByRole("button", { name: "应用到 SQL" }).click();
+  await expect(panel.getByRole("status").filter({ hasText: "0 处修改" })).toBeVisible();
+  await editor.click({ position: { x: 8, y: 8 } }); await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.press("ControlOrMeta+C");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(sql.replace("'张三'", "'王五'").replace("(2,'李四')", "(200,'李四')"));
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect(panel.getByText("来源 SQL 已变化", { exact: false })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.press("ControlOrMeta+C");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(sql);
+  await page.keyboard.press("ControlOrMeta+Shift+Z");
+  await expect(editor).toContainText("王五");
+});
+
+for (const appearance of ["light", "dark"] as const) {
+  test(`INSERT panel fits a narrow ${appearance} window and supports implicit columns`, async ({ page }) => {
+    await connectMock(page);
+    if (await page.locator("html").getAttribute("data-theme") !== appearance) {
+      await page.getByRole("button", { name: "切换界面主题", exact: true }).click();
+    }
+    const editor = page.locator(".monaco-editor .view-lines");
+    await editor.click(); await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.insertText("INSERT INTO product VALUES (1,'张三'),(2,'李四')");
+    await editor.getByText("INTO", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
+    const panel = page.getByRole("region", { name: "INSERT 按字段编辑" });
+    await expect(panel.getByRole("cell", { name: "名称", exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 700, height: 700 });
+    const bounds = await panel.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0); expect(bounds!.y).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(700);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(700);
+    await expect.poll(async () => {
+      const frame = await panel.boundingBox(), footer = await panel.locator(".insert-footer").boundingBox();
+      return !!frame && !!footer && footer.y + footer.height <= frame.y + frame.height;
+    }).toBe(true);
+    await panel.screenshot({ path: `test-results/insert-panel-${appearance}-narrow.png` });
+    await panel.getByRole("button", { name: "网格", exact: true }).click();
+    await expect(panel.getByRole("columnheader", { name: /name/ })).toBeVisible();
+    await panel.screenshot({ path: `test-results/insert-grid-${appearance}-narrow.png` });
+  });
+}
+
+test("unpinned INSERT drafts stay safe outside and close after a successful apply", async ({ page }) => {
+  await connectMock(page);
+  const editor = page.locator(".monaco-editor .view-lines");
+  await editor.click(); await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText("INSERT INTO product(id,name) VALUES(1,'张三')");
+  await editor.getByText("INSERT", { exact: true }).click({ modifiers: ["Control"] });
+  const panel = page.getByRole("region", { name: "INSERT 按字段编辑" });
+  await panel.getByRole("cell", { name: "1", exact: true }).last().dblclick();
+  const input = panel.getByRole("textbox", { name: "编辑结果值" });
+  await input.fill("42"); await input.press("Enter");
+  await expect(panel).not.toHaveClass(/pinned/);
+  await editor.click({ position: { x: 8, y: 8 } });
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "钉住窗口", exact: true }).click();
+  await panel.getByRole("button", { name: "取消钉住", exact: true }).click();
+  await expect(panel).not.toHaveClass(/pinned/);
+  await panel.getByRole("button", { name: "应用到 SQL", exact: true }).click();
+  await expect(panel).toBeHidden();
+  await expect(editor).toContainText("42");
+  await editor.click({ position: { x: 8, y: 8 } }); await page.keyboard.press("ControlOrMeta+Z");
+  await expect(editor).toContainText("VALUES(1,");
+});
+
+for (const appearance of ["light", "dark"] as const) {
+  test(`INSERT toolbar and real grid keep compact aligned ${appearance} cells with long values`, async ({ page }) => {
+    await connectMock(page);
+    if (await page.locator("html").getAttribute("data-theme") !== appearance) {
+      await page.getByRole("button", { name: "切换界面主题", exact: true }).click();
+    }
+    const longValue = `'中文显示名称${"超级长".repeat(16)}'`;
+    const longComment = `中文显示名称${"超长字段注释".repeat(12)}`;
+    const editor = page.locator(".monaco-editor .view-lines");
+    await editor.click(); await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.insertText(`INSERT INTO insert_ui (id,name,status,amount,created_at,payload,note)\nVALUES (1,${longValue},'C',2.34,NOW(),'{"row":1}',NULL),\n(2,'第二条记录','D',3.45,NOW(),'{"row":2}','备注');`);
+    await editor.getByText("INSERT", { exact: true }).click({ modifiers: ["Control"] });
+    const panel = page.getByRole("region", { name: "INSERT 按字段编辑" });
+    await expect(panel.getByRole("cell", { name: longComment, exact: true })).toBeVisible();
+    const search = panel.getByRole("textbox", { name: "搜索字段名或字段注释" });
+    const searchBox = await panel.locator(".insert-search-field").boundingBox();
+    expect(searchBox!.width).toBeLessThanOrEqual(240);
+    await expect(panel.locator(".insert-match-count")).toHaveCount(0);
+    await expect(panel.getByRole("spinbutton")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "单行", exact: true })).toHaveText("");
+    await expect(panel.getByRole("button", { name: "网格", exact: true })).toHaveText("");
+    const longCell = panel.getByRole("cell", { name: longValue, exact: true });
+    await expect(longCell).toHaveCSS("white-space", "nowrap");
+    await expect(longCell).toHaveCSS("overflow", "hidden");
+    await expect(longCell).toHaveCSS("text-overflow", "ellipsis");
+    await expect(longCell).toHaveCSS("line-height", "27px");
+    await expect(longCell).toHaveCSS("padding-left", "7px");
+    await expect(longCell).toHaveAttribute("title", longValue);
+    await expect(panel.getByRole("cell", { name: longComment, exact: true })).toHaveAttribute("title", longComment);
+    await expect(panel.locator(".result-row-number").first()).toHaveCSS("text-align", "center");
+    await expect(panel.getByRole("cell", { name: "name", exact: true })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const geometry = await longCell.evaluate(el => {
+      const row = el.closest('[role="row"]')!.getBoundingClientRect(), cell = el.getBoundingClientRect();
+      return { rowHeight: row.height, cellHeight: cell.height, topInset: cell.top - row.top, bottomInset: row.bottom - cell.bottom };
+    });
+    expect(geometry.rowHeight).toBe(32); expect(geometry.cellHeight).toBe(27);
+    expect(geometry.topInset).toBeGreaterThanOrEqual(0); expect(geometry.bottomInset).toBeGreaterThanOrEqual(0);
+    await panel.screenshot({ path: `test-results/insert-ui-${appearance}-single.png` });
+    await search.fill("超长字段注释");
+    await expect(panel.getByRole("cell", { name: "name", exact: true })).toBeVisible();
+    await expect(panel.getByRole("cell", { name: "status", exact: true })).toHaveCount(0);
+    await panel.getByRole("button", { name: "清除字段搜索", exact: true }).click();
+    await panel.getByRole("button", { name: "网格", exact: true }).click();
+    await expect(panel.getByRole("group", { name: "数据行导航" })).toBeHidden();
+    await expect(panel.getByRole("columnheader", { name: /name/ })).toBeVisible();
+    await expect(panel.getByRole("cell", { name: longValue, exact: true })).toHaveCSS("white-space", "nowrap");
+    await panel.screenshot({ path: `test-results/insert-ui-${appearance}-grid.png` });
+    await panel.getByRole("button", { name: "单行", exact: true }).click();
+    const navigation = panel.getByRole("group", { name: "数据行导航" });
+    await expect(navigation).toHaveCSS("animation-name", "single-record-navigation-in");
+    await expect(navigation).toHaveCSS("animation-duration", "0.38s");
+    await panel.getByRole("button", { name: "下一条记录", exact: true }).click();
+    await expect(panel.locator(".insert-footer")).toContainText("第 2/2 条");
+    for (let index = 0; index < 2; index++) {
+      await panel.getByRole("button", { name: "网格", exact: true }).click();
+      await panel.getByRole("button", { name: "单行", exact: true }).click();
+    }
+    await expect(navigation).toHaveCount(1);
+    await expect(navigation).not.toHaveClass(/enter-active|leave-active/);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await panel.getByRole("button", { name: "网格", exact: true }).click();
+    await panel.getByRole("button", { name: "单行", exact: true }).click();
+    await expect(navigation).toHaveCSS("animation-name", "none");
+    await page.setViewportSize({ width: 700, height: 700 });
+    const toolbar = await panel.locator(".insert-toolbar").boundingBox();
+    const viewButton = await panel.getByRole("button", { name: "网格", exact: true }).boundingBox();
+    const searchInput = await search.boundingBox();
+    expect(Math.abs(viewButton!.y - searchInput!.y)).toBeLessThan(3);
+    expect(viewButton!.y + viewButton!.height).toBeLessThanOrEqual(toolbar!.y + toolbar!.height);
+  });
+}
+
 test("opens a resizable structure view with selectable remarks and horizontal scrolling", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:4173" });
   await connectMock(page);

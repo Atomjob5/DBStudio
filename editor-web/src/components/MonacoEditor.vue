@@ -1,12 +1,18 @@
 <template><div class="monaco-shell fill"><div ref="container" class="monaco-host fill" />
   <ObjectInspectorHost ref="objectInspectors" :opacity="objectInspectorOpacity"
     @update:opacity="$emit('update:objectInspectorOpacity', $event)"
+    @save-opacity="$emit('saveObjectInspectorOpacity', $event)" />
+  <InsertEditorHost ref="insertEditors" :opacity="objectInspectorOpacity"
+    @update:opacity="$emit('update:objectInspectorOpacity', $event)"
     @save-opacity="$emit('saveObjectInspectorOpacity', $event)" /></div></template>
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import * as monaco from "../monaco";
 import ObjectInspectorHost, { type ObjectInspectorOpenRequest } from "./ObjectInspectorHost.vue";
+import InsertEditorHost from "./InsertEditorHost.vue";
+import { insertKeywordAt, parseInsertAt, validateInsertExpression, type InsertSnapshot } from "../sqlInsert";
+import type { InsertEditorOpenRequest } from "../insertEditor";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import type {
   CompletionCandidate,
@@ -67,6 +73,7 @@ const emit = defineEmits<{
 const container = ref<HTMLElement>();
 const instance = shallowRef<monaco.editor.IStandaloneCodeEditor>();
 const objectInspectors = ref<InstanceType<typeof ObjectInspectorHost>>();
+const insertEditors = ref<InstanceType<typeof InsertEditorHost>>();
 const models = new Map<string, monaco.editor.ITextModel>();
 const modelKeys = new WeakMap<monaco.editor.ITextModel, string>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
@@ -219,7 +226,9 @@ onMounted(() => {
   selectionListener = instance.value.onDidChangeCursorSelection(emitSelectionState);
   objectMouseMove = instance.value.onMouseMove(handleObjectHover);
   objectMouseDown = instance.value.onMouseDown(handleObjectClick);
-  objectScroll = instance.value.onDidScrollChange(() => objectInspectors.value?.closeTransient());
+  objectScroll = instance.value.onDidScrollChange(() => {
+    objectInspectors.value?.closeTransient();
+  });
   completionProvider = monaco.languages.registerCompletionItemProvider("dbstudio-mysql", {
     triggerCharacters: [".", "`", "\"", " "],
     async provideCompletionItems(model, position, _context, token) {
@@ -470,7 +479,7 @@ function markerCode(value: string | { value: string } | undefined): string {
 
 function switchModel(key: string, value: string): void {
   if (!instance.value || !key) return;
-  clearObjectHover(); objectInspectors.value?.closeTransient();
+  clearObjectHover(); objectInspectors.value?.closeTransient(); insertEditors.value?.closeTransient();
   const previousModel = instance.value.getModel();
   const previousKey = previousModel && modelKeys.get(previousModel);
   if (previousKey) {
@@ -511,6 +520,7 @@ function isCompletionBound(): boolean {
 function registerMirrorListener(key: string, model: monaco.editor.ITextModel): void {
   if (mirrorListeners.has(key)) return;
   mirrorListeners.set(key, model.onDidChangeContent((event) => {
+    insertEditors.value?.sourceChanged(key, event.versionId);
     clearModelDiagnostics(key, model);
     if (isCompletionBound()) {
       modelSynchronizer.change(key, event.versionId, event.changes.map((change) => ({
@@ -659,6 +669,7 @@ function releaseModel(key: string): void {
   const model = models.get(key);
   if (!model || instance.value?.getModel() === model) return;
   objectInspectors.value?.sourceReleased(key);
+  insertEditors.value?.sourceReleased(key);
   releaseEditorSources(key);
   mirrorListeners.get(key)?.dispose();
   mirrorListeners.delete(key);
@@ -683,11 +694,15 @@ function objectAt(position: monaco.Position) {
 
 function handleObjectHover(event: monaco.editor.IEditorMouseEvent): void {
   const browserEvent = event.event.browserEvent;
-  if (!event.target.position || !platformModifier(browserEvent)) { clearObjectHover(); return; }
-  const reference = objectAt(event.target.position);
-  if (!reference) { clearObjectHover(); return; }
+  if (!event.target.position || !(platformModifier(browserEvent) || browserEvent.ctrlKey)) { clearObjectHover(); return; }
   const model = instance.value?.getModel(); if (!model) return;
-  const start = model.getPositionAt(reference.range.start), end = model.getPositionAt(reference.range.end);
+  const offset = model.getOffsetAt(event.target.position);
+  const keyword = insertKeywordAt(parseInsertAt(model.getValue(), offset, props.providerId, {
+    catalog: props.defaultCatalog, schema: props.defaultSchema,
+  }), offset);
+  const range = keyword ?? (platformModifier(browserEvent) ? objectAt(event.target.position)?.range : undefined);
+  if (!range) { clearObjectHover(); return; }
+  const start = model.getPositionAt(range.start), end = model.getPositionAt(range.end);
   objectHoverDecoration = model.deltaDecorations(objectHoverDecoration, [{ range: new monaco.Range(
     start.lineNumber, start.column, end.lineNumber, end.column), options: {
       inlineClassName: "dbstudio-object-link", stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
@@ -696,12 +711,67 @@ function handleObjectHover(event: monaco.editor.IEditorMouseEvent): void {
 
 function handleObjectClick(event: monaco.editor.IEditorMouseEvent): void {
   const browserEvent = event.event.browserEvent;
-  if (!event.target.position || !platformModifier(browserEvent)) return;
+  if (!event.target.position || browserEvent.button !== 0 || !(platformModifier(browserEvent) || browserEvent.ctrlKey)) return;
+  const model = instance.value?.getModel();
+  if (!model || !props.editorId) return;
+  const offset = model.getOffsetAt(event.target.position);
+  const statement = parseInsertAt(model.getValue(), offset, props.providerId, {
+    catalog: props.defaultCatalog, schema: props.defaultSchema,
+  });
+  if (insertKeywordAt(statement, offset) && statement) {
+    browserEvent.preventDefault(); browserEvent.stopPropagation(); clearObjectHover();
+    openInsertEditor(model, statement.keywords[0].start, browserEvent.clientX, browserEvent.clientY);
+    return;
+  }
+  if (!platformModifier(browserEvent)) return;
   const reference = objectAt(event.target.position); if (!reference || !props.editorId) return;
   browserEvent.preventDefault(); browserEvent.stopPropagation(); clearObjectHover();
   const request: ObjectInspectorOpenRequest = { reference, editorId: props.editorId, modelKey: props.modelKey,
     connectionDisplay: props.connectionDisplay, x: browserEvent.clientX, y: browserEvent.clientY };
   objectInspectors.value?.open(request);
+}
+
+function openInsertEditor(model: monaco.editor.ITextModel, offset: number, x: number, y: number): void {
+  const modelKey = modelKeys.get(model);
+  if (!modelKey || !insertEditors.value) return;
+  const providerId = props.providerId;
+  const defaults = { catalog: props.defaultCatalog, schema: props.defaultSchema };
+  const statement = parseInsertAt(model.getValue(), offset, providerId, defaults);
+  if (!statement) return;
+  const anchor = model.deltaDecorations([], [{ range: offsetRange(model, statement.range.start, statement.range.end),
+    options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges } }])[0];
+  const read = (): InsertSnapshot | undefined => {
+    if (model.isDisposed()) return;
+    const range = model.getDecorationRange(anchor);
+    if (!range || range.isEmpty()) return;
+    const start = model.getOffsetAt(range.getStartPosition());
+    const sql = model.getValue();
+    const current = parseInsertAt(sql, start, providerId, defaults);
+    if (!current || current.keywords[0].start >= model.getOffsetAt(range.getEndPosition())) return;
+    return { modelKey, versionId: model.getVersionId(), sql, offset: current.keywords[0].start, statement: current };
+  };
+  const snapshot = read();
+  if (!snapshot) { model.deltaDecorations([anchor], []); return; }
+  const request: InsertEditorOpenRequest = {
+    snapshot, editorId: props.editorId, providerId, connectionDisplay: props.connectionDisplay, x, y, read,
+    dispose: () => { if (!model.isDisposed()) model.deltaDecorations([anchor], []); },
+    apply: (source, changes) => {
+      if (model.isDisposed() || source.modelKey !== modelKey || model.getVersionId() !== source.versionId) return;
+      const values = source.statement.rows.flat();
+      if (changes.some(change => !values.some(value => value.start === change.start && value.end === change.end)
+        || validateInsertExpression(change.text, providerId))) return;
+      const edits = changes.map(change => ({ range: offsetRange(model, change.start, change.end), text: change.text }));
+      const editor = instance.value;
+      if (edits.length && editor?.getModel() === model) {
+        editor.pushUndoStop(); editor.executeEdits("dbstudio.insertValues", edits); editor.pushUndoStop();
+      } else if (edits.length) {
+        model.pushStackElement(); model.pushEditOperations([], edits, () => null); model.pushStackElement();
+        emit("dirty", { editorId: modelKey, content: model.getValue() });
+      }
+      return read();
+    },
+  };
+  insertEditors.value.open(request);
 }
 
 function clearObjectHover(): void {

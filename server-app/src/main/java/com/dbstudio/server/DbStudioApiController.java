@@ -525,6 +525,15 @@ public final class DbStudioApiController {
             if ("columns".equals(section)) {
                 for (ColumnInfo column : context.provider().metadata().listColumns(context.metadataSession(),
                         object.catalog(), object.schema(), object.name())) items.add(objectColumnMap(column));
+            } else if ("insert-columns".equals(section)) {
+                if (object.type() != DatabaseObjectType.TABLE) {
+                    supported = false; warning = "视图无法确认隐式插入字段顺序，请补充字段列表";
+                } else {
+                    MetadataPage<ColumnInfo> page = context.provider().metadata().listImplicitInsertColumns(
+                            context.metadataSession(), object.catalog(), object.schema(), object.name());
+                    for (ColumnInfo column : page.items()) items.add(objectColumnMap(column));
+                    supported = page.supported(); warning = page.warning();
+                }
             } else if ("indexes".equals(section)) {
                 if (object.type() == DatabaseObjectType.VIEW) supported = false;
                 else for (ObjectIndexInfo index : context.provider().metadata().listIndexes(context.metadataSession(),

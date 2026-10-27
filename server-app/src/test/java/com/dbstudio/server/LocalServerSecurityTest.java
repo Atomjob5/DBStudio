@@ -771,6 +771,37 @@ class LocalServerSecurityTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void implicitInsertMetadataRequiresAnEditorInTheRequestedWorkspace() {
+        HttpHeaders headers = authenticatedHeaders();
+        String firstId = UUID.randomUUID().toString(), secondId = UUID.randomUUID().toString();
+        for (String id : Arrays.asList(firstId, secondId)) {
+            assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/workspaces/" + id), HttpMethod.PUT,
+                    new HttpEntity<String>("{}", headers), String.class).getStatusCode());
+            openWorkspace(headers, id);
+        }
+        openWorkspace(headers, firstId);
+        Map<String, Object> editor = http.exchange(url("/api/v1/workspaces/" + firstId + "/editors"), HttpMethod.POST,
+                new HttpEntity<Map<String, Object>>(new HashMap<String, Object>(), headers), Map.class).getBody();
+        Map<String, Object> body = new HashMap<String, Object>();
+        body.put("section", "insert-columns"); body.put("name", "users");
+        String path = "/api/v1/workspaces/" + firstId + "/metadata/object-section";
+        ResponseEntity<String> missing = http.exchange(url(path), HttpMethod.POST,
+                new HttpEntity<Map<String, Object>>(body, headers), String.class);
+        assertEquals(HttpStatus.BAD_REQUEST, missing.getStatusCode());
+        assertTrue(missing.getBody().contains("EDITOR_REQUIRED"));
+        body.put("editorId", editor.get("id"));
+        ResponseEntity<String> unbound = http.exchange(url(path), HttpMethod.POST,
+                new HttpEntity<Map<String, Object>>(body, headers), String.class);
+        assertEquals(HttpStatus.BAD_REQUEST, unbound.getStatusCode());
+        assertTrue(unbound.getBody().contains("NOT_CONNECTED"));
+        openWorkspace(headers, secondId);
+        ResponseEntity<String> foreign = http.exchange(url("/api/v1/workspaces/" + secondId + "/metadata/object-section"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(body, headers), String.class);
+        assertTrue(foreign.getStatusCode().isError());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void diagnosesAllProvidersFromLogicalBindingsWithoutOpeningJdbc() throws Exception {
         HttpHeaders headers = authenticatedHeaders();
         String workspaceId = UUID.randomUUID().toString();

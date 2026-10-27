@@ -284,7 +284,16 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
     const object = { catalog: String(payload.catalog || "eastwealthcrawler"), schema: String(payload.schema || ""),
       name: String(payload.name), type: String(payload.name).includes("view") ? "VIEW" : "TABLE", remarks: "Mock 对象",
       qualifiedName: `${String(payload.catalog || "eastwealthcrawler")}.${String(payload.name)}` };
-    if (payload.section === "columns") return { object, supported: true, items: [
+    if (object.name === "insert_ui" && (payload.section === "columns" || payload.section === "insert-columns")) {
+      const fields = [["id", "BIGINT", "主键"], ["name", "VARCHAR", `中文显示名称${"超长字段注释".repeat(12)}`],
+        ["status", "CHAR", "记录状态"], ["amount", "DECIMAL", "金额"], ["created_at", "TIMESTAMP", "创建时间"],
+        ["payload", "JSON", "业务扩展数据"], ["note", "VARCHAR", "备注"]];
+      return { object, supported: true, items: fields.map(([name, typeName, remarks], index) => ({
+        name, typeName, remarks, ordinal: index + 1, length: 255, precision: 0, scale: 0, nullable: index > 0,
+        defaultValue: null, primaryKey: index === 0, autoIncrement: false, generated: false,
+      })) };
+    }
+    if (payload.section === "columns" || payload.section === "insert-columns") return { object, supported: true, items: [
       { name: "id", typeName: "BIGINT", length: 20, precision: 20, scale: 0, nullable: false, defaultValue: null,
         primaryKey: true, autoIncrement: true, generated: false, remarks: "主键", ordinal: 1 },
       { name: "name", typeName: "VARCHAR", length: 255, precision: 0, scale: 0, nullable: true, defaultValue: null,
