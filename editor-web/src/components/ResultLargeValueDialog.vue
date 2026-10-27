@@ -34,6 +34,7 @@ const props = defineProps<{
   modelValue: boolean;
   family: "raw" | "clob" | "blob";
   value: string | null;
+  textDraft?: { value: string | null };
   maxBytes: number;
   editorId: string;
   executionId: string;
@@ -58,21 +59,22 @@ const textBytes = computed(() => new TextEncoder().encode(textValue.value).byteL
 const fileSize = computed(() => formatBytes(selectedFile.value?.size ?? 0));
 const canDownload = computed(() => Boolean(props.rowId && !props.rowId.startsWith("draft:")));
 
-watch(() => props.modelValue, async (visible) => {
-  if (!visible) return;
+watch([() => props.modelValue, () => props.textDraft], async ([visible]) => {
   const sequence = ++loadSequence;
-  textValue.value = props.value ?? "";
+  loadingOriginal.value = false;
+  if (!visible) return;
+  textValue.value = props.textDraft ? props.textDraft.value ?? "" : props.value ?? "";
   selectedFile.value = undefined;
   if (fileInput.value) fileInput.value.value = "";
-  if (!canDownload.value || props.family === "blob" || !props.rowId) return;
+  if (props.textDraft || !canDownload.value || props.family === "blob" || !props.rowId) return;
   loadingOriginal.value = true;
   try {
     const blob = await rpc.readResultLargeValue(props.editorId, props.executionId,
       props.resultIndex, props.rowId, props.columnIndex);
     if (sequence !== loadSequence || !props.modelValue) return;
-    if (props.family === "clob") textValue.value = await blob.text();
-    else textValue.value = `0x${Array.from(new Uint8Array(await blob.arrayBuffer()))
-      .map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+    const original = props.family === "clob" ? await blob.text()
+      : `0x${Array.from(new Uint8Array(await blob.arrayBuffer())).map(value => value.toString(16).padStart(2, "0")).join("")}`;
+    if (sequence === loadSequence && props.modelValue) textValue.value = original;
   } catch (error) {
     if (sequence === loadSequence) ElMessage.error(error instanceof Error ? error.message : String(error));
   } finally {
@@ -85,6 +87,13 @@ function fileChanged(event: Event): void {
 }
 
 async function save(): Promise<void> {
+  if (props.family === "clob" && props.textDraft && !selectedFile.value) {
+    if (textBytes.value > props.maxBytes) { ElMessage.error("内容超过可编辑大字段上限"); return; }
+    emit("save", props.textDraft.value === null && textValue.value === ""
+      ? { kind: "null" } : { kind: "text", value: textValue.value });
+    emit("update:modelValue", false);
+    return;
+  }
   const uploadFile = selectedFile.value ?? (props.family === "clob"
     ? new File([textValue.value], `${props.columnName}.txt`, { type: "text/plain;charset=utf-8" }) : undefined);
   if (uploadFile) {

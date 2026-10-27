@@ -759,6 +759,27 @@ describe("App result loading status toolbar", () => {
     }, 30_000);
   });
 
+  it("retains a whole pasted draft and its undo history when applying fails", async () => {
+    const edits = seedEditableResult(true);
+    edits.stageBatch("bootstrap-editor", "execution-edit", 0, [
+      { rowId: "row-1", rowIndex: 0, columnIndex: 0, currentValue: "1", value: "10" },
+      { rowId: "row-1", rowIndex: 0, columnIndex: 1, currentValue: "after", value: "pasted" }
+    ]);
+    useQueryStore().updateCells("bootstrap-editor", 0, [
+      { rowIndex: 0, columnIndex: 0, value: "10" }, { rowIndex: 0, columnIndex: 1, value: "pasted" }
+    ]);
+    rpcRequest.mockRejectedValueOnce(Object.assign(new Error("批量应用失败"), {
+      details: { operationId: "update:row-1", columnIndex: 1 }
+    }));
+    vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    await nextTick(); await wrapper.get('button[aria-label="应用更改"]').trigger("click"); await flushPromises();
+    expect(edits.canUndo("bootstrap-editor", "execution-edit", 0)).toBe(true);
+    expect(edits.session("bootstrap-editor", "execution-edit", 0)?.cells.find(cell => cell.columnIndex === 1)?.error)
+      .toBe("批量应用失败");
+    expect(useQueryStore().executions["bootstrap-editor"].results[0].rows[0]).toEqual(["10", "pasted"]);
+    expect(rpcRequest.mock.calls.map(([type]) => type)).not.toContain("transaction.commit");
+  });
+
   it("applies local result drafts before executing without committing the transaction", async () => {
     const edits = seedEditableResult(true);
     rpcRequest.mockImplementation(async (type: string) => {

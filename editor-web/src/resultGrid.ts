@@ -1,3 +1,4 @@
+import { escapeDelimitedValue } from "./resultCopy";
 import type { QueryColumn, QueryMutationKey, QueryMutationTarget } from "./types";
 import { separatorCharacter, type CopySeparator } from "./resultCopy";
 import { ResultRowsSnapshot, snapshotFor, viewFor } from "./resultRows";
@@ -243,7 +244,7 @@ export function copyGrid(columns: Array<{ label: string; index: number }>, rows:
                          includeHeaders: boolean, separator: CopySeparator): string {
   const delimiter = separatorCharacter(separator);
   const line = (values: Array<string | null | undefined>) => values.map((value) =>
-    value === null || value === undefined ? "NULL" : value).join(delimiter);
+    escapeDelimitedValue(value === null || value === undefined ? "NULL" : value, delimiter)).join(delimiter);
   const output: string[] = [];
   if (includeHeaders) output.push(line(columns.map((column) => column.label)));
   for (const row of rows) output.push(line(columns.map((column) => row.cells[column.index])));

@@ -36,7 +36,7 @@ describe("result grid transformations", () => {
     expect(selectRows([4, 2, 8], [4], 4, 8, false, true).selected).toEqual([4, 2, 8]);
     expect(selectRows([4, 2, 8], [4, 8], 8, 4, true, false).selected).toEqual([8]);
     expect(copyGrid([{ label: "name", index: 1 }], [{ sourceIndex: 0, cells: ["1", "A,\"B\""] }],
-      true, "comma")).toBe('name\nA,"B"');
+      true, "comma")).toBe('name\n"A,""B"""');
   });
 
   it("generates IN predicates with correct NULL semantics", () => {

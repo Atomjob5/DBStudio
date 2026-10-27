@@ -13,9 +13,11 @@ import { rpc } from "../bridge/rpc";
 import type { Column } from "element-plus";
 import type { VNode } from "vue";
 
-const clipboardWrite = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const clipboardWrite = vi.hoisted(() => vi.fn((_text: string) => Promise.resolve()));
 enableAutoUnmount(afterEach);
-vi.mock("../clipboard", () => ({ writeClipboardText: clipboardWrite }));
+vi.mock("../clipboard", () => ({ writeClipboardText: clipboardWrite,
+  writeGridClipboard: async (text: string) => { await clipboardWrite(text); return true; },
+  readClipboardContent: vi.fn() }));
 
 describe("ResultPanel streaming rendering", () => {
   beforeEach(() => { setActivePinia(createPinia()); clipboardWrite.mockClear(); });
@@ -1318,9 +1320,10 @@ describe("ResultPanel streaming rendering", () => {
     expect(String(columns()[2].cellRenderer?.({ rowData: rows()[0], rowIndex: 0 } as never)?.props?.class))
       .not.toContain("column-selected");
 
-    await wrapper.get(".table-host").trigger("keydown", { metaKey: true, key: "c" });
+    const setData = vi.fn();
+    await wrapper.get(".table-host").trigger("copy", { clipboardData: { setData } });
     await flushPromises();
-    expect(clipboardWrite).toHaveBeenLastCalledWith("1,A\n2,B");
+    expect(setData).toHaveBeenCalledWith("text/plain", "1,A\n2,B");
 
     const dataTransfer = { effectAllowed: "", dropEffect: "", setData: vi.fn(), setDragImage: vi.fn() };
     headers()[1].props?.onClick({ ctrlKey: false, metaKey: false, shiftKey: false });
@@ -1581,9 +1584,10 @@ describe("ResultPanel streaming rendering", () => {
     const last = columns[1].cellRenderer?.({ rowData: rows[1], rowIndex: 1 } as never) as VNode;
     first.props?.onPointerdown({ button: 0, preventDefault: vi.fn() });
     last.props?.onPointerenter(); window.dispatchEvent(new Event("pointerup"));
-    await wrapper.get(".table-host").trigger("keydown", { metaKey: true, key: "c" });
+    const setData = vi.fn();
+    await wrapper.get(".table-host").trigger("copy", { clipboardData: { setData } });
     await flushPromises();
-    expect(clipboardWrite).toHaveBeenLastCalledWith("1,Apple\n2,Banana");
+    expect(setData).toHaveBeenCalledWith("text/plain", "1,Apple\n2,Banana");
     expect(wrapper.emitted("selected-row-count")?.at(-1)).toEqual([2]);
 
     last.props?.onContextmenu({ preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 30 });
@@ -1611,9 +1615,10 @@ describe("ResultPanel streaming rendering", () => {
       ctrlKey: false, metaKey: false, shiftKey: false }, rows[0].sourceIndex);
     table.vm.$emit("row-pointerenter", rows[2].sourceIndex);
     window.dispatchEvent(new Event("pointerup"));
-    await wrapper.get(".table-host").trigger("keydown", { metaKey: true, key: "c" });
+    await wrapper.get(".table-host").trigger("copy", { clipboardData: { setData } });
     await flushPromises();
-    expect(clipboardWrite).toHaveBeenLastCalledWith("1,Apple\n2,Banana\n3,Cherry");
+    expect(setData).toHaveBeenLastCalledWith("text/html", expect.any(String));
+    expect(setData).toHaveBeenCalledWith("text/plain", "1,Apple\n2,Banana\n3,Cherry");
     expect(wrapper.emitted("selected-row-count")?.at(-1)).toEqual([3]);
 
     table.vm.$emit("row-contextmenu", { preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 30 }, rows[2].sourceIndex);
@@ -1629,9 +1634,10 @@ describe("ResultPanel streaming rendering", () => {
     await nextTick();
     expect(table.props("selectedRowSources")).toEqual([0, 1, 2]);
     expect(wrapper.emitted("selected-row-count")?.at(-1)).toEqual([3]);
-    await wrapper.get(".table-host").trigger("keydown", { metaKey: true, key: "c" });
+    await wrapper.get(".table-host").trigger("copy", { clipboardData: { setData } });
     await flushPromises();
-    expect(clipboardWrite).toHaveBeenLastCalledWith("1,Apple\n2,Banana\n3,Cherry");
+    expect(setData).toHaveBeenLastCalledWith("text/html", expect.any(String));
+    expect(setData).toHaveBeenCalledWith("text/plain", "1,Apple\n2,Banana\n3,Cherry");
   });
 
   it("supports sparse cell comparison, exact sums, value viewing and complete row highlighting", async () => {
@@ -1668,9 +1674,10 @@ describe("ResultPanel streaming rendering", () => {
       button: 0, preventDefault: vi.fn(), ctrlKey: true, metaKey: false, shiftKey: false
     });
     await nextTick();
-    await wrapper.get(".table-host").trigger("keydown", { metaKey: true, key: "c" });
+    const setData = vi.fn();
+    await wrapper.get(".table-host").trigger("copy", { clipboardData: { setData } });
     await flushPromises();
-    expect(clipboardWrite).toHaveBeenLastCalledWith("1.20,\n,2.30");
+    expect(setData).toHaveBeenCalledWith("text/plain", "1.20,\n,2.30");
 
     cell(1, 1).props?.onContextmenu({
       preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 30

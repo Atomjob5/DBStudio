@@ -96,4 +96,19 @@ describe("ResultLargeValueDialog", () => {
       "editor-1", "execution-1", 2, "row-1", 3, "payload.txt"));
     wrapper.unmount();
   });
+  it("prefers pasted CLOB drafts and saves their complete text without an upload", async () => {
+    const read = vi.spyOn(rpc, "readResultLargeValue").mockResolvedValue(new Blob(["database"]));
+    const upload = vi.spyOn(rpc, "uploadResultLargeValue");
+    const wrapper = mount(ResultLargeValueDialog, { props: { modelValue: true, family: "clob", value: "preview",
+      textDraft: { value: "完整本地草稿\n尾部" }, maxBytes: 4096, editorId: "e", executionId: "x",
+      resultIndex: 0, rowId: "r", columnIndex: 1, columnName: "payload" },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } } });
+    await flushPromises();
+    expect(wrapper.get("textarea").element.value).toBe("完整本地草稿\n尾部"); expect(read).not.toHaveBeenCalled();
+    await wrapper.get("textarea").setValue("再次修改\n完整尾部");
+    await wrapper.findAll("button").find(item => item.text() === "保存草稿")!.trigger("click");
+    expect(wrapper.emitted("save")?.at(-1)).toEqual([{ kind: "text", value: "再次修改\n完整尾部" }]);
+    expect(upload).not.toHaveBeenCalled(); wrapper.unmount();
+  });
+
 });

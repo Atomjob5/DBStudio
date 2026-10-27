@@ -51,6 +51,7 @@ function mockHistoryCategories(sql: string): HistoryCategory[] {
 let editorSequence = 0;
 const editorProfiles = new Map<string, string>();
 const transactionDirtyEditors = new Set<string>();
+const clobResultRows = new Map<string, Array<Array<string | null>>>();
 const mockJdbcSlots: Array<Record<string, unknown>> = Array.from({ length: 10 }, (_, index) => ({
   slotId: `mock-jdbc-slot-${index + 1}`, slotNumber: index + 1, stateVersion: 1,
   state: "idle", physicalConnected: index === 0, overLimit: false, historyCount: 0,
@@ -375,10 +376,15 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
     const sqlText = String(payload.text ?? "");
     const delayedExecution = /\bnotify_delay\b/i.test(sqlText);
     const wideResult = sqlText.includes("wide_result");
+    const clobResult = sqlText.includes("clob_result");
     const specialResult = /\bcolor_scheme_test\b/i.test(sqlText);
-    const resultColumns = specialResult ? ["id", "status", "payload"]
-      : wideResult ? Array.from({ length: 30 }, (_, index) => `column_${index + 1}`) : ["id", "name"];
-    const resultDetails = specialResult ? resultColumns.map((label, index) => ({
+    const resultColumns = clobResult ? ["id", "name", "payload"] : specialResult ? ["id", "status", "payload"]
+      : wideResult ? Array.from({ length: sqlText.includes("wide_result_120") ? 120 : 30 }, (_, index) => `column_${index + 1}`) : ["id", "name"];
+    const resultDetails = clobResult ? resultColumns.map((label, index) => ({
+      label, name: label, remarks: "", catalog: "demo", schema: "", table: "sample",
+      typeName: index === 0 ? "BIGINT" : index === 2 ? "CLOB" : "VARCHAR",
+      jdbcType: index === 0 ? -5 : index === 2 ? 2005 : 12, quotedLabel: `\`${label}\``
+    })) : specialResult ? resultColumns.map((label, index) => ({
       label, name: label, remarks: "", catalog: "demo", schema: "", table: "sample",
       typeName: index === 0 ? "BIGINT" : index === 1 ? "VARCHAR" : "VARBINARY",
       jdbcType: index === 0 ? -5 : index === 1 ? 12 : -3, quotedLabel: `\`${label}\``
@@ -400,24 +406,26 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
       const editableForUpdate = /\bfor\s+update\b/i.test(String(payload.text ?? ""));
       if (editableForUpdate) transactionDirtyEditors.add(editorId);
       emit("query.resultMeta", { editorId, executionId, resultIndex: 0, sql: payload.text, type: "QUERY", columns: resultColumns,
-        columnDetails: resultDetails, mutationTarget: { qualifiedName: "`demo`.`sample`", columns: [
-          { resultIndex: 0, name: "id", quotedName: "`id`", jdbcType: -5,
-            typeFamily: "number", editable: true, nullable: false, autoIncrement: true },
-          { resultIndex: 1, name: "name", quotedName: "`name`", jdbcType: 12,
-            typeFamily: "text", editable: true, nullable: true }
-        ], uniqueKeys: [{ name: "PRIMARY", primary: true, resultColumnIndices: [0] }],
+        columnDetails: resultDetails, mutationTarget: { qualifiedName: "`demo`.`sample`", columns: resultDetails.map((column, index) => ({
+          resultIndex: index, name: column.name, quotedName: column.quotedLabel, jdbcType: column.jdbcType,
+          typeFamily: column.jdbcType === 2005 ? "clob" : column.jdbcType === -3 ? "raw" : index === 0 ? "number" : "text",
+          editable: true, nullable: index !== 0, autoIncrement: index === 0
+        })), uniqueKeys: [{ name: "PRIMARY", primary: true, resultColumnIndices: [0] }],
           editableForUpdate, mode: editableForUpdate ? "editable" : "readOnly",
           reasonCode: editableForUpdate ? "" : "FOR_UPDATE_REQUIRED",
           reason: editableForUpdate ? "" : "需要显式执行单表 FOR UPDATE 查询",
           lockMode: editableForUpdate ? "WAIT" : "NONE", updateSupported: editableForUpdate,
           insertSupported: editableForUpdate, deleteSupported: editableForUpdate },
         updateCount: -1, truncated: false, durationMs: 0 });
-      const rows = specialResult
+      const rows = clobResult
+        ? Array.from({ length: 3 }, (_, index) => [String(index + 1), `Row ${index + 1}`, `CLOB preview ${index + 1}`])
+        : specialResult
         ? Array.from({ length: 20 }, (_, index) => [String(index + 1), index % 2 ? null : "active", index % 2 ? `0xA${index.toString(16).padStart(3, "0")}` : "0xA1B2"])
         : Array.from({ length: 200 }, (_, index) => wideResult
           ? resultColumns.map((_, column) => column === 0 ? String(index + 1) : `R${index + 1} C${column + 1}`)
           : [String(index + 1), `Apple Studio ${index + 1} ✨`]);
       const rowIds = rows.map(() => crypto.randomUUID());
+      if (clobResult) clobResultRows.set(executionId, rows);
       emit("query.rows", { editorId, executionId, resultIndex: 0, rowIds: rowIds.slice(0, 100), rows: rows.slice(0, 100) });
       emit("query.rows", { editorId, executionId, resultIndex: 0, rowIds: rowIds.slice(100), rows: rows.slice(100) });
       emit("query.resultComplete", { editorId, executionId, resultIndex: 0, durationMs: 38, truncated: true });
@@ -460,6 +468,24 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
   if (type === "query.applyChanges") {
     transactionDirtyEditors.add(String(payload.editorId));
     if (Array.isArray(payload.operations)) {
+      const clobRows = clobResultRows.get(String(payload.executionId));
+      if (clobRows) {
+        const next = clobRows.map(row => [...row]);
+        const rowPatches = payload.operations.map((operation: any) => {
+          const index = operation.kind === "insert" ? next.length : operation.rowIndex;
+          const row = [...(next[index] ?? [String(index + 1), null, null])];
+          for (const cell of operation.values ?? []) {
+            if (cell.value.kind === "null" && cell.columnIndex === 0) throw Object.assign(new Error("字段 id 不允许为空"),
+              { details: { operationId: operation.operationId, columnIndex: 0 } });
+            if (cell.value.kind !== "default") row[cell.columnIndex] = cell.value.kind === "null" ? null : cell.value.value;
+          }
+          next[index] = row;
+          return { operationId: operation.operationId, kind: operation.kind, rowIndex: index,
+            rowId: operation.kind === "insert" ? crypto.randomUUID() : operation.rowId, row };
+        });
+        clobResultRows.set(String(payload.executionId), next);
+        return { appliedOperationIds: payload.operations.map((operation: any) => operation.operationId), rowPatches };
+      }
       return { appliedOperationIds: payload.operations.map((operation: any) => operation.operationId),
         rowPatches: payload.operations.map((operation: any) => ({ operationId: operation.operationId,
           kind: operation.kind, rowIndex: operation.rowIndex ?? -1,

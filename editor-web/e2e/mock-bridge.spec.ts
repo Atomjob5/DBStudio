@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gridClipboardHtml } from "../src/resultPaste";
 import { CURRENT_RELEASE, releaseNotesStorageKey } from "../src/releaseNotes";
 
 const completionRequestCounts = new WeakMap<Page, number>();
@@ -2325,3 +2326,146 @@ for (const reducedMotion of [false, true]) {
     await page.screenshot({ path: testInfo.outputPath("record-round-trip.png") });
   });
 }
+
+test("multi-cell paste stages a rectangle, undoes it together and preserves input editing", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await connectMock(page); await dismissCompletionSchemaDialog(page);
+  await page.getByRole("navigation", { name: "工作区工具导航" }).getByRole("button", { name: "连接管理", exact: true }).click();
+  await replaceSql(page, "select id, name from sample for update");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await page.getByRole("button", { name: "切换结果编辑模式", exact: true }).click();
+  const cell = (row: number, column: number) => page.locator(`.result-cell[data-grid-row="${row}"][data-grid-column="${column}"]`);
+  await cell(0, 0).click();
+  await page.evaluate(() => navigator.clipboard.writeText("101\tPaste A\n102\tPaste B"));
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(cell(0, 0)).toHaveText("101"); await expect(cell(1, 1)).toHaveText("Paste B");
+  await expect(page.locator(".result-cell-pending")).toHaveCount(4);
+  await expect(page.locator(".table-host")).toBeFocused();
+  await page.getByRole("button", { name: "撤销结果草稿", exact: true }).click();
+  await expect(cell(0, 0)).toHaveText("1"); await expect(cell(1, 1)).toHaveText("Apple Studio 2 ✨");
+  await expect(page.locator(".result-cell-pending")).toHaveCount(0);
+  await cell(0, 1).click();
+  await page.evaluate(() => navigator.clipboard.writeText("Column A\nColumn B")); await page.keyboard.press("ControlOrMeta+V");
+  await expect(cell(0, 1)).toHaveText("Column A"); await expect(cell(1, 1)).toHaveText("Column B");
+  await cell(0, 1).dblclick();
+  const input = page.getByRole("textbox", { name: "编辑结果值", exact: true });
+  await input.fill("Native"); await page.evaluate(() => navigator.clipboard.writeText(" text"));
+  await input.press("ControlOrMeta+V"); await expect(input).toHaveValue("Native text");
+  await input.press("Enter");
+  await page.getByRole("button", { name: "应用更改", exact: true }).click();
+  await expect(page.locator(".result-cell-posted")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "撤销结果草稿", exact: true })).toBeDisabled();
+});
+
+test("multi-cell paste previews a custom separator, cancels and supports raw fill", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await connectMock(page); await dismissCompletionSchemaDialog(page);
+  await page.getByRole("navigation", { name: "工作区工具导航" }).getByRole("button", { name: "连接管理", exact: true }).click();
+  await replaceSql(page, "select id, name from sample for update");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await page.getByRole("button", { name: "切换结果编辑模式", exact: true }).click();
+  const cell = (row: number, column: number) => page.locator(`.result-cell[data-grid-row="${row}"][data-grid-column="${column}"]`);
+  await cell(0, 0).click(); await page.keyboard.press("Shift+ArrowRight"); await page.keyboard.press("Shift+ArrowDown");
+  await page.evaluate(() => navigator.clipboard.writeText("201||Custom A\n202||Custom B"));
+  await page.keyboard.press("ControlOrMeta+V");
+  const popup = page.getByRole("dialog", { name: "粘贴选项", exact: true }); await expect(popup).toBeVisible();
+  await popup.getByRole("textbox", { name: "粘贴分隔符" }).fill("||");
+  await popup.getByRole("button", { name: "预览", exact: true }).click();
+  await expect(popup).toContainText("将新增 0 行"); await expect(cell(0, 0)).toHaveText("1");
+  await popup.getByRole("button", { name: "取消", exact: true }).click(); await expect(page.locator(".table-host")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+V"); await popup.getByRole("textbox", { name: "粘贴分隔符" }).fill("||");
+  await popup.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(cell(0, 1)).toHaveText("Custom A"); await expect(cell(1, 1)).toHaveText("Custom B");
+  await page.evaluate(() => navigator.clipboard.writeText("same")); await page.keyboard.press("ControlOrMeta+V");
+  await popup.getByRole("combobox", { name: "粘贴方式" }).selectOption("raw");
+  await popup.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(cell(0, 0)).toHaveText("same"); await expect(cell(1, 1)).toHaveText("same");
+  await page.getByRole("button", { name: "撤销结果草稿", exact: true }).click(); await expect(cell(0, 1)).toHaveText("Custom A");
+  await cell(0, 1).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "按分隔符粘贴…", exact: true }).click();
+  await expect(popup).toBeVisible(); await popup.press("Escape");
+});
+
+test("multi-cell paste keeps typed NULL on a native internal copy and rejects overflow", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await connectMock(page); await dismissCompletionSchemaDialog(page);
+  await page.getByRole("navigation", { name: "工作区工具导航" }).getByRole("button", { name: "连接管理", exact: true }).click();
+  await replaceSql(page, "select id, name from sample for update");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await page.getByRole("button", { name: "切换结果编辑模式", exact: true }).click();
+  const cell = (row: number, column: number) => page.locator(`.result-cell[data-grid-row="${row}"][data-grid-column="${column}"]`);
+  await cell(0, 1).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "设置为 NULL", exact: true }).click();
+  await cell(0, 1).click(); await page.keyboard.press("ControlOrMeta+C");
+  const html = await page.evaluate(async () => {
+    const item = (await navigator.clipboard.read())[0]; return (await item.getType("text/html")).text();
+  });
+  expect(html).toContain("data-dbstudio-grid");
+  await cell(1, 1).click(); await page.keyboard.press("ControlOrMeta+V");
+  await cell(1, 1).dblclick(); await expect(page.getByRole("textbox", { name: "编辑结果值" })).toHaveValue("");
+  await page.getByRole("textbox", { name: "编辑结果值" }).press("Escape");
+  await cell(0, 1).click(); await page.evaluate(() => navigator.clipboard.writeText("a\tb")); await page.keyboard.press("ControlOrMeta+V");
+  await expect(page.getByText("第 1 行、第 3 列超出当前展示列范围，请缩小范围", { exact: true })).toBeVisible();
+  await expect(cell(0, 0)).toHaveText("1");
+});
+
+test("paste expansion keeps CLOB drafts complete, adds missing rows and defers not-null checks", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await connectMock(page); await dismissCompletionSchemaDialog(page);
+  await page.getByRole("navigation", { name: "工作区工具导航" }).getByRole("button", { name: "连接管理", exact: true }).click();
+  await replaceSql(page, "select clob_result for update"); await page.getByRole("button", { name: "执行", exact: true }).click();
+  await page.getByRole("button", { name: "切换结果编辑模式", exact: true }).click();
+  const cell = (row: number, column: number) => page.locator(`.result-cell[data-grid-row="${row}"][data-grid-column="${column}"]`);
+  const full = "完整 CLOB 文本".repeat(1200) + "\nCLOB tail";
+  await cell(0, 2).click(); await page.evaluate(value => navigator.clipboard.writeText('"' + value + '"'), full);
+  await page.keyboard.press("ControlOrMeta+V"); await expect(cell(0, 2)).toHaveText(full);
+  await cell(0, 2).dblclick(); const dialog = page.getByRole("dialog", { name: "CLOB · payload", exact: true });
+  await expect(dialog.getByRole("textbox")).toHaveValue(full);
+  await dialog.getByRole("textbox").fill(full + " changed"); await dialog.getByRole("button", { name: "保存草稿", exact: true }).click();
+  await expect(cell(0, 2)).toHaveText(full + " changed");
+  await cell(2, 2).click(); await page.evaluate(() => navigator.clipboard.writeText("third\nfourth\nfifth"));
+  await page.keyboard.press("ControlOrMeta+V"); await expect(cell(4, 2)).toHaveText("fifth");
+  await expect(page.locator(".result-row-inserted")).toHaveCount(2);
+  await expect(page.locator(".result-cell.selected")).toHaveCount(3);
+  await page.getByRole("button", { name: "撤销结果草稿", exact: true }).click();
+  await expect(page.locator(".result-row-inserted")).toHaveCount(0); await expect(cell(2, 2)).toHaveText("CLOB preview 3");
+  await expect(cell(0, 2)).toHaveText(full + " changed");
+  await cell(0, 0).click();
+  const html = gridClipboardHtml({ version: 1, rectangular: true, rows: [[null]] });
+  await page.evaluate(async value => navigator.clipboard.write([new ClipboardItem({
+    "text/plain": new Blob(["NULL"], { type: "text/plain" }), "text/html": new Blob([value], { type: "text/html" })
+  })]), html);
+  await page.keyboard.press("ControlOrMeta+V"); await expect(cell(0, 0)).toHaveText("NULL");
+  await page.getByRole("button", { name: "应用更改", exact: true }).click();
+  await expect(page.getByText("字段 id 不允许为空", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "撤销结果草稿", exact: true })).toBeEnabled();
+  await cell(0, 0).dblclick(); const input = page.getByRole("textbox", { name: "编辑结果值", exact: true });
+  await input.fill("1"); await input.press("Enter"); await page.getByRole("button", { name: "应用更改", exact: true }).click();
+  await expect(page.getByRole("button", { name: "应用更改", exact: true })).toBeDisabled();
+  await expect(cell(0, 2)).toHaveText(full + " changed");
+});
+
+test("paste expansion previews five final rows and all 120 columns without creating rows", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await connectMock(page); await dismissCompletionSchemaDialog(page);
+  await page.getByRole("navigation", { name: "工作区工具导航" }).getByRole("button", { name: "连接管理", exact: true }).click();
+  await replaceSql(page, "select wide_result_120 for update"); await page.getByRole("button", { name: "执行", exact: true }).click();
+  await page.getByRole("button", { name: "切换结果编辑模式", exact: true }).click();
+  await page.locator('.result-cell[data-grid-row="0"][data-grid-column="0"]').click();
+  await page.keyboard.press("Shift+ArrowRight");
+  const text = Array.from({ length: 8 }, (_, row) => Array.from({ length: 120 }, (_, col) => `B${row}_${col}`).join("||")).join("\n");
+  await page.evaluate(value => navigator.clipboard.writeText(value), text); await page.keyboard.press("ControlOrMeta+V");
+  const popup = page.getByRole("dialog", { name: "粘贴选项", exact: true });
+  await popup.getByRole("textbox", { name: "粘贴分隔符" }).fill("||"); await popup.getByRole("button", { name: "预览", exact: true }).click();
+  await expect(popup).toContainText("仅预览前 5 行，共 8 行"); await expect(popup.locator("tbody tr")).toHaveCount(5);
+  await expect(popup.getByRole("table")).toHaveAttribute("aria-colcount", "121");
+  await expect(popup).not.toContainText("→"); await expect(popup).not.toContainText("实际变化");
+  await expect(popup).not.toContainText("R1 C2");
+  await popup.locator(".paste-preview-scroll").evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await expect(popup.getByRole("columnheader", { name: /column_120/ })).toBeVisible();
+  await expect(popup.getByRole("cell", { name: "B4_119", exact: true })).toBeVisible();
+  await expect(page.locator(".result-cell-pending")).toHaveCount(0); await expect(page.locator(".result-row-inserted")).toHaveCount(0);
+  await popup.getByRole("button", { name: "取消", exact: true }).click();
+});

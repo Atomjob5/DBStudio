@@ -75,11 +75,11 @@ describe("result edit store", () => {
       values: inserted?.values });
     expect(store.undo("editor-1", "execution-1", 0)).toEqual({
       kind: "insert", rowId: "draft:clone",
-      largeValues: [{ columnIndex: 2, token: "independent-token" }]
+      largeValues: []
     });
   });
 
-  it("keeps large value tokens opaque and returns them for cleanup when undone", () => {
+  it("keeps large value tokens opaque and queues cleanup only when no history retains them", () => {
     const store = useResultEditStore();
     store.stageMutation("editor-1", "execution-1", 0, 0, 2, "preview",
       { kind: "largeValueToken", value: "opaque-token" }, "row-1");
@@ -87,15 +87,16 @@ describe("result edit store", () => {
     expect(store.operations(session)[0].values[0].value).toEqual(
       { kind: "largeValueToken", value: "opaque-token" });
     expect(store.undo("editor-1", "execution-1", 0)).toEqual({
-      kind: "cell", rowIndex: 0, columnIndex: 2, value: "preview", largeValueToken: "opaque-token"
+      kind: "batch", cells: [{ rowId: "row-1", rowIndex: 0, columnIndex: 2, value: "preview" }],
+      removedInserts: [], restoredInserts: []
     });
 
     store.addInsert("editor-1", "execution-1", 0, "draft:new", 1, [0, 2]);
     store.stageMutation("editor-1", "execution-1", 0, 1, 2, null,
       { kind: "largeValueToken", value: "insert-token" }, "draft:new");
     expect(store.undo("editor-1", "execution-1", 0)).toEqual({
-      kind: "insert", rowId: "draft:new",
-      largeValues: [{ columnIndex: 2, token: "insert-token" }]
+      kind: "batch", cells: [{ rowId: "draft:new", rowIndex: 1, columnIndex: 2, value: null }],
+      removedInserts: [], restoredInserts: []
     });
   });
 

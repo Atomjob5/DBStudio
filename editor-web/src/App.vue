@@ -409,6 +409,11 @@ const app = useAppStore(); const connections = useConnectionStore(); const metad
 const editors = useEditorStore(); const executionAttention = useExecutionAttentionStore();
 const queries = useQueryStore(); const settings = useSettingsStore();
 const resultEdits = useResultEditStore();
+async function flushResultTokenCleanup(): Promise<void> {
+  await Promise.all(resultEdits.drainCleanup().map(item => rpc.deleteResultLargeValueDraft(
+    item.editorId, item.executionId, item.resultIndex, item.columnIndex, item.token).catch(() => undefined)));
+}
+watch(() => resultEdits.cleanupQueue.length, () => { void flushResultTokenCleanup(); });
 const statusBar = useStatusBarStore();
 const connectionDialog = ref(false); const historyDrawer = ref(false); const jdbcTaskManagerDrawer = ref(false);
 const settingsDrawer = ref(false);
@@ -1970,8 +1975,7 @@ async function discardEditorPendingChanges(editorId: string): Promise<void> {
     queries.updateCells(editorId, Number(rawResultIndex), cells, executionId);
   }
   for (const insert of discarded.inserts) queries.removeRowById(editorId, insert.resultIndex, insert.rowId, insert.executionId);
-  await Promise.all(discarded.largeValues.map((value) => rpc.deleteResultLargeValueDraft(
-    editorId, value.executionId, value.resultIndex, value.columnIndex, value.token).catch(() => undefined)));
+  await flushResultTokenCleanup();
 }
 
 function toggleAutoRefresh(): void {

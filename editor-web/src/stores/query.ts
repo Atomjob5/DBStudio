@@ -103,21 +103,61 @@ export const useQueryStore = defineStore("query", () => {
   function updateCells(editorId: string, resultIndex: number,
                        cells: Array<{ rowIndex: number; columnIndex: number; value: string | null }>,
                        executionId?: string): void {
+    applyLocalPaste(editorId, resultIndex, cells, [], executionId);
+  }
+
+  /** Publishes existing-cell edits and all appended draft rows as one result snapshot. */
+  function applyLocalPaste(editorId: string, resultIndex: number,
+                          cells: Array<{ rowIndex: number; columnIndex: number; value: string | null }>,
+                          inserts: Array<{ rowId: string; cells: Array<string | null> }>, executionId?: string): void {
     const execution = executionFor(editorId, executionId);
-    const result = execution?.results.find((item) => item.resultIndex === resultIndex);
-    if (!execution || !result || !cells.length) return;
+    const result = execution?.results.find(item => item.resultIndex === resultIndex);
+    if (!execution || !result || (!cells.length && !inserts.length)) return;
+    const appended = inserts.map(insert => [...insert.cells]);
     const updates = new Map<number, Array<string | null>>();
     for (const cell of cells) {
-      const source = result.rows[cell.rowIndex];
-      if (cell.rowIndex < 0 || cell.rowIndex >= result.rows.length
-          || cell.columnIndex < 0 || cell.columnIndex >= (source?.length ?? 0)) continue;
+      const source = cell.rowIndex < result.rows.length ? result.rows[cell.rowIndex] : appended[cell.rowIndex - result.rows.length];
+      if (!source || cell.columnIndex < 0 || cell.columnIndex >= source.length) continue;
       const row = updates.get(cell.rowIndex) ?? [...source];
-      row[cell.columnIndex] = cell.value;
-      updates.set(cell.rowIndex, row);
+      row[cell.columnIndex] = cell.value; updates.set(cell.rowIndex, row);
     }
-    const updated = { ...result, rows: viewFor(snapshotFor(result.rows).update(updates)) };
-    replaceExecution(editorId, { ...execution,
-      results: execution.results.map((item) => item === result ? updated : item) });
+    const rows = snapshotFor(result.rows).append(appended).update(updates);
+    const ids = inserts.length ? snapshotFor(result.rowIds ?? result.rows.map(() => crypto.randomUUID()))
+      .append(inserts.map(insert => insert.rowId)) : undefined;
+    const updated = { ...result, rows: viewFor(rows), ...(ids ? { rowIds: viewFor(ids) } : {}) };
+    replaceExecution(editorId, { ...execution, results: execution.results.map(item => item === result ? updated : item) });
+  }
+
+  function undoLocalPaste(editorId: string, resultIndex: number,
+                          undo: { cells: Array<{ rowId?: string; rowIndex: number; columnIndex: number; value: string | null }>;
+                            removedInserts: string[]; restoredInserts: Array<{ rowId: string; rowIndex: number; row: Array<string | null> }> },
+                          executionId?: string): void {
+    const execution = executionFor(editorId, executionId);
+    const result = execution?.results.find(item => item.resultIndex === resultIndex);
+    if (!execution || !result) return;
+    let rows = result.rows; let ids = result.rowIds ?? [];
+    if (undo.removedInserts.length || undo.restoredInserts.length) {
+      const removed = new Set(undo.removedInserts);
+      rows = []; const nextIds: string[] = [];
+      for (let i = 0; i < result.rows.length; i++) if (!removed.has(ids[i])) {
+        rows.push(result.rows[i]); nextIds.push(ids[i]);
+      }
+      for (const insert of [...undo.restoredInserts].sort((a, b) => a.rowIndex - b.rowIndex)) {
+        const index = Math.max(0, Math.min(insert.rowIndex, rows.length));
+        rows.splice(index, 0, insert.row); nextIds.splice(index, 0, insert.rowId);
+      }
+      ids = nextIds;
+    }
+    const positions = new Map(ids.map((id, index) => [id, index]));
+    const updates = new Map<number, Array<string | null>>();
+    for (const cell of undo.cells) {
+      const index = cell.rowId ? positions.get(cell.rowId) : cell.rowIndex;
+      if (index === undefined || !rows[index]) continue;
+      const row = updates.get(index) ?? [...rows[index]];
+      row[cell.columnIndex] = cell.value; updates.set(index, row);
+    }
+    const updated = { ...result, rows: viewFor(snapshotFor(rows).update(updates)), rowIds: ids };
+    replaceExecution(editorId, { ...execution, results: execution.results.map(item => item === result ? updated : item) });
   }
 
   function appendDraftRow(editorId: string, resultIndex: number, rowId: string,
@@ -131,6 +171,18 @@ export const useQueryStore = defineStore("query", () => {
       rowIds: viewFor(currentIds.append([rowId])) };
     replaceExecution(editorId, { ...execution,
       results: execution.results.map((item) => item === result ? updated : item) });
+  }
+
+  function restoreDraftRow(editorId: string, resultIndex: number, rowId: string, rowIndex: number,
+                           row: Array<string | null>, executionId?: string): void {
+    const execution = executionFor(editorId, executionId);
+    const result = execution?.results.find(item => item.resultIndex === resultIndex);
+    if (!execution || !result || result.rowIds?.includes(rowId)) return;
+    const rows = [...result.rows]; const ids = [...(result.rowIds ?? result.rows.map(() => crypto.randomUUID()))];
+    const index = Math.max(0, Math.min(rowIndex, rows.length));
+    rows.splice(index, 0, row); ids.splice(index, 0, rowId);
+    replaceExecution(editorId, { ...execution, results: execution.results.map(item => item === result
+      ? { ...result, rows, rowIds: ids } : item) });
   }
 
   function removeRowById(editorId: string, resultIndex: number, rowId: string, executionId?: string): void {
@@ -269,7 +321,7 @@ export const useQueryStore = defineStore("query", () => {
     activeResultKeys.value = {}; resultScrollPositions.value = {};
   }
   return { executions, columnJumpQueries, activeResultKeys, resultScrollPositions, rememberResultScrollPosition,
-    start, addResult, appendRows, completeResult, updateCells, appendDraftRow,
+    start, addResult, appendRows, completeResult, updateCells, applyLocalPaste, undoLocalPaste, appendDraftRow, restoreDraftRow,
     removeRowById, applyResultPatches, replaceResultSnapshot, applyColumnRemarks,
     complete, markHistorical, clearEditor, clear, execution, executionList, removeExecution };
 });

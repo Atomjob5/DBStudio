@@ -34,6 +34,8 @@
           {{ cloneBusy ? "正在克隆…" : "克隆" }}
         </el-menu-item>
         <template v-if="mode === 'cells'">
+          <el-menu-item v-if="showPaste" index="paste">粘贴</el-menu-item>
+          <el-menu-item v-if="showPaste" index="paste-delimited">按分隔符粘贴…</el-menu-item>
           <el-menu-item index="set-null" :disabled="!canSetNull">设置为 NULL</el-menu-item>
           <el-menu-item index="compare" :disabled="!canCompare">比较</el-menu-item>
           <el-menu-item index="sum" :disabled="!canSum">求和</el-menu-item>
@@ -48,12 +50,12 @@ import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { fitContextMenuPosition } from "../contextMenuPosition";
 
 export type DataMenuCommand = "copy-data" | "copy-in" | "copy-all" | "copy-insert" | "copy-update" | "copy-delete"
-  | "copy-select" | "copy-equals" | "export-csv" | "export-excel" | "export-sql" | "clone" | "set-null" | "compare" | "sum";
+  | "copy-select" | "copy-equals" | "export-csv" | "export-excel" | "export-sql" | "clone" | "set-null" | "compare" | "sum" | "paste" | "paste-delimited";
 const props = defineProps<{ visible: boolean; x: number; y: number; mode: "cells" | "rows";
   canIn: boolean; canSelect?: boolean; canEquals?: boolean; canInsert: boolean; canUpdate: boolean; canDelete: boolean;
   canCompare: boolean; canSum: boolean; canSetNull?: boolean;
   canExportCsv?: boolean; canExportExcel?: boolean; canExportSql?: boolean;
-  showClone?: boolean; canClone?: boolean; cloneBusy?: boolean }>();
+  showPaste?: boolean; showClone?: boolean; canClone?: boolean; cloneBusy?: boolean }>();
 const emit = defineEmits<{ close: []; command: [command: DataMenuCommand] }>();
 const menuHost = ref<HTMLElement>();
 const position = ref({ x: 0, y: 0, ready: false });
@@ -86,7 +88,7 @@ watch([() => props.visible, () => props.x, () => props.y], async ([visible], pre
 });
 function selectCommand(index: string): void {
   if (["copy-data", "copy-in", "copy-all", "copy-insert", "copy-select", "copy-equals", "copy-update", "copy-delete",
-    "export-csv", "export-excel", "export-sql", "clone", "set-null", "compare", "sum"].includes(index)) {
+    "export-csv", "export-excel", "export-sql", "clone", "set-null", "compare", "sum", "paste", "paste-delimited"].includes(index)) {
     emit("command", index as DataMenuCommand); emit("close");
   }
 }

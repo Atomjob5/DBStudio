@@ -314,6 +314,55 @@ class QueryRunnerTest {
     }
 
     @Test
+    void writesAClobEvenWhenThePastedTextEqualsTheTruncatedPreview() throws Exception {
+        final Connection physical = DriverManager.getConnection("jdbc:sqlite::memory:");
+        physical.setAutoCommit(false);
+        // SQLite has no CLOB stream binder. Adapt only that JDBC call while exercising real SQL and rollback.
+        final AtomicInteger streams = new AtomicInteger();
+        Connection connection = (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[] { Connection.class }, (proxy, method, args) -> {
+                    try {
+                        Object result = method.invoke(physical, args);
+                        if ("prepareStatement".equals(method.getName())) {
+                            final java.sql.PreparedStatement statement = (java.sql.PreparedStatement) result;
+                            return Proxy.newProxyInstance(java.sql.PreparedStatement.class.getClassLoader(),
+                                    new Class<?>[] { java.sql.PreparedStatement.class }, (p, m, a) -> {
+                                        if ("setCharacterStream".equals(m.getName())) {
+                                            streams.incrementAndGet();
+                                            java.io.Reader reader = (java.io.Reader) a[1];
+                                            StringBuilder value = new StringBuilder();
+                                            char[] buffer = new char[1024]; int count;
+                                            while ((count = reader.read(buffer)) >= 0) value.append(buffer, 0, count);
+                                            statement.setString((Integer) a[0], value.toString()); return null;
+                                        }
+                                        try { return m.invoke(statement, a); }
+                                        catch (InvocationTargetException error) { throw error.getCause(); }
+                                    });
+                        }
+                        return result;
+                    } catch (InvocationTargetException error) { throw error.getCause(); }
+                });
+        try (QueryRunner runner = new QueryRunner(session(connection), 10, 10)) {
+            runner.execute(Arrays.asList(sql("CREATE TABLE clob_paste(id INTEGER PRIMARY KEY, payload TEXT)", StatementType.DDL),
+                    sql("INSERT INTO clob_paste VALUES(1, 'prefix-and-hidden-tail')", StatementType.INSERT)), true).join();
+            runner.commit().join();
+            ResultMutationTarget target = new ResultMutationTarget("\"clob_paste\"", Arrays.asList(
+                    new ResultMutationTarget.Column(0, "id", "\"id\"", Types.INTEGER),
+                    new ResultMutationTarget.Column(1, "payload", "\"payload\"", Types.CLOB)),
+                    Collections.singletonList(new ResultMutationTarget.Key("pk", true, Collections.singletonList(0))), true);
+            runner.applyResultOperations(target, Collections.singletonList(Arrays.asList("1", "prefix")),
+                    Collections.singletonList(new QueryRunner.ResultOperation("paste", QueryRunner.MutationKind.UPDATE, 0,
+                            Collections.singletonList(new QueryRunner.ValueChange(1, QueryRunner.MutationValue.text("prefix")))))).join();
+            assertEquals(1, streams.get());
+            assertEquals("prefix", runner.execute(Collections.singletonList(sql("SELECT payload FROM clob_paste", StatementType.QUERY)), true)
+                    .join().results().get(0).rows().get(0).get(0));
+            runner.rollback().join();
+            assertEquals("prefix-and-hidden-tail", runner.execute(Collections.singletonList(sql("SELECT payload FROM clob_paste", StatementType.QUERY)), true)
+                    .join().results().get(0).rows().get(0).get(0));
+        }
+    }
+
+    @Test
     void appliesEditableResultChangesInsideTheCurrentTransactionAndRollsBack() throws Exception {
         final Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:");
         connection.setAutoCommit(false);

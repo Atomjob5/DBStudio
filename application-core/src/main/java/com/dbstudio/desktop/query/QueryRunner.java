@@ -471,7 +471,9 @@ public final class QueryRunner implements AutoCloseable {
         List<ValueChange> effective = new ArrayList<ValueChange>();
         for (ValueChange cell : cells) {
             String next = cell.value().asDisplayValue();
-            if (cell.value().isDefault() || !Objects.equals(row.get(cell.columnIndex()), next)) effective.add(cell);
+            // CLOB result cells may be previews: equal display text does not prove equal full values.
+            if (cell.value().isDefault() || "clob".equals(targetColumn(target, cell.columnIndex()).typeFamily())
+                    || !Objects.equals(row.get(cell.columnIndex()), next)) effective.add(cell);
         }
         if (effective.isEmpty()) return new OperationResult(operation.operationId(), operation.kind(),
                 operation.rowIndex(), row, sourceLocator, Collections.<ValueChange>emptyList(), true);

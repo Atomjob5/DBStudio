@@ -27,9 +27,9 @@
                   </IconTooltip>
                 </span>
                 <span class="result-action-burst-item result-edit-operation">
-                  <IconTooltip content="撤销最后一项本地草稿">
+                  <IconTooltip content="撤销上一次编辑，整次粘贴一起撤销">
                     <el-button text :icon="UndoDraftIcon" aria-label="撤销结果草稿"
-                               :disabled="editDraftCount === 0" @click="undoResultDraft" />
+                               :disabled="!canUndoDraft" @click="undoResultDraft" />
                   </IconTooltip>
                 </span>
                 <span class="result-action-burst-item result-edit-operation">
@@ -178,7 +178,7 @@
       <template v-else-if="isPlan" />
       <div v-else-if="activeResult?.columns.length" class="result-content">
       <div ref="tableHost" class="table-host" tabindex="0"
-           @keydown="tableKeydown" @pointermove="autoScrollSelection">
+           @keydown="tableKeydown" @paste="tablePaste" @copy="tableCopy" @scroll.capture="updatePastePosition" @pointermove="autoScrollSelection">
         <Transition name="record-view" @before-leave="deactivateRecordView">
           <div v-if="singleRecordMode && selectedRecordRow" key="detail" class="record-view record-view--detail">
             <ResultSingleRecordView ref="singleRecordView"
@@ -237,6 +237,11 @@
           </div>
         </Transition>
       </div>
+      <ResultPastePopover v-if="pasteDialog" :key="pasteDialog.id" :position="pastePosition"
+                          :preview="pastePreview?.cells" :new-row-count="pastePreview?.inserts.length ?? 0" :error="pasteError" :source-rows="pasteSourceRows"
+                          :source-columns="pasteSourceColumns" :initial-header="!!pasteDialog.data?.headers"
+                          :initial-delimiter="pasteDialog.delimiter" @close="closePaste" @change="clearPastePreview"
+                          @preview="previewPaste" @confirm="confirmPaste" />
       <ResultColumnJumpPanel v-if="columnJumpOpen && canJumpColumn" :key="resultKey" ref="columnJumpPanel"
                              v-model:query="columnJumpQuery" :columns="columnOptions"
                              :pinned="settings.columnJumpPanelPinned"
@@ -278,7 +283,7 @@
                            :can-set-null="canSetSelectedCellNull"
                            :can-export-csv="canExportDataSelection" :can-export-excel="canExportDataSelection"
                            :can-export-sql="canExportDataSelectionSql"
-                           :show-clone="resultEditUnlocked" :can-clone="canCloneSelectedRows"
+                           :show-paste="resultEditUnlocked && !singleRecordMode" :show-clone="resultEditUnlocked" :can-clone="canCloneSelectedRows"
                            :clone-busy="cloneBusy"
                            @close="closeDataMenu" @command="dataMenuCommand" />
     <ResultValueDialog v-model="valueDialog.visible" :value="valueDialog.value" />
@@ -287,6 +292,7 @@
     <ResultLargeValueDialog v-if="largeValueEditor && execution && activeResult"
                             v-model="largeValueEditor.visible" :family="largeValueEditor.family"
                             :value="activeResult.rows[largeValueEditor.rowIndex]?.[largeValueEditor.columnIndex] ?? null"
+                            :text-draft="largeValueTextDraft"
                             :max-bytes="settings.maxResultLobBytes" :editor-id="execution.editorId"
                             :execution-id="execution.executionId" :result-index="activeResult.resultIndex"
                             :row-id="resultRowId(largeValueEditor.rowIndex)"
@@ -335,7 +341,10 @@ import { useAppStore } from "../stores/app";
 import { useQueryStore } from "../stores/query";
 import { useResultEditStore, type ResultMutationValue } from "../stores/resultEdits";
 import { resultColumnRemarksText, resultCopyText, type ResultCopyMode } from "../resultCopy";
-import { writeClipboardText } from "../clipboard";
+import { writeClipboardText, writeGridClipboard, readClipboardContent } from "../clipboard";
+import { checkClipboardSize, gridClipboardHtml, readGridClipboard, hasTabDelimiter, parsePasteText,
+  planPaste, type GridClipboard, type PasteCell, type PasteContext, type PastePlan } from "../resultPaste";
+import ResultPastePopover, { type PasteOptions } from "./ResultPastePopover.vue";
 import { appendVisibleRows, cellSelectionKey, copyCellSql, copyEqualsSql, copyGrid, copyInPredicate, copyRowSql, copySelectSql, normalizeRange, selectRows,
   sumDecimalValues, visibleRows, type CellPoint, type CellRange, type DecimalSumResult,
   type ResultFilter, type ResultSort, type ResultSqlColumn, type SelectedCell, type SelectedRowColumns, type ViewRow } from "../resultGrid";
@@ -546,9 +555,24 @@ const activeEditSession = computed(() => {
     ? resultEdits.session(currentExecution.editorId, currentExecution.executionId, result.resultIndex)
     : undefined;
 });
+const largeValueTextDraft = computed(() => {
+  const edit = largeValueEditor.value;
+  if (!edit || edit.family !== "clob") return undefined;
+  const rowId = resultRowId(edit.rowIndex);
+  const session = activeEditSession.value;
+  const insert = session?.inserts.find(item => item.rowId === rowId && item.status === "draft");
+  const cell = session?.cells.find(item => item.rowId === rowId && item.columnIndex === edit.columnIndex);
+  const mutation = insert?.values.find(item => item.columnIndex === edit.columnIndex)?.value ?? cell?.draftMutation;
+  if (mutation?.kind === "text") return { value: mutation.value };
+  if (mutation?.kind === "null") return { value: null };
+  if (cell && cell.draftValue !== cell.confirmedValue) return { value: cell.draftValue };
+  return undefined;
+});
 const resultEditUnlocked = computed(() => activeEditSession.value?.unlocked === true);
 const editDraftCount = computed(() => activeEditSession.value
   ? resultEdits.operations(activeEditSession.value).length : 0);
+const canUndoDraft = computed(() => Boolean(execution.value && activeResult.value && resultEdits.canUndo(
+  execution.value.editorId, execution.value.executionId, activeResult.value.resultIndex)));
 const editAppliedCount = computed(() => {
   const current = activeEditSession.value;
   if (!current) return 0;
@@ -786,17 +810,26 @@ const displayRows = computed(() => {
   const rows = result.rows;
   const sort = settings.headerSortingEnabled ? activeSort.value : undefined;
   const filters = settings.headerFilteringEnabled ? activeFilters.value : [];
-  const config = JSON.stringify({ result: resultKey.value, sort, filters,
+  const pinnedIds = new Set(activeEditSession.value?.inserts.filter(item => item.pasteCreated && item.status === "draft")
+    .map(item => item.rowId) ?? []);
+  const config = JSON.stringify({ result: resultKey.value, sort, filters, pinnedIds: [...pinnedIds],
     columns: columnOptions.value.map((column) => [column.index, column.label, column.jdbcType]) });
   const cached = displayRowsCache;
   if (cached?.config === config && cached.rows === rows) return cached.value;
-  if (cached?.config === config && rows.length > cached.count) {
+  if (!pinnedIds.size && cached?.config === config && rows.length > cached.count) {
     const appended = Array.from({ length: rows.length - cached.count }, (_, index) => rows[cached.count + index]);
     const value = appendVisibleRows(cached.value, appended, cached.count, columnOptions.value, sort, filters);
     displayRowsCache = { rows, count: rows.length, config, value };
     return value;
   }
-  const value = visibleRows(rows, columnOptions.value, sort, filters);
+  let value = visibleRows(rows, columnOptions.value, sort, filters);
+  if (pinnedIds.size) {
+    const pinnedSources = new Set<number>();
+    for (let i = 0; i < rows.length; i++) if (pinnedIds.has(result.rowIds?.[i] ?? "")) pinnedSources.add(i);
+    const normal = value.filter(row => !pinnedSources.has(row.sourceIndex));
+    const pinned = [...pinnedSources].map(sourceIndex => ({ sourceIndex, cells: rows[sourceIndex] }));
+    value = [...normal, ...pinned];
+  }
   displayRowsCache = { rows, count: rows.length, config, value };
   return value;
 });
@@ -1884,9 +1917,12 @@ function selectedCopyText(includeHeaders = false): string {
 
 async function copyCurrentSelection(includeHeaders = false): Promise<void> {
   if (!hasDataSelection.value) return;
-  await copyText(selectedCopyText(includeHeaders), includeHeaders ? "已复制列名和数据"
-    : selectionMode.value === "rows" ? "已复制选中行"
-      : selectionMode.value === "columns" ? "已复制选中列" : "已复制选中单元格");
+  if (singleRecordMode.value) { await copyText(selectedCopyText(includeHeaders), "已复制数据"); return; }
+  try {
+    const full = await writeGridClipboard(selectedCopyText(includeHeaders), gridClipboardHtml(copyGridData(includeHeaders)));
+    if (full) ElMessage.success(includeHeaders ? "已复制列名和数据" : "已复制数据");
+    else ElMessage.warning("仅复制文本，NULL 类型信息未保留");
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : "复制失败"); }
 }
 
 function inPredicate(): string | undefined {
@@ -2033,6 +2069,7 @@ const canExportDataSelectionSql = computed(() => canExportDataSelection.value
   && canExportSqlColumns(exportDataColumns.value));
 
 function dataMenuCommand(command: DataMenuCommand): void {
+  if (command === "paste" || command === "paste-delimited") { void pasteFromMenu(command === "paste-delimited"); return; }
   if (command === "export-csv" || command === "export-excel" || command === "export-sql") {
     emitVisibleExport(command.replace("export-", "") as ResultExportFormat,
       exportDataRows.value, exportDataColumns.value);
@@ -2155,7 +2192,7 @@ function currentDraftMutation(rowIndex: number, columnIndex: number): ResultMuta
   const rowId = resultRowId(rowIndex);
   const inserted = current?.inserts.find((item) => item.rowId === rowId && item.status === "draft");
   const insertedValue = inserted?.values.find((item) => item.columnIndex === columnIndex)?.value;
-  if (insertedValue) return { ...insertedValue };
+  if (inserted) return insertedValue ? { ...insertedValue } : { kind: "default" };
   const cell = current?.cells.find((item) => (item.rowId ? item.rowId === rowId : item.rowIndex === rowIndex)
     && item.columnIndex === columnIndex);
   if (!cell) return undefined;
@@ -2283,15 +2320,10 @@ function deleteSelectedResultRows(): void {
   const selected = [...selectedRowSources.value].sort((left, right) => right - left);
   for (const rowIndex of selected) {
     const rowId = resultRowId(rowIndex);
-    const insertedLargeValues = activeEditSession.value?.inserts.find((item) => item.rowId === rowId)?.values
-      .flatMap((item) => item.value.kind === "largeValueToken"
-        ? [{ columnIndex: item.columnIndex, token: item.value.value }] : []) ?? [];
     const action = resultEdits.markDelete(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
       rowId, rowIndex, result.rows[rowIndex] ?? []);
     if (action === "cancelled-insert") {
       queries.removeRowById(currentExecution.editorId, result.resultIndex, rowId, currentExecution.executionId);
-      for (const value of insertedLargeValues) void rpc.deleteResultLargeValueDraft(
-        currentExecution.editorId, currentExecution.executionId, result.resultIndex, value.columnIndex, value.token);
     }
   }
   clearSelection();
@@ -2303,6 +2335,8 @@ function undoResultDraft(): void {
   if (!currentExecution || !result) return;
   const undone = resultEdits.undo(currentExecution.editorId, currentExecution.executionId, result.resultIndex);
   if (!undone) return;
+  if (undone.kind === "batch") queries.undoLocalPaste(currentExecution.editorId, result.resultIndex,
+    undone, currentExecution.executionId);
   if (undone.kind === "cell") queries.updateCells(currentExecution.editorId, result.resultIndex, [{
     rowIndex: undone.rowIndex, columnIndex: undone.columnIndex, value: undone.value
   }], currentExecution.executionId);
@@ -2335,6 +2369,168 @@ async function openChangesDialog(): Promise<void> {
   }
 }
 
+function copyGridData(includeHeaders: boolean): GridClipboard {
+  const bounds = selectedCellBounds.value;
+  const columns = selectionMode.value === "rows" ? visibleColumnOptions.value
+    : selectionMode.value === "columns" ? selectedOrderedColumns() : bounds.columns;
+  const rows = selectionMode.value === "rows" ? selectedRowsInDisplayOrder.value
+    : selectionMode.value === "columns" ? displayRows.value : bounds.rows;
+  return { version: 1, rectangular: selectionMode.value !== "cells" || bounds.complete,
+    headers: includeHeaders ? columns.map(column => column.label) : undefined,
+    rows: rows.map(row => columns.filter(column => selectionMode.value !== "cells" || bounds.complete
+      || selectedCellKeySet.value.has(cellSelectionKey(row.sourceIndex, column.index)))
+      .map(column => row.cells[column.index] ?? null)) };
+}
+function nativeTextTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest("input, textarea, select, [contenteditable='true']");
+}
+function tableCopy(event: ClipboardEvent): void {
+  if (singleRecordMode.value || nativeTextTarget(event.target) || !hasDataSelection.value || !event.clipboardData) return;
+  event.preventDefault();
+  event.clipboardData.setData("text/plain", selectedCopyText());
+  event.clipboardData.setData("text/html", gridClipboardHtml(copyGridData(false)));
+}
+const pasteDialog = ref<{ id: number; text: string; data?: GridClipboard; delimiter: string;
+  key: string; context: PasteContext; signature: string }>();
+const pastePreview = ref<PastePlan>();
+const pasteError = ref("");
+const pastePosition = ref({ x: 0, y: 0 });
+const pasteSourceRows = ref(0); const pasteSourceColumns = ref(0);
+let pasteRequest = 0; let nextPasteDelimited = false;
+const pasteSignature = computed(() => JSON.stringify({ key: resultKey.value, mode: selectionMode.value,
+  single: singleRecordMode.value, unlocked: resultEditUnlocked.value, executing: props.executing,
+  cells: selectedCellsInView.value.map(cell => [cell.sourceRow, cell.sourceColumn, cell.row, cell.column]),
+  columns: visibleColumnOptions.value.map(column => column.index) }));
+watch([pasteSignature, displayRows], () => { if (pasteDialog.value) closePaste(false); nextPasteDelimited = false; pasteRequest++; });
+watch(() => resultEdits.historyTruncated, () => ElMessage.info("撤销历史已达上限，最旧的操作已移除"));
+function pasteContext(): PasteContext {
+  if (singleRecordMode.value || !resultEditUnlocked.value || selectionMode.value !== "cells") throw new Error("请选择目标单元格");
+  return { rows: displayRows.value.map(row => ({ ...row, rowId: resultRowId(row.sourceIndex) })),
+    columns: visibleColumnOptions.value, selected: selectedCellsInView.value.map(cell => ({ row: cell.row, column: cell.column })),
+    editable: isCellEditable, metadata: activeResult.value?.mutationTarget?.columns ?? [],
+    emptyStringIsNull: activeResult.value?.mutationTarget?.emptyStringIsNull,
+    insertSupported: activeResult.value?.mutationTarget?.insertSupported,
+    sourceRowCount: activeResult.value?.rows.length, columnCount: activeResult.value?.columns.length,
+    maxLobBytes: settings.maxResultLobBytes };
+}
+function clearPastePreview(): void { pastePreview.value = undefined; pasteError.value = ""; }
+function closePaste(restoreFocus = false): void {
+  pasteDialog.value = undefined; clearPastePreview();
+  if (restoreFocus) tableHost.value?.focus({ preventScroll: true });
+}
+function updatePastePosition(): void {
+  const pending = pasteDialog.value; if (!pending) return;
+  const row = Math.min(...pending.context.selected.map(cell => cell.row));
+  const column = Math.min(...pending.context.selected.map(cell => cell.column));
+  const anchor = tableHost.value?.querySelector<HTMLElement>(`[data-grid-kind="cell"][data-grid-row="${row}"][data-grid-column="${column}"]`);
+  const rect = anchor?.getBoundingClientRect();
+  const viewport = tableHost.value?.querySelector(".result-virtual-grid__viewport")?.getBoundingClientRect();
+  if (!rect || !viewport || rect.bottom <= viewport.top || rect.top >= viewport.bottom
+      || rect.right <= viewport.left || rect.left >= viewport.right) { closePaste(false); return; }
+  pastePosition.value = { x: Math.max(12, Math.min(rect.left, window.innerWidth - 692)),
+    y: Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 460)) };
+}
+function getPasteMatrix(options: PasteOptions): (string | null)[][] {
+  const pending = pasteDialog.value!;
+  if (options.mode === "raw") return [[pending.text]];
+  if (pending.data) {
+    if (!pending.data.rectangular) throw new Error("请重新复制连续矩形区域");
+    return options.skipHeader || !pending.data.headers ? pending.data.rows : [pending.data.headers, ...pending.data.rows];
+  }
+  const rows = parsePasteText(pending.text, options.delimiter);
+  return options.skipHeader ? rows.slice(1) : rows;
+}
+function preparePaste(options: PasteOptions): PastePlan {
+  const pending = pasteDialog.value!;
+  if (pending.key !== resultKey.value || pending.signature !== pasteSignature.value) throw new Error("目标选区已变化，请重新粘贴");
+  const matrix = getPasteMatrix(options);
+  pasteSourceRows.value = matrix.length; pasteSourceColumns.value = matrix[0]?.length ?? 0;
+  const plan = planPaste(matrix, pending.context);
+  const result = activeResult.value;
+  for (const cell of plan.cells) if (!cell.inserted && (resultRowId(cell.rowIndex) !== cell.rowId
+      || (result?.rows[cell.rowIndex]?.[cell.columnIndex] ?? null) !== cell.previous))
+    throw new Error("目标数据已变化，请重新粘贴");
+  return plan;
+}
+function previewPaste(options: PasteOptions): void {
+  try { pastePreview.value = preparePaste(options); pasteError.value = ""; }
+  catch (error) { pastePreview.value = undefined; pasteError.value = (error as Error).message; }
+}
+function pasteDraftChange(cell: PasteCell) {
+  return { ...cell, currentValue: cell.previous, mutation: cell.clob
+    ? (cell.value === null ? { kind: "null" as const } : { kind: "text" as const, value: cell.value }) : undefined };
+}
+function applyPasteCells(plan: PastePlan): void {
+  const current = execution.value!; const result = activeResult.value!;
+  closePaste(false);
+  const changed = plan.cells.filter(cell => cell.inserted || resultEdits.wouldStage(
+    current.editorId, current.executionId, result.resultIndex, pasteDraftChange(cell)));
+  resultEdits.stageBatch(current.editorId, current.executionId, result.resultIndex,
+    changed.map(pasteDraftChange), plan.inserts);
+  queries.applyLocalPaste(current.editorId, result.resultIndex, changed, plan.inserts, current.executionId);
+  // Parent props publish the immutable result on the next render, including newly appended row identities.
+  const key = resultKey.value;
+  void nextTick(() => {
+    if (resultKey.value !== key) return;
+    const positions = new Map(displayRows.value.map((row, index) => [resultRowId(row.sourceIndex), index]));
+    selectedCells.value = plan.cells.flatMap(cell => {
+      const row = positions.get(cell.rowId); const column = visibleColumnOptions.value.findIndex(item => item.index === cell.columnIndex);
+      return row === undefined || column < 0 ? [] : [{ row, column, sourceRow: cell.rowIndex,
+        sourceColumn: cell.columnIndex, value: cell.value }];
+    });
+    cellRange.value = undefined;
+    const first = selectedCells.value[0];
+    if (first) { cellAnchor.value = { row: first.row, column: first.column }; focusCellAt(cellAnchor.value); }
+    tableHost.value?.focus({ preventScroll: true });
+  });
+  ElMessage.success(`已粘贴 ${changed.length} 个单元格${plan.inserts.length ? `，新增 ${plan.inserts.length} 行` : ""}，尚未应用`);
+}
+function confirmPaste(options: PasteOptions): void {
+  try { applyPasteCells(preparePaste(options)); }
+  catch (error) { pasteError.value = (error as Error).message; }
+}
+async function receivePaste(text: string, html: string, forceDelimited = false): Promise<void> {
+  const request = ++pasteRequest;
+  closePaste(false); checkClipboardSize(text, html);
+  const context = pasteContext(); if (!context.selected.length) throw new Error("请选择目标单元格");
+  const data = readGridClipboard(html);
+  if (data && !data.rectangular) throw new Error("请重新复制连续矩形区域");
+  const tab = hasTabDelimiter(text);
+  const multiColumn = new Set(context.selected.map(cell => cell.column)).size > 1;
+  if (!forceDelimited && (data || tab || !multiColumn)) {
+    const matrix = data?.rows ?? (!tab && !/[\r\n]/.test(text) ? [[text]] : parsePasteText(text, tab ? "\t" : null));
+    applyPasteCells(planPaste(matrix, context)); return;
+  }
+  const signature = pasteSignature.value;
+  scrollCellIntoView({ row: Math.min(...context.selected.map(cell => cell.row)), column: Math.min(...context.selected.map(cell => cell.column)) });
+  await nextTick();
+  if (request !== pasteRequest || signature !== pasteSignature.value) return;
+  pasteDialog.value = { id: request, text, data, delimiter: tab || data ? "\t" : "", key: resultKey.value, context, signature };
+  updatePastePosition();
+}
+function tablePaste(event: ClipboardEvent): void {
+  if (singleRecordMode.value || !resultEditUnlocked.value || nativeTextTarget(event.target) || !event.clipboardData) return;
+  event.preventDefault();
+  const force = nextPasteDelimited; nextPasteDelimited = false;
+  void receivePaste(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html"), force)
+    .catch(error => ElMessage.warning(error.message));
+}
+async function pasteFromMenu(delimited: boolean): Promise<void> {
+  const request = ++pasteRequest;
+  const signature = pasteSignature.value;
+  try {
+    const content = await readClipboardContent();
+    if (signature !== pasteSignature.value || request !== pasteRequest) return;
+    await receivePaste(content.text, content.html, delimited);
+  } catch (error) {
+    if (error instanceof DOMException || error instanceof TypeError) {
+      nextPasteDelimited = delimited; tableHost.value?.focus({ preventScroll: true });
+      ElMessage.info("无法读取剪贴板，请在表格按 Ctrl/Cmd+V");
+    } else ElMessage.warning((error as Error).message);
+  }
+}
+window.addEventListener("resize", updatePastePosition);
+
 function startEditCell(rowIndex: number, columnIndex: number): void {
   const result = activeResult.value;
   if (!resultEditUnlocked.value || !result) return;
@@ -2358,24 +2554,17 @@ function saveLargeValueDraft(value: ResultMutationValue): void {
   if (!edit || !currentExecution || !result) return;
   const current = result.rows[edit.rowIndex]?.[edit.columnIndex] ?? null;
   const rowId = resultRowId(edit.rowIndex);
-  const previousMutation = activeEditSession.value?.inserts.find((item) => item.rowId === rowId)?.values
-    .find((item) => item.columnIndex === edit.columnIndex)?.value
-    ?? activeEditSession.value?.cells.find((item) => item.rowId === rowId
-      && item.columnIndex === edit.columnIndex)?.draftMutation;
   if (value.kind === "text") {
-    resultEdits.stage(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
-      edit.rowIndex, edit.columnIndex, current, value.value, rowId);
+    resultEdits.stageBatch(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
+      [{ rowIndex: edit.rowIndex, columnIndex: edit.columnIndex, currentValue: current, value: value.value,
+        rowId, mutation: edit.family === "clob" ? value : undefined }]);
     queries.updateCells(currentExecution.editorId, result.resultIndex, [{ rowIndex: edit.rowIndex,
       columnIndex: edit.columnIndex, value: value.value }], currentExecution.executionId);
   } else {
     resultEdits.stageMutation(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
       edit.rowIndex, edit.columnIndex, current, value, rowId);
   }
-  if (previousMutation?.kind === "largeValueToken"
-      && (value.kind !== "largeValueToken" || value.value !== previousMutation.value)) {
-    void rpc.deleteResultLargeValueDraft(currentExecution.editorId, currentExecution.executionId,
-      result.resultIndex, edit.columnIndex, previousMutation.value);
-  }
+
 }
 
 function updateEditingValue(value: string): void {
@@ -2415,10 +2604,10 @@ function setSelectedCellsNull(): void {
   for (const cell of cells) {
     const current = result.rows[cell.sourceRow]?.[cell.sourceColumn] ?? null;
     if (current === null) continue;
-    resultEdits.stage(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
-      cell.sourceRow, cell.sourceColumn, current, null, resultRowId(cell.sourceRow));
     updates.push({ rowIndex: cell.sourceRow, columnIndex: cell.sourceColumn, value: null });
   }
+  resultEdits.stageBatch(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
+    updates.map(cell => ({ ...cell, rowId: resultRowId(cell.rowIndex), currentValue: result.rows[cell.rowIndex]?.[cell.columnIndex] ?? null })));
   queries.updateCells(currentExecution.editorId, result.resultIndex, updates, currentExecution.executionId);
 }
 
@@ -2463,9 +2652,7 @@ function tableKeydown(event: KeyboardEvent): void {
     }
     return;
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "c" && hasDataSelection.value) {
-    event.preventDefault(); void copyCurrentSelection();
-  }
+  // Let the native copy event supply both text and the typed grid representation.
 }
 
 function moveFocusedCell(event: KeyboardEvent): boolean {
@@ -2595,6 +2782,7 @@ defineExpose({
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("resize", updatePastePosition);
   finishColumnResize(); finishCellSelection(); finishRowSelection(); finishColumnSelection(); endColumnDrag(); closeHeaderMenu(); closeDataMenu();
   window.removeEventListener("pointerup", finishCellSelection);
   window.removeEventListener("pointerup", finishRowSelection);
