@@ -18,6 +18,23 @@ const rows = Array.from({ length: 200 }, (_, row) => ({
 }));
 
 describe("ResultVirtualGrid", () => {
+  it("looks up row styles only for rendered rows and supports the legacy class map", async () => {
+    const manyRows = Array.from({ length: 120000 }, (_, sourceIndex) => ({ sourceIndex, cells: [] }));
+    const rowClass = vi.fn((index: number) => index === 0 ? "sparse-insert" : undefined);
+    const wrapper = mount(ResultVirtualGrid, { props: { rows: manyRows, columns, headerHeight: 32,
+      bufferScreens: 1, selectionMode: "cells", selectedRowSources: [], rowClass,
+      rowClasses: { 1: "legacy-delete" } } });
+    const viewport = wrapper.get(".result-virtual-grid__viewport").element;
+    Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 200 } });
+    wrapper.vm.setScrollPosition({ left: 0, top: 0 });
+    await nextTick();
+    const rendered = wrapper.findAll(".result-virtual-grid__row");
+    expect(rendered[0].classes()).toContain("sparse-insert");
+    expect(rendered[1].classes()).toContain("legacy-delete");
+    expect(rowClass.mock.calls.length).toBeLessThan(100);
+    wrapper.unmount();
+  });
+
   it("restores after measurement and publishes native, programmatic and final positions with their owner", async () => {
     const identity = { editorId: "a", executionId: "one", resultIndex: 1 };
     const wrapper = mount(ResultVirtualGrid, { props: { rows, columns, headerHeight: 32,

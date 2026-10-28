@@ -240,16 +240,16 @@ class QueryWebSocketIntegrationTest {
 
             String updateOne = "UPDATE " + table + " SET status = 1";
             assertRiskConfirmationRequired(workspaceId, editorId, cookie, updateOne);
-            assertTrue(events.isEmpty(), "risk confirmation must not publish execution events");
+            assertNoExecutionEvents(events, "risk confirmation must not publish execution events");
 
             String updateTwo = "UPDATE " + table + " SET status = 2";
             assertRiskConfirmationRequired(workspaceId, editorId, cookie, updateTwo);
-            assertTrue(events.isEmpty(), "changed SQL must require another confirmation");
+            assertNoExecutionEvents(events, "changed SQL must require another confirmation");
             executionComplete(executeSql(editorId, workspaceId, cookie, events, updateTwo));
 
             String script = "SELECT 1; UPDATE " + table + " SET status = 3";
             assertRiskConfirmationRequired(workspaceId, editorId, cookie, script);
-            assertTrue(events.isEmpty(), "a risky script must not execute its preceding statements");
+            assertNoExecutionEvents(events, "a risky script must not execute its preceding statements");
             List<Map<String, Object>> completed = executeSql(editorId, workspaceId, cookie, events, script);
             assertEquals(2, completed.stream().filter(event -> "query.resultComplete".equals(event.get("type"))).count());
 
@@ -793,7 +793,13 @@ class QueryWebSocketIntegrationTest {
                 new HttpEntity<Map<String, Object>>(body, authenticatedJsonHeaders(cookie)), Map.class);
         assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, response.getStatusCode());
         assertEquals("EMPTY_SQL", response.getBody().get("code"));
-        assertTrue(events.isEmpty(), "空注释不应发布执行事件");
+        assertNoExecutionEvents(events, "空注释不应发布执行事件");
+    }
+
+    private static void assertNoExecutionEvents(BlockingQueue<Map<String, Object>> events, String message) {
+        // A preceding execution's asynchronous history.changed notification may arrive after executionComplete.
+        assertTrue(events.stream().noneMatch(event -> String.valueOf(event.get("type")).startsWith("query.")),
+                message + ": " + events);
     }
 
     @SuppressWarnings("unchecked")

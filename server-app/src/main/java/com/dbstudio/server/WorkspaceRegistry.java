@@ -37,6 +37,7 @@ public final class WorkspaceRegistry implements AutoCloseable {
     private final Map<String, ScheduledFuture<?>> transactionExpiry =
             new ConcurrentHashMap<String, ScheduledFuture<?>>();
     private final ScheduledExecutorService scheduler;
+    private final ResultCleanupScheduler resultCleanup;
     private final ObjectMapper mapper;
     private final SettingsRepository settings;
     private final WorkspaceRepository repository;
@@ -69,6 +70,13 @@ public final class WorkspaceRegistry implements AutoCloseable {
                 thread.setDaemon(true); return thread;
             }
         });
+        resultCleanup = new ResultCleanupScheduler(scheduler);
+        scheduler.scheduleAtFixedRate(() -> {
+            for (Workspace workspace : runtimes.values()) {
+                try { workspace.retryResultCleanup(); }
+                catch (RuntimeException failure) { LOG.warn("重试结果回收失败 workspaceId={}", workspace.id(), failure); }
+            }
+        }, 5L, 5L, TimeUnit.SECONDS);
         scheduler.scheduleAtFixedRate(new Runnable() {
             @Override public void run() { reapIdleConnections(); }
         }, 1L, 1L, TimeUnit.MINUTES);
@@ -101,7 +109,7 @@ public final class WorkspaceRegistry implements AutoCloseable {
         if (runtime != null && (runtime.events().connected() || runtime.hasTransactions())) {
             throw new ApiException("WORKSPACE_IN_USE", "工作空间正在使用或仍有受保护事务，不能删除");
         }
-        owners.remove(id); cancelTransactionExpiry(id);
+        owners.remove(id); cancelTransactionExpiry(id); resultCleanup.cancel(id);
         runtime = runtimes.remove(id);
         if (runtime != null) runtime.close();
         repository.softDelete(id);
@@ -117,6 +125,10 @@ public final class WorkspaceRegistry implements AutoCloseable {
         boolean sameOwner = clientId.equals(currentOwner);
         if (!sameOwner && currentOwner != null && runtime.events().connected()) {
             throw new ApiException("WORKSPACE_IN_USE", "该工作空间已在另一个窗口中打开");
+        }
+        if (!(reconnect && sameOwner)) {
+            resultCleanup.cancel(id);
+            runtime.releaseAbandonedResults();
         }
         owners.put(id, clientId); repository.opened(id);
         boolean recovery = !(reconnect && sameOwner) && (record.dirtyCount() > 0 || record.transactionCount() > 0
@@ -165,7 +177,7 @@ public final class WorkspaceRegistry implements AutoCloseable {
 
     synchronized void browserConnected(String id, String clientId) {
         if (!clientId.equals(owners.get(id))) throw new ApiException("WORKSPACE_OWNERSHIP_REQUIRED", "当前窗口没有占用该工作空间");
-        cancelTransactionExpiry(id); require(id).browserConnected();
+        cancelTransactionExpiry(id); resultCleanup.cancel(id); require(id).browserConnected();
         LOG.info("Workspace事件通道已连接 workspaceId={} clientId={}", id, clientId);
     }
 
@@ -174,6 +186,7 @@ public final class WorkspaceRegistry implements AutoCloseable {
         Workspace workspace = runtimes.get(id);
         if (workspace == null || workspace.events().connected()) return;
         workspace.browserDisconnected();
+        resultCleanup.disconnected(workspace);
         LOG.warn("Workspace浏览器断开 workspaceId={} hasTransactions={}", id, workspace.hasTransactions());
         if (workspace.hasTransactions()) scheduleTransactionExpiry(id, workspace);
     }
@@ -182,12 +195,18 @@ public final class WorkspaceRegistry implements AutoCloseable {
         if (!clientId.equals(owners.get(id))) return;
         Workspace workspace = runtimes.get(id);
         if (workspace != null && workspace.events().connected()) workspace.events().closeSession();
+        resultCleanup.cancel(id);
+        if (workspace != null) {
+            workspace.browserDisconnected();
+            workspace.releaseAbandonedResults();
+            if (workspace.hasTransactions()) scheduleTransactionExpiry(id, workspace);
+        }
         owners.remove(id);
         LOG.info("Workspace客户端主动关闭 workspaceId={} clientId={}", id, clientId);
     }
 
     synchronized void expireNow(String id) {
-        cancelTransactionExpiry(id); owners.remove(id);
+        cancelTransactionExpiry(id); resultCleanup.cancel(id); owners.remove(id);
         Workspace workspace = runtimes.remove(id);
         if (workspace != null) workspace.close();
         LOG.warn("Workspace运行时已过期 workspaceId={}", id);
@@ -464,6 +483,7 @@ public final class WorkspaceRegistry implements AutoCloseable {
     }
 
     @Override public void close() {
+        resultCleanup.close();
         scheduler.shutdownNow();
         for(ScheduledFuture<?> task:transactionExpiry.values())task.cancel(false);
         transactionExpiry.clear();

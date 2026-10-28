@@ -11,7 +11,8 @@
         </el-tabs>
         <div class="result-meta" aria-live="polite">
           <span>{{ summary }}</span>
-          <el-tag v-if="execution?.historical" size="small" type="info" effect="plain">断线前快照</el-tag>
+          <el-tag v-if="execution?.historical" size="small" type="info" effect="plain"
+                  title="该结果仅保留本地快照，继续操作前请重新执行查询">断线前快照</el-tag>
           <el-tag v-if="activeResult?.truncated" size="small" type="warning" effect="plain">已截断</el-tag>
         </div>
         <div v-if="!isPlan" class="result-actions" aria-label="结果操作">
@@ -218,9 +219,9 @@
                                :selected-row-sources="selectedRowSources"
                                :zebra-stripes-enabled="settings.zebraStripesEnabled"
                                :comparison-cell-keys="recordComparisonCellKeys"
-                               :editing-cell="editingCell" :editing-value="editingCell?.value"
+                               :editing-cell="resultEditUnlocked ? editingCell : undefined" :editing-value="editingCell?.value"
                                :cell-states="resultCellStates"
-                               :row-classes="resultRowClasses"
+                               :row-class="resultRowClass"
                                :has-footer="!!sumSummary"
                                @cell-pointerdown="startCellSelection" @cell-pointerenter="extendCellSelection"
                                @cell-contextmenu="openCellMenu" @cell-dblclick="handleCellDoubleClick"
@@ -352,6 +353,7 @@ import { appendVisibleRows, cellSelectionKey, copyCellSql, copyEqualsSql, copyGr
   sumDecimalValues, visibleRows, type CellPoint, type CellRange, type DecimalSumResult,
   type ResultFilter, type ResultSort, type ResultSqlColumn, type SelectedCell, type SelectedRowColumns, type ViewRow } from "../resultGrid";
 import { resultScrollKey, type ResultGridScrollPosition, type ResultVirtualColumn } from "../resultVirtualGrid";
+import { ResultViewIndex } from "../resultViewIndex";
 import { comparisonCellKeys, type ResultCompareHighlightMode, type ResultCompareScope } from "../resultCompare";
 import ResultHeaderContextMenu, { type HeaderMenuCommand } from "./ResultHeaderContextMenu.vue";
 import ResultHeaderTools from "./ResultHeaderTools.vue";
@@ -575,7 +577,7 @@ const largeValueTextDraft = computed(() => {
   if (cell && cell.draftValue !== cell.confirmedValue) return { value: cell.draftValue };
   return undefined;
 });
-const resultEditUnlocked = computed(() => activeEditSession.value?.unlocked === true);
+const resultEditUnlocked = computed(() => !execution.value?.historical && activeEditSession.value?.unlocked === true);
 const editDraftCount = computed(() => activeEditSession.value
   ? resultEdits.operations(activeEditSession.value).length : 0);
 const canUndoDraft = computed(() => Boolean(execution.value && activeResult.value && resultEdits.canUndo(
@@ -588,21 +590,20 @@ const editAppliedCount = computed(() => {
     + new Set(current.cells.filter((cell) => cell.appliedMutation || cell.confirmedValue !== cell.originalValue)
       .map((cell) => cell.rowId || cell.rowIndex)).size;
 });
-const resultRowClasses = computed<Record<number, string>>(() => {
-  const currentExecution = execution.value;
-  const result = activeResult.value;
-  if (!currentExecution || !result) return {};
-  const values: Record<number, string> = {};
-  for (let rowIndex = 0; rowIndex < result.rows.length; rowIndex++) {
-    const rowId = result.rowIds?.[rowIndex];
-    const inserted = activeEditSession.value?.inserts.find((item) => item.rowId === rowId);
-    if (inserted) values[rowIndex] = inserted.status === "applied" ? "result-row-inserted-applied" : "result-row-inserted";
-    if (resultEdits.isDeleted(currentExecution.editorId, currentExecution.executionId, result.resultIndex, rowId)) {
-      values[rowIndex] = "result-row-deleted";
-    }
+const editedRowClasses = computed(() => {
+  const values = new Map<string, string>();
+  for (const inserted of activeEditSession.value?.inserts ?? []) {
+    values.set(inserted.rowId, inserted.status === "applied" ? "result-row-inserted-applied" : "result-row-inserted");
   }
+  for (const deleted of activeEditSession.value?.deletes ?? []) values.set(deleted.rowId, "result-row-deleted");
   return values;
 });
+function resultRowClass(sourceIndex: number): string | undefined {
+  const classes = editedRowClasses.value;
+  if (!classes.size) return undefined;
+  const rowId = activeResult.value?.rowIds?.[sourceIndex];
+  return rowId ? classes.get(rowId) : undefined;
+}
 const canDeleteSelectedRows = computed(() => Boolean(resultEditUnlocked.value
   && activeResult.value?.mutationTarget?.deleteSupported && selectedRowSources.value.length));
 const canCloneSelectedRows = computed(() => {
@@ -810,7 +811,8 @@ watch(() => settings.headerSortingEnabled, (enabled) => { if (!enabled) { sorts.
 watch(() => settings.headerFilteringEnabled, (enabled) => {
   if (!enabled) { filters.value = {}; detachCellRange(); sumSummary.value = undefined; }
 });
-let displayRowsCache: { rows: Array<Array<string | null>>; count: number; config: string; value: ViewRow[] } | undefined;
+let displayRowsCache: { rows: Array<Array<string | null>>; count: number; config: string; value: ViewRow[];
+  index: ResultViewIndex } | undefined;
 const displayRows = computed(() => {
   const result = activeResult.value;
   if (!result) { displayRowsCache = undefined; return []; }
@@ -826,7 +828,8 @@ const displayRows = computed(() => {
   if (!pinnedIds.size && cached?.config === config && rows.length > cached.count) {
     const appended = Array.from({ length: rows.length - cached.count }, (_, index) => rows[cached.count + index]);
     const value = appendVisibleRows(cached.value, appended, cached.count, columnOptions.value, sort, filters);
-    displayRowsCache = { rows, count: rows.length, config, value };
+    cached.index.update(value, !sort);
+    displayRowsCache = { rows, count: rows.length, config, value, index: cached.index };
     return value;
   }
   let value = visibleRows(rows, columnOptions.value, sort, filters);
@@ -837,9 +840,25 @@ const displayRows = computed(() => {
     const pinned = [...pinnedSources].map(sourceIndex => ({ sourceIndex, cells: rows[sourceIndex] }));
     value = [...normal, ...pinned];
   }
-  displayRowsCache = { rows, count: rows.length, config, value };
+  displayRowsCache = { rows, count: rows.length, config, value, index: new ResultViewIndex(value) };
   return value;
 });
+function displayRowPosition(sourceIndex: number): number {
+  if (!displayRows.value.length) return -1;
+  return displayRowsCache?.index.position(sourceIndex) ?? -1;
+}
+function displayRowsForSources(sources: Iterable<number>): ViewRow[] {
+  const selected = new Set(sources);
+  if (!selected.size) return [];
+  const rows = displayRows.value;
+  const positions: number[] = [];
+  for (const source of selected) {
+    const position = displayRowsCache?.index.position(source);
+    if (position !== undefined) positions.push(position);
+  }
+  positions.sort((a, b) => a - b);
+  return positions.map(position => rows[position]);
+}
 const selectedCellKeySet = computed(() => new Set(selectedCells.value.map((cell) =>
   cellSelectionKey(cell.sourceRow, cell.sourceColumn))));
 const selectedCellKeys = computed(() => [...selectedCellKeySet.value]);
@@ -847,10 +866,13 @@ const focusedCellKey = computed(() => focusedCell.value
   ? cellSelectionKey(focusedCell.value.sourceRow, focusedCell.value.sourceColumn)
   : undefined);
 const selectedCellsInView = computed<SelectedCell[]>(() => {
-  const rowPositions = new Map(displayRows.value.map((row, index) => [row.sourceIndex, index]));
+  if (!selectedCells.value.length) return [];
+  // Evaluate the display cache before reading its shared, lazily materialized index.
+  if (!displayRows.value.length) return [];
+  const rowPositions = displayRowsCache?.index;
   const columnPositions = new Map(visibleColumnOptions.value.map((column, index) => [column.index, index]));
   return selectedCells.value.map((cell) => {
-    const row = rowPositions.get(cell.sourceRow);
+    const row = rowPositions?.position(cell.sourceRow);
     const column = columnPositions.get(cell.sourceColumn);
     if (row === undefined || column === undefined) return undefined;
     return {
@@ -864,7 +886,7 @@ const selectedCellsInView = computed<SelectedCell[]>(() => {
 });
 const recordComparisonAnchor = computed(() => {
   if (singleRecordMode.value || !focusedCell.value) return undefined;
-  const rowVisible = displayRows.value.some((row) => row.sourceIndex === focusedCell.value?.sourceRow);
+  const rowVisible = displayRowPosition(focusedCell.value.sourceRow) >= 0;
   const columnVisible = visibleColumnOptions.value.some((column) => column.index === focusedCell.value?.sourceColumn);
   return rowVisible && columnVisible ? focusedCell.value : undefined;
 });
@@ -1651,7 +1673,7 @@ function focusCellAt(point: CellPoint): SelectedCell | undefined {
 function focusedCellInView(): SelectedCell | undefined {
   const focused = focusedCell.value;
   if (focused) {
-    const row = displayRows.value.findIndex((item) => item.sourceIndex === focused.sourceRow);
+    const row = displayRowPosition(focused.sourceRow);
     const column = visibleColumnOptions.value.findIndex((item) => item.index === focused.sourceColumn);
     if (row >= 0 && column >= 0) return selectedCellAt(row, column);
   }
@@ -1741,13 +1763,10 @@ const selectedCellInPredicateSelection = computed(() => {
   }
 
   const columns = visibleColumnOptions.value.filter((column) => firstColumns.has(column.index));
-  const rows = displayRows.value.filter((row) => columnsByRow.has(row.sourceIndex));
+  const rows = displayRowsForSources(columnsByRow.keys());
   return columns.length && rows.length ? { columns, rows } : undefined;
 });
-const selectedRowsInDisplayOrder = computed(() => {
-  const selected = new Set(selectedRowSources.value);
-  return displayRows.value.filter((row) => selected.has(row.sourceIndex));
-});
+const selectedRowsInDisplayOrder = computed(() => displayRowsForSources(selectedRowSources.value));
 const canSnapshotSelection = computed(() => !singleRecordMode.value && (dataMenu.value.mode === "rows"
   ? selectedRowsInDisplayOrder.value.length > 0 && visibleColumnOptions.value.length > 0
   : selectedCellsInView.value.length > 0));
@@ -1764,7 +1783,7 @@ function openSnapshot(): void {
 }
 const selectedRecordRow = computed<ViewRow | undefined>(() => {
   if (singleRecordMode.value && singleRecordSourceIndex.value !== undefined) {
-    return displayRows.value.find((row) => row.sourceIndex === singleRecordSourceIndex.value);
+    return displayRows.value[displayRowPosition(singleRecordSourceIndex.value)];
   }
   if (selectionMode.value === "rows") {
     return selectedRowsInDisplayOrder.value.length === 1 ? selectedRowsInDisplayOrder.value[0] : undefined;
@@ -1772,11 +1791,11 @@ const selectedRecordRow = computed<ViewRow | undefined>(() => {
   const sourceRows = new Set(selectedCellsInView.value.map((cell) => cell.sourceRow));
   if (sourceRows.size !== 1) return undefined;
   const sourceIndex = sourceRows.values().next().value;
-  return displayRows.value.find((row) => row.sourceIndex === sourceIndex);
+  return sourceIndex === undefined ? undefined : displayRows.value[displayRowPosition(sourceIndex)];
 });
 const selectedRecordPosition = computed(() => {
   const row = selectedRecordRow.value;
-  return row ? displayRows.value.findIndex((item) => item.sourceIndex === row.sourceIndex) : -1;
+  return row ? displayRowPosition(row.sourceIndex) : -1;
 });
 const canViewSingleRecord = computed(() => selectedRecordRow.value !== undefined);
 const singleRecordTitle = computed(() => shortcutTooltip(
@@ -1844,7 +1863,7 @@ async function leaveSingleRecordView(): Promise<void> {
   if (key !== scrollKey.value) return;
   if (position) restoreScrollPosition(position);
   if (sourceIndex === undefined) return;
-  const targetPosition = displayRows.value.findIndex((row) => row.sourceIndex === sourceIndex);
+  const targetPosition = displayRowPosition(sourceIndex);
   if (targetPosition < 0) return;
   if (entryMode === "rows") {
     clearColumnHeaderSelection(); cellRange.value = undefined; cellAnchor.value = undefined;
@@ -1980,7 +1999,7 @@ const selectedCellSqlRows = computed<SelectedRowColumns[]>(() => {
     columns.add(cell.sourceColumn);
     columnsByRow.set(cell.sourceRow, columns);
   }
-  return displayRows.value.filter((row) => columnsByRow.has(row.sourceIndex)).map((row) => ({
+  return displayRowsForSources(columnsByRow.keys()).map((row) => ({
     row, columnIndices: [...(columnsByRow.get(row.sourceIndex) ?? [])]
   }));
 });
@@ -2174,7 +2193,7 @@ function handleSingleRecordDoubleClick(fieldIndex: number): void {
 
 function singleRecordRowPosition(): number {
   const row = selectedRecordRow.value;
-  return row ? displayRows.value.findIndex((item) => item.sourceIndex === row.sourceIndex) : -1;
+  return row ? displayRowPosition(row.sourceIndex) : -1;
 }
 
 function singleRecordColumnPosition(fieldIndex: number): number {
@@ -2641,6 +2660,7 @@ function setSelectedCellsNull(): void {
 }
 
 function isCellEditable(rowIndex: number, columnIndex: number): boolean {
+  if (execution.value?.historical) return false;
   const result = activeResult.value;
   const target = result?.mutationTarget;
   const row = result?.rows[rowIndex];

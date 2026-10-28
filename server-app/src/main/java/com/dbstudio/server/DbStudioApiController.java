@@ -235,6 +235,7 @@ public final class DbStudioApiController {
         Workspace workspace = workspaces.require(workspaceId);
         Object rawEditors = body == null ? null : body.get("editors");
         if (!(rawEditors instanceof List)) throw new ApiException("INVALID_REQUEST", "editors 必须是数组");
+        workspace.releaseAbandonedResults();
         List<Object> restored = new ArrayList<Object>();
         for (Object raw : (List<?>) rawEditors) {
             if (!(raw instanceof Map)) continue;

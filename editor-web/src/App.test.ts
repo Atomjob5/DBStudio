@@ -1597,6 +1597,35 @@ describe("App result loading status toolbar", () => {
     });
   });
 
+  it.each([undefined, ["retained"], []])("reconciles retained results on reconnect without losing local snapshots (%s)", async ids => {
+    const queries = useQueryStore();
+    const edits = useResultEditStore();
+    for (const id of ["retained", "released", "running"]) {
+      queries.start("bootstrap-editor", id, "append");
+      queries.addResult("bootstrap-editor", { resultIndex: 0, sql: "select 1", type: "QUERY", columns: ["id"],
+        rows: [["1"]], rowIds: [`${id}-row`], updateCount: -1, truncated: true, durationMs: 2, complete: true }, id);
+      queries.complete("bootstrap-editor", { durationMs: 2 });
+    }
+    edits.setUnlocked("bootstrap-editor", "released", 0, true);
+    edits.stage("bootstrap-editor", "released", 0, 0, 0, "1", "2", "released-row");
+    rpcMock.listeners.get("workspace.ready")?.forEach(listener => listener({ editors: [{ editorId: "bootstrap-editor",
+      busy: true, transactionDirty: false, resultChangesDirty: false, transactionState: "none", connectionState: "ready",
+      activeExecutionId: "running", ...(ids === undefined ? {} : { retainedExecutionIds: ids }) }] }));
+    await nextTick();
+    expect(queries.execution("bootstrap-editor", "released")?.historical).toBe(ids === undefined ? undefined : true);
+    expect(queries.execution("bootstrap-editor", "retained")?.historical).toBe(ids?.length === 0 ? true : undefined);
+    expect(queries.execution("bootstrap-editor", "running")?.historical).toBeUndefined();
+    expect(queries.execution("bootstrap-editor", "released")?.results[0].rows[0][0]).toBe("1");
+    expect(edits.session("bootstrap-editor", "released", 0)?.unlocked).toBe(true);
+    expect(edits.session("bootstrap-editor", "released", 0)?.cells[0].draftValue).toBe("2");
+    if (ids !== undefined) {
+      const appliedBefore = rpcRequest.mock.calls.filter(([type]) => type === "query.applyChanges").length;
+      const vm = wrapper.vm as unknown as { postEditorPendingChanges: (editorId: string) => Promise<void> };
+      await expect(vm.postEditorPendingChanges("bootstrap-editor")).rejects.toThrow("本地草稿");
+      expect(rpcRequest.mock.calls.filter(([type]) => type === "query.applyChanges")).toHaveLength(appliedBefore);
+    }
+  });
+
   it("工作空间恢复时只恢复编辑器内容并清空旧结果", async () => {
     await flushPromises();
     const connections = useConnectionStore();

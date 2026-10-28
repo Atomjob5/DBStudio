@@ -186,6 +186,43 @@ class LocalServerSecurityTest {
     }
 
     @Test
+    void releasesResultsOnFreshOpenAndExplicitCloseButPreservesSqlDrafts() throws Exception {
+        HttpHeaders headers = authenticatedHeaders();
+        String id = UUID.randomUUID().toString();
+        http.exchange(url("/api/v1/workspaces/" + id), HttpMethod.PUT, new HttpEntity<String>("{}", headers), String.class);
+        String client = openWorkspace(headers, id);
+        Workspace workspace = workspaces.require(id);
+        EditorSession editor = workspace.editors().create();
+        Map<String, Object> draft = new HashMap<String, Object>();
+        draft.put("title", "kept draft"); draft.put("sqlText", "select 42"); draft.put("dirty", true);
+        assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/workspaces/" + id + "/editors/" + editor.id() + "/draft"),
+                HttpMethod.PUT, new HttpEntity<Map<String, Object>>(draft, headers), Map.class).getStatusCode());
+        UUID retained = ResultCleanupTest.retain(editor);
+        workspaces.browserDisconnected(id, client);
+        workspaces.open(id, client, true);
+        workspaces.browserConnected(id, client);
+        assertTrue(editor.hasExecution(retained));
+        workspaces.open(id, client, false);
+        assertTrue(editor.retainedExecutions().isEmpty());
+        assertEquals(null, editor.lastExecution());
+        UUID next = ResultCleanupTest.retain(editor);
+        String newOwner = UUID.randomUUID().toString();
+        workspaces.open(id, newOwner, true);
+        assertTrue(!editor.hasExecution(next), "different owners must not inherit the previous page's results");
+        ResultCleanupTest.retain(editor);
+        workspaces.closeClient(id, newOwner);
+        assertTrue(editor.retainedExecutions().isEmpty());
+        assertEquals("kept draft", workspace.editors().require(editor.id().toString()).title());
+        workspaces.open(id, newOwner, false);
+        headers.set("X-DBStudio-Client-Id", newOwner);
+        Map<String, Object> decision = new HashMap<String, Object>(); decision.put("decision", "restore");
+        ResponseEntity<Map> restored = http.exchange(url("/api/v1/workspaces/" + id + "/recovery"), HttpMethod.POST,
+                new HttpEntity<Map<String, Object>>(decision, headers), Map.class);
+        assertEquals(HttpStatus.OK, restored.getStatusCode());
+        assertTrue(restored.getBody().toString().contains("select 42"));
+    }
+
+    @Test
     void rejectsForeignOrigin() throws Exception {
         LocalRequestFilter filter = new LocalRequestFilter(token, new ObjectMapper(), workspaces);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/bootstrap");

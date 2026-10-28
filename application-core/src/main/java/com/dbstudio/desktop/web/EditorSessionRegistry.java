@@ -558,7 +558,7 @@ public final class EditorSessionRegistry implements AutoCloseable {
             historicalExecutions.remove(executionId);
             originalResultValues.remove(executionId);
             originalResultSnapshots.remove(executionId);
-            if (executionId.equals(lastExecutionId)) {
+            if (executionId.equals(lastExecutionId) || !retainedExecutions.containsKey(lastExecutionId)) {
                 lastExecutionId = null;
                 lastExecution = null;
                 for (Map.Entry<UUID, QueryExecution> item : retainedExecutions.entrySet()) {
@@ -583,6 +583,8 @@ public final class EditorSessionRegistry implements AutoCloseable {
         private void clearRetainedResults() {
             retainedExecutions.clear();
             historicalExecutions.clear();
+            lastExecution = null;
+            lastExecutionId = null;
             clearResultChanges();
         }
 

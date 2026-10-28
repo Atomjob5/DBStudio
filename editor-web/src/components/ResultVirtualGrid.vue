@@ -32,7 +32,7 @@
              :class="[{ 'result-row-selected': selectionMode === 'rows' && selectedRowSet.has(entry.row.sourceIndex),
                         'result-row-striped': zebraStripesEnabled && entry.index % 2 === 1,
                         'result-field-jump-highlight': highlightedRow === entry.row.sourceIndex },
-                       rowClasses?.[entry.row.sourceIndex]]"
+                       rowClass?.(entry.row.sourceIndex) ?? rowClasses?.[entry.row.sourceIndex]]"
              :style="rowStyle(entry.index)">
           <span class="result-row-number result-virtual-grid__gutter"
                 :class="{ selected: selectionMode === 'rows' && selectedRowSet.has(entry.row.sourceIndex) }"
@@ -110,6 +110,7 @@ const props = defineProps<{
   editingValue?: string | null;
   cellStates?: Record<string, "pending" | "posted" | "error">;
   rowClasses?: Record<number, string>;
+  rowClass?: (sourceIndex: number) => string | undefined;
   scrollIdentity?: ResultViewIdentity;
   initialScrollPosition?: ResultGridScrollPosition;
 }>();

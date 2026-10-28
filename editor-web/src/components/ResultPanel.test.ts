@@ -22,6 +22,37 @@ vi.mock("../clipboard", () => ({ writeClipboardText: clipboardWrite,
 describe("ResultPanel streaming rendering", () => {
   beforeEach(() => { setActivePinia(createPinia()); clipboardWrite.mockClear(); });
 
+  it("derives sparse row styles from edits and preserves them across append, deletion and undo", async () => {
+    const queries = useQueryStore(); const edits = useResultEditStore();
+    queries.start("e", "x");
+    queries.addResult("e", { resultIndex: 0, sql: "select id from t", type: "QUERY", columns: ["id"],
+      rows: Array.from({ length: 120000 }, (_, i) => [String(i)]),
+      rowIds: Array.from({ length: 120000 }, (_, i) => `r${i}`),
+      complete: true, updateCount: -1, truncated: true, durationMs: 1 });
+    edits.addInsert("e", "x", 0, "r0", 0, [0]);
+    edits.session("e", "x", 0)!.inserts[0].status = "applied";
+    edits.markDelete("e", "x", 0, "r1", 1, ["1"]);
+    const deletionLookups = vi.spyOn(edits, "isDeleted");
+    const Harness = defineComponent({ components: { ResultPanel },
+      setup: () => ({ execution: computed(() => queries.executions.e) }),
+      template: '<ResultPanel :execution="execution" :active-result-index="0" />' });
+    const wrapper = mount(Harness, { global: { plugins: [ElementPlus] } });
+    const styles = () => wrapper.getComponent({ name: "ResultVirtualGrid" }).props("rowClass") as (index: number) => string | undefined;
+    expect(styles()(0)).toBe("result-row-inserted-applied");
+    expect(styles()(1)).toBe("result-row-deleted");
+    expect(styles()(2)).toBeUndefined();
+    expect(deletionLookups.mock.calls.length).toBeLessThan(100);
+    edits.markDelete("e", "x", 0, "r0", 0, ["0"]); await nextTick();
+    expect(styles()(0)).toBe("result-row-deleted");
+    edits.undo("e", "x", 0); await nextTick();
+    expect(styles()(0)).toBe("result-row-inserted-applied");
+    deletionLookups.mockClear();
+    queries.appendRows("e", 0, [["120000"]], "x", ["r120000"]); await nextTick();
+    expect(styles()(0)).toBe("result-row-inserted-applied");
+    expect(deletionLookups.mock.calls.length).toBeLessThan(100);
+    wrapper.unmount(); deletionLookups.mockRestore();
+  });
+
   it("appends a distinct plan tab, hides data actions, and switches back to retained data", async () => {
     const queries = useQueryStore();
     queries.start("e", "data");

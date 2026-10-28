@@ -69,6 +69,11 @@ final class Workspace implements AutoCloseable {
             new ConcurrentHashMap<String, WorkspaceJdbcPool.Snapshot>();
     private final Map<UUID, char[]> credentials = new ConcurrentHashMap<UUID, char[]>();
     private volatile boolean disconnected;
+    private boolean closed;
+    private long disconnectionGeneration;
+    private boolean disconnectedCleanupDue;
+    private final Map<UUID, Set<UUID>> disconnectedResults = new java.util.HashMap<UUID, Set<UUID>>();
+    private final Map<UUID, Set<UUID>> abandonedResults = new java.util.HashMap<UUID, Set<UUID>>();
     private volatile boolean autoCommit;
     private static final long JDBC_TERMINAL_RETENTION_MILLIS = TimeUnit.MINUTES.toMillis(5);
 
@@ -127,7 +132,9 @@ final class Workspace implements AutoCloseable {
                     "resultChangesDirty", editor.resultChangesDirty(),
                     "transactionState", transaction ? (disconnected ? "disconnected-protected" : "active")
                             : lostTransactionEditors.contains(editor.id().toString()) ? "lost" : "none",
-                    "connectionState", !editor.bound() ? "unbound" : editor.hasContext() ? "ready" : "credentials-required"));
+                    "connectionState", !editor.bound() ? "unbound" : editor.hasContext() ? "ready" : "credentials-required",
+                    "retainedExecutionIds", editor.retainedExecutions().keySet().stream()
+                            .map(UUID::toString).collect(java.util.stream.Collectors.toList())));
         }
         return result;
     }
@@ -380,6 +387,7 @@ final class Workspace implements AutoCloseable {
                                 // released so a new query cannot race the
                                 // stream's JDBC cleanup.
                                 editor.endExecution(executionId);
+                                retryResultCleanup();
                             }
                         }
                     });
@@ -510,6 +518,10 @@ final class Workspace implements AutoCloseable {
     synchronized void browserDisconnected() {
         if (disconnected) return;
         disconnected = true;
+        disconnectionGeneration++;
+        disconnectedCleanupDue = false;
+        disconnectedResults.clear();
+        captureResults(disconnectedResults);
         LOG.warn("Workspace进入浏览器断连状态 workspaceId={} editors={}", id, editors.all().size());
         for (EditorSession editor : editors.all()) {
             ActiveLease active = activeLeases.get(editor.id().toString());
@@ -522,7 +534,65 @@ final class Workspace implements AutoCloseable {
 
     synchronized void browserConnected() {
         disconnected = false;
+        disconnectionGeneration++;
+        disconnectedResults.clear();
+        disconnectedCleanupDue = false;
         LOG.info("Workspace恢复浏览器连接 workspaceId={}", id);
+    }
+
+    synchronized long disconnectionGeneration() { return disconnectionGeneration; }
+
+    synchronized void releaseDisconnectedResults(long generation) {
+        if (closed || !disconnected || events.connected() || generation != disconnectionGeneration) return;
+        disconnectedCleanupDue = true;
+        retryResultCleanup();
+    }
+
+    synchronized void releaseAbandonedResults() {
+        if (closed) return;
+        captureResults(abandonedResults);
+        retryResultCleanup();
+    }
+
+    private void captureResults(Map<UUID, Set<UUID>> target) {
+        for (EditorSession editor : editors.all()) {
+            Set<UUID> ids = target.computeIfAbsent(editor.id(), ignored -> new java.util.HashSet<UUID>());
+            ids.addAll(editor.retainedExecutions().keySet());
+            // A query that was still running when its page left may publish its result later.
+            if (editor.activeExecutionId() != null) ids.add(editor.activeExecutionId());
+        }
+    }
+
+    synchronized void retryResultCleanup() {
+        if (closed || activeTasks.get() != 0) return;
+        boolean removed = cleanupResults(abandonedResults);
+        if (disconnectedCleanupDue) removed |= cleanupResults(disconnectedResults);
+        if (removed && events.connected()) {
+            // Reuse the authoritative reconnect snapshot when a protected result is released later.
+            events.emit("workspace.ready", ApiPayloads.map("workspaceId", id, "editors", editorRuntimeStates()));
+        }
+    }
+
+    private boolean cleanupResults(Map<UUID, Set<UUID>> pending) {
+        boolean removed = false;
+        java.util.Iterator<Map.Entry<UUID, Set<UUID>>> entries = pending.entrySet().iterator();
+        while (entries.hasNext()) {
+            Map.Entry<UUID, Set<UUID>> entry = entries.next();
+            EditorSession editor;
+            try { editor = editors.require(entry.getKey().toString()); }
+            catch (com.dbstudio.desktop.web.RpcException missing) { entries.remove(); continue; }
+            if (activeLeases.containsKey(editor.id().toString()) || editor.activeExecutionId() != null
+                    || editor.transactionOperationActive() || editor.transactionDirty() || editor.resultChangesDirty()) continue;
+            for (UUID executionId : entry.getValue()) {
+                if (editor.removeExecution(executionId)) {
+                    removeLargeValueDrafts(editor.id().toString(), executionId);
+                    removed = true;
+                    LOG.info("回收旧页面结果 workspaceId={} editorId={} executionId={}", id, editor.id(), executionId);
+                }
+            }
+            entries.remove();
+        }
+        return removed;
     }
 
     synchronized boolean hasTransactions() {
@@ -871,6 +941,7 @@ final class Workspace implements AutoCloseable {
         editor.detachRunner(); active.runner.close(); active.pool.release(active.lease);
         emitConnectionState(editor, "ready", "数据库连接已归还队列");
         LOG.debug("JDBC会话归还队列 workspaceId={} editorId={}", id, editorId);
+        retryResultCleanup();
     }
 
     private synchronized void releasePinned(EditorSession editor, ActiveLease active) {
@@ -879,6 +950,7 @@ final class Workspace implements AutoCloseable {
         editor.detachRunner(); active.runner.close(); active.pool.unpinAndRelease(editorId);
         emitConnectionState(editor, "ready", "事务已结束，数据库连接已归还队列");
         LOG.info("事务JDBC会话解除固定 workspaceId={} editorId={}", id, editorId);
+        retryResultCleanup();
     }
 
     private synchronized void releaseEditorLease(EditorSession editor, boolean rollback) {
@@ -1066,6 +1138,7 @@ final class Workspace implements AutoCloseable {
                             "error", ApiPayloads.map("code", "TASK_FAILED", "message", safeMessage(exception))));
                 } finally {
                     activeTasks.decrementAndGet();
+                    retryResultCleanup();
                     LOG.info("Workspace任务结束 workspaceId={} taskId={} kind={}", id, taskId, kind);
                 }
             }
@@ -1082,6 +1155,8 @@ final class Workspace implements AutoCloseable {
     }
 
     @Override public synchronized void close() {
+        closed = true;
+        disconnectedResults.clear(); abandonedResults.clear();
         tasks.shutdownNow();
         for (EditorSession editor : new ArrayList<EditorSession>(editors.all())) releaseEditorLease(editor, true);
         editors.close();

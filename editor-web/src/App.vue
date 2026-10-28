@@ -965,7 +965,7 @@ const activeResultEditSession = computed(() => {
     ? resultEdits.session(tab.id, execution.executionId, result.resultIndex)
     : undefined;
 });
-const resultEditUnlocked = computed(() => activeResultEditSession.value?.unlocked === true);
+const resultEditUnlocked = computed(() => !activeExecution.value?.historical && activeResultEditSession.value?.unlocked === true);
 const canToggleResultEdit = computed(() => Boolean(showResultEditActions.value
   && (activeResult.value?.mutationTarget?.mode === "editable"
     || activeResult.value?.mutationTarget?.editableForUpdate === true)
@@ -983,6 +983,7 @@ const resultEditTooltip = computed(() => {
   return actionTooltip(label, "result.toggleEditMode");
 });
 const canPostResultChanges = computed(() => Boolean(editors.active && canOperateTransaction.value
+  && !activeExecution.value?.historical
   && activeResultEditSession.value && resultEdits.operations(activeResultEditSession.value).length > 0));
 const postResultChangesTooltip = computed(() => canPostResultChanges.value
   ? "应用当前结果的草稿更改到未提交事务" : "没有待应用的本地草稿");
@@ -1254,10 +1255,22 @@ function installEventHandlers(): void {
   disposers.push(rpc.on("workspace.ready", (raw) => {
     const data = raw as { editors?: Array<{ editorId: string; busy: boolean; transactionDirty: boolean;
       resultChangesDirty?: boolean;
+      retainedExecutionIds?: string[];
       transactionState: EditorTab["transactionState"]; connectionState: EditorConnectionState;
       activeExecutionId?: string | null }> };
     for (const state of data.editors ?? []) {
       const tab = editors.tabs.find((item) => item.id === state.editorId); if (!tab) continue;
+      if (state.retainedExecutionIds) {
+        const retained = new Set(state.retainedExecutionIds);
+        for (const execution of queries.executionList(tab.id)) {
+          if (!execution.historical && !retained.has(execution.executionId) && execution.executionId !== state.activeExecutionId) {
+            queries.markHistorical(tab.id, execution.executionId);
+            if (autoRefreshState.value?.editorId === tab.id
+                && autoRefreshState.value.executionId === execution.executionId) stopAutoRefresh();
+            app.status = "原查询结果已释放，当前为只读快照，请重新执行查询";
+          }
+        }
+      }
       const previousExecutionId = tab.activeExecutionId;
       if (tab.busy && !state.busy) queries.markHistorical(tab.id);
       if (state.busy) restoreExecutionTimelineSession(tab.id, state.activeExecutionId ?? undefined);
@@ -1885,6 +1898,9 @@ async function postActiveResultChanges(): Promise<void> {
   }
 }
 async function postResultEditSession(session: ResultEditSession): Promise<void> {
+  if (queries.execution(session.editorId, session.executionId)?.historical) {
+    throw new Error("原查询结果已释放，不能应用快照中的草稿，请重新执行查询");
+  }
   const operations = resultEdits.operations(session);
   if (!operations.length) return;
   const clientRowIds = new Map(operations.map((operation) => [operation.operationId, operation.rowId]));
@@ -1915,6 +1931,9 @@ async function postResultEditSession(session: ResultEditSession): Promise<void> 
 async function postEditorPendingChanges(editorId: string): Promise<void> {
   const sessions = Object.values(resultEdits.sessions)
     .filter((session) => session.editorId === editorId && resultEdits.operations(session).length > 0);
+  if (sessions.some(session => queries.execution(editorId, session.executionId)?.historical)) {
+    throw new Error("存在已过期结果的本地草稿，请先复制或放弃草稿后重新执行查询");
+  }
   for (const session of sessions) await postResultEditSession(session);
 }
 function restoreResultEditValues(editorId: string, mode: "confirmed" | "original"): void {

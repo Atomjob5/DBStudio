@@ -87,6 +87,7 @@ public final class WorkspaceApiController {
         boolean processRestarted=registry.recoveryWasCreatedByEarlierRun(workspaceId);
         List<EditorDraft> drafts;
         if("restore".equals(decision)){
+            workspace.releaseAbandonedResults();
             drafts=repository.recoveryDrafts(workspaceId);
             restoreLogicalEditors(workspace,drafts);
         }else if("discard".equals(decision)){
