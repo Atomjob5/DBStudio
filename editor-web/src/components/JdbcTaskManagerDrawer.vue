@@ -2,18 +2,20 @@
   <el-drawer :model-value="modelValue" title="任务管理器" size="760px" class="jdbc-task-manager-drawer"
              @open="load" @update:model-value="$emit('update:modelValue', $event)">
     <div class="jdbc-manager-content">
+      <JvmResourcePanel v-if="resourcePanelLoaded" :active="modelValue" />
       <div class="jdbc-manager-toolbar">
         <div class="jdbc-summary" aria-label="JDBC线程汇总">
-          <strong>{{ slots.length }} 个线程</strong>
+          <strong>数据库连接</strong>
+          <span>{{ slots.length }} 个线程</span>
           <span>{{ activeCount }} 个已连接</span>
           <span v-if="overLimitCount" class="is-warning">{{ overLimitCount }} 个超额占用</span>
         </div>
         <div class="jdbc-manager-actions">
-          <el-input :clear-icon="ClearIcon" v-model="filterText" clearable :prefix-icon="Search" placeholder="筛选线程、连接或编辑器"
+          <el-input size="small" :clear-icon="ClearIcon" v-model="filterText" clearable :prefix-icon="Search" placeholder="筛选线程、连接或编辑器"
                     aria-label="筛选JDBC线程" />
-          <el-button text :icon="ClearHistoryIcon" aria-label="清理过期数据" :disabled="actionId !== ''"
+          <el-button size="small" text :icon="ClearHistoryIcon" aria-label="清理过期数据" :disabled="actionId !== ''"
                      @click="cleanup">清理过期数据</el-button>
-          <el-button text :icon="RefreshIcon" aria-label="刷新JDBC线程" :loading="loading" @click="load()">刷新</el-button>
+          <el-button size="small" text :icon="RefreshIcon" aria-label="刷新JDBC线程" :loading="loading" @click="load()">刷新</el-button>
         </div>
       </div>
 
@@ -114,7 +116,7 @@
 import {
   ChevronRightIcon, ClearHistoryIcon, ClearIcon, CloseIcon, DisconnectIcon, ProbeConnectionIcon, RefreshIcon
 } from "../icons";
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Search } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
@@ -122,6 +124,9 @@ import type { JdbcConnectionSlotSnapshot, JdbcConnectionSlotsResponse, JdbcConne
   JdbcExecutionDetail, JdbcExecutionState, JdbcExecutionSummary } from "../types";
 
 const props = defineProps<{ modelValue: boolean }>();
+const JvmResourcePanel = defineAsyncComponent(() => import("./JvmResourcePanel.vue"));
+const resourcePanelLoaded = ref(props.modelValue);
+watch(() => props.modelValue, visible => { if (visible) resourcePanelLoaded.value = true; });
 defineEmits<{ "update:modelValue": [value: boolean] }>();
 
 const slots = ref<JdbcConnectionSlotSnapshot[]>([]);
@@ -333,36 +338,38 @@ function errorMessage(error: unknown): string { return error instanceof Error ? 
 </script>
 
 <style scoped>
+:global(.jdbc-task-manager-drawer) { max-width: 100vw; --task-card-radius: 10px; --task-card-border: var(--db-border-soft); --task-card-bg: var(--db-surface); --task-control-height: 28px; }
 :global(.jdbc-task-manager-drawer .el-drawer__body) { min-height: 0; overflow: hidden; }
 .jdbc-manager-content { display: flex; flex-direction: column; gap: 12px; min-height: 0; height: 100%; }
 .jdbc-manager-toolbar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.jdbc-summary { display: flex; align-items: baseline; gap: 10px; color: var(--db-muted); font-size: 11px; white-space: nowrap; }
-.jdbc-summary strong { color: var(--db-text); font-size: 13px; }
+.jdbc-summary { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; color: var(--db-muted); font-size: 11px; }
+.jdbc-summary strong { color: var(--db-text); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .jdbc-summary .is-warning { color: var(--el-color-warning); }
 .jdbc-manager-actions { min-width: 0; display: flex; align-items: center; gap: 4px; }
 .jdbc-manager-actions .el-input { width: 218px; }
+.jdbc-manager-actions :deep(.el-input__wrapper), .jdbc-manager-actions :deep(.el-button), .jdbc-slot-actions :deep(.el-button) { height: var(--task-control-height); }
 .jdbc-slot-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 7px; }
-.jdbc-slot-row { flex: 0 0 auto; border: 1px solid var(--db-border-soft); border-radius: 12px;
-  background: color-mix(in srgb, var(--db-surface) 88%, transparent); overflow: hidden; }
+.jdbc-slot-row { flex: 0 0 auto; border: 1px solid var(--task-card-border); border-radius: var(--task-card-radius);
+  background: var(--task-card-bg); overflow: hidden; }
 .jdbc-slot-row.state-unresponsive, .jdbc-slot-row.state-error { border-color: color-mix(in srgb, var(--el-color-warning) 48%, var(--db-border-soft)); }
-.jdbc-slot-row.state-disconnected { opacity: .78; }
-.jdbc-slot-header { min-height: 76px; display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+.jdbc-slot-header { min-height: 64px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
 .jdbc-slot-toggle { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; padding: 4px 0; border: 0;
   color: var(--db-text-secondary); background: transparent; cursor: pointer; font: inherit; }
 .jdbc-slot-arrow { transition: transform var(--duration-fast) var(--ease-smooth-out); }
 .is-expanded .jdbc-slot-arrow { transform: rotate(90deg); }
-.jdbc-slot-number { min-width: 54px; font-size: 11px; font-weight: 650; }
-.jdbc-slot-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.jdbc-slot-title, .jdbc-slot-detail { min-width: 0; display: flex; align-items: center; gap: 7px; }
-.jdbc-slot-title strong { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.jdbc-slot-number { min-width: 54px; font-size: 11px; font-weight: 500; }
+.jdbc-slot-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.jdbc-slot-title, .jdbc-slot-detail { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; line-height: 14px; }
+.jdbc-slot-title strong { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 650; }
+.jdbc-slot-title :deep(.el-tag) { height: 20px; font-size: 10px; }
 .jdbc-provider, .jdbc-slot-detail { color: var(--db-muted); font-size: 11px; }
 .jdbc-slot-detail code { color: var(--db-text-secondary); font-size: 10px; }
 .transaction-mark { color: var(--el-color-warning); }
-.jdbc-slot-message { margin: 0; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--db-text-secondary); font-size: 11px; }
+.jdbc-slot-message { margin: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal;
+  color: var(--db-text-secondary); font-size: 11px; line-height: 15px; }
 .jdbc-slot-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; }
-.jdbc-execution-panel { border-top: 1px solid var(--db-border-soft); padding: 8px 12px 10px 92px;
-  background: color-mix(in srgb, var(--db-surface-muted) 72%, transparent); }
+.jdbc-execution-panel { border-top: 1px solid var(--task-card-border); padding: 8px 10px 10px 87px;
+  background: var(--db-control-bg); }
 .jdbc-history-loading { padding: 18px; color: var(--db-muted); font-size: 11px; text-align: center; }
 .jdbc-execution-list { display: flex; flex-direction: column; }
 .jdbc-execution-row { min-height: 54px; display: grid; grid-template-columns: 108px 78px minmax(0, 1fr) 72px 58px;
@@ -371,8 +378,8 @@ function errorMessage(error: unknown): string { return error instanceof Error ? 
 .jdbc-execution-time, .jdbc-execution-duration { color: var(--db-muted); font-size: 10px; white-space: nowrap; }
 .jdbc-execution-context { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .jdbc-execution-context strong, .jdbc-execution-context span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jdbc-execution-context strong { font-size: 11px; }
-.jdbc-execution-context span { color: var(--db-muted); font-size: 10px; }
+.jdbc-execution-context strong { font-size: 12px; }
+.jdbc-execution-context span { color: var(--db-muted); font-size: 11px; }
 .jdbc-execution-context .is-error { color: var(--el-color-danger); }
 .jdbc-sql-content { min-height: 180px; }
 .jdbc-sql-meta { display: flex; gap: 12px; margin-bottom: 8px; color: var(--db-muted); font-size: 11px; }
@@ -386,5 +393,10 @@ function errorMessage(error: unknown): string { return error instanceof Error ? 
   .jdbc-slot-actions { margin-left: 72px; }
   .jdbc-execution-panel { padding-left: 12px; }
   .jdbc-execution-row { grid-template-columns: 96px 72px minmax(0, 1fr); }
+}
+@media (max-height: 680px), (max-width: 600px) {
+  :global(.jdbc-task-manager-drawer .el-drawer__body) { overflow: auto; }
+  .jdbc-manager-content { height: auto; }
+  .jdbc-slot-list { flex: 0 0 auto; overflow: visible; }
 }
 </style>

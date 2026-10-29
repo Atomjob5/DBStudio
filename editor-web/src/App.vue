@@ -276,6 +276,8 @@
   <HistoryDrawer v-model="historyDrawer" :load-query="openHistory" />
   <JdbcTaskManagerDrawer v-model="jdbcTaskManagerDrawer" />
   <SettingsDrawer v-model="settingsDrawer" :theme="app.themePreference" :resolved-theme="app.theme" :max-rows="settings.maxResultRows"
+                  :auto-memory-reclaim-enabled="settings.autoMemoryReclaimEnabled" :memory-reclaim-threshold-rows="settings.memoryReclaimThresholdRows"
+                  @update:auto-memory-reclaim-enabled="updateAutoMemoryReclaimEnabled" @update:memory-reclaim-threshold-rows="updateMemoryReclaimThresholdRows"
                   :stream-batch-rows="settings.streamBatchRows" :clob-max-characters="settings.clobMaxCharacters"
                   :max-lob-bytes="settings.maxResultLobBytes"
                   :column-layout-scope="settings.columnLayoutScope"
@@ -3115,6 +3117,17 @@ async function updateMaxRows(value: number): Promise<void> {
   const previous = settings.maxResultRows; settings.maxResultRows = value;
   try { await rpc.request("settings.update", { key: "result.maxRows", value: String(value) }); }
   catch (error) { settings.maxResultRows = previous; reportError(error); }
+}
+async function updateAutoMemoryReclaimEnabled(value: boolean): Promise<void> {
+  const previous = settings.autoMemoryReclaimEnabled; settings.autoMemoryReclaimEnabled = value;
+  try { await rpc.request("settings.update", { key: "performance.autoMemoryReclaimEnabled", value: String(value) }); }
+  catch (error) { settings.autoMemoryReclaimEnabled = previous; reportError(error); }
+}
+async function updateMemoryReclaimThresholdRows(value: number): Promise<void> {
+  if (!Number.isInteger(value) || value < 1 || value > 10_000_000) return;
+  const previous = settings.memoryReclaimThresholdRows; settings.memoryReclaimThresholdRows = value;
+  try { await rpc.request("settings.update", { key: "performance.memoryReclaimThresholdRows", value: String(value) }); }
+  catch (error) { settings.memoryReclaimThresholdRows = previous; reportError(error); }
 }
 async function updateAutoRefreshInterval(value: number): Promise<void> {
   if (!Number.isInteger(value) || value < 1 || value > 3600) return;

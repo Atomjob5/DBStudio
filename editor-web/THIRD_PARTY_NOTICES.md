@@ -1,5 +1,12 @@
 # Third-party notices
 
+## JVM resource charts
+
+The task manager uses Apache ECharts 6.1.0 (Apache-2.0), Vue ECharts 8.3.2
+(MIT), ZRender 6.1.0 (BSD-3-Clause), and tslib 2.3.0 (0BSD).
+Their complete license texts and ECharts notice are distributed with the web UI
+in [chart-library-notices.txt](public/chart-library-notices.txt).
+
 ## Amicro — Wave Physics Loader
 
 The Wave Physics loading animation is adapted from

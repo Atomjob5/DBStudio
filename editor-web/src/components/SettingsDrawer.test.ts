@@ -11,6 +11,8 @@ describe("SettingsDrawer compact result settings", () => {
         theme: "system",
         resolvedTheme: "light",
         maxRows: 1000,
+        autoMemoryReclaimEnabled: true,
+        memoryReclaimThresholdRows: 10_000,
         streamBatchRows: 100,
         clobMaxCharacters: 10_000,
         maxLobBytes: 268_435_456,
@@ -48,7 +50,7 @@ describe("SettingsDrawer compact result settings", () => {
   it("renders compact connection and result settings without the old alert", async () => {
     const wrapper = mountDrawer();
     await flushPromises();
-    expect(wrapper.findAll(".compact-setting-row")).toHaveLength(27);
+    expect(wrapper.findAll(".compact-setting-row")).toHaveLength(29);
     expect(wrapper.findComponent({ name: "ElAlert" }).exists()).toBe(false);
     const separator = wrapper.findAllComponents({ name: "ElRadioGroup" })
       .find((group) => group.props("modelValue") === "comma");
@@ -56,6 +58,20 @@ describe("SettingsDrawer compact result settings", () => {
     expect(separator!.findAllComponents({ name: "ElRadioButton" }).map((button) => button.props("value")))
       .toEqual(["comma", "tab", "semicolon", "pipe"]);
     wrapper.unmount();
+  });
+
+  it("exposes and disables the automatic reclaim threshold", async () => {
+    const wrapper = mountDrawer(); await flushPromises();
+    const section = wrapper.get('.performance-settings');
+    expect(section.text()).toContain('自动内存回收');
+    const number = section.findComponent({ name: 'ElInputNumber' });
+    expect(number.props('modelValue')).toBe(10_000);
+    number.vm.$emit('update:modelValue', 20_000);
+    expect(wrapper.emitted('update:memoryReclaimThresholdRows')?.[0]).toEqual([20_000]);
+    section.findComponent({ name: 'ElSwitch' }).vm.$emit('update:modelValue', false);
+    expect(wrapper.emitted('update:autoMemoryReclaimEnabled')?.[0]).toEqual([false]);
+    await wrapper.setProps({ autoMemoryReclaimEnabled: false });
+    expect(number.props('disabled')).toBe(true); wrapper.unmount();
   });
 
   it("renders full-width navigation rows with arrows and emits their existing actions", async () => {
@@ -102,7 +118,7 @@ describe("SettingsDrawer compact result settings", () => {
     numbers[4].vm.$emit("update:modelValue", 2500);
     numbers[5].vm.$emit("update:modelValue", 50);
     numbers[6].vm.$emit("update:modelValue", 22000);
-    const switches = wrapper.findAllComponents({ name: "ElSwitch" });
+    const switches = wrapper.findAllComponents({ name: "ElSwitch" }).filter(switchEl => !switchEl.element.closest('.performance-settings'));
     expect(switches[2].props("modelValue")).toBe(false);
     switches[2].vm.$emit("update:modelValue", true);
     switches[2].vm.$emit("update:modelValue", false);
@@ -171,14 +187,14 @@ describe("SettingsDrawer compact result settings", () => {
     expect(wrapper.text()).toContain("预渲染缓冲");
 
     await wrapper.setProps({ scrollOptimizationBufferScreens: 2 });
-    const buffer = wrapper.findAllComponents({ name: "ElInputNumber" }).at(-1);
+    const buffer = wrapper.findAllComponents({ name: "ElInputNumber" }).find(number => number.props("min") === 0.5);
     expect(buffer?.props("modelValue")).toBe(2);
     expect(buffer?.props("min")).toBe(0.5);
     expect(buffer?.props("max")).toBe(3);
     buffer?.vm.$emit("update:modelValue", 1.5);
     expect(wrapper.emitted("update:scrollOptimizationBufferScreens")?.[0]).toEqual([1.5]);
 
-    expect(wrapper.findAllComponents({ name: "ElInputNumber" }).at(-1)?.props("modelValue")).toBe(2);
+    expect(buffer?.props("modelValue")).toBe(2);
     wrapper.unmount();
   });
 

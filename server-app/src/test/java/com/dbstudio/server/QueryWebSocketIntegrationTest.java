@@ -199,11 +199,34 @@ class QueryWebSocketIntegrationTest {
             assertEquals(Boolean.TRUE, loadAllCompletePayload.get("complete"));
             assertEquals(250, ((Number) loadAllCompletePayload.get("nextOffset")).intValue());
 
+            // The page-complete event can precede the stream's JDBC lease cleanup.
+            EditorSession loadedEditor = workspaces.require(workspaceId).editors().require(editorId);
+            long idleDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (loadedEditor.activeExecutionId() != null && System.nanoTime() < idleDeadline) Thread.sleep(10);
+            assertTrue(loadedEditor.activeExecutionId() == null, "stream cleanup should finish before the next query");
+
             updateSetting(cookie, "result.maxRows", "250");
             updateSetting(cookie, "result.streamBatchRows", "100");
             List<Map<String, Object>> second = execute(editorId, workspaceId, cookie, events, 250);
             assertEquals(Arrays.asList(100, 100, 50), rowBatchSizes(second));
             assertOrder(second);
+
+            // Exercise the real streaming HTTP export and ensure its result lease is released.
+            Workspace workspace = workspaces.require(workspaceId);
+            EditorSession editor = workspace.editors().require(editorId);
+            Map<String, Object> exportBody = new HashMap<String, Object>();
+            exportBody.put("editorId", editorId); exportBody.put("executionId", editor.lastExecutionId().toString());
+            exportBody.put("resultIndex", 0); exportBody.put("format", "csv"); exportBody.put("scope", "visible");
+            exportBody.put("rowIndices", Collections.singletonList(0));
+            exportBody.put("columnIndices", Collections.singletonList(0));
+            HttpHeaders exportHeaders = new HttpHeaders();
+            exportHeaders.setOrigin(origin()); exportHeaders.add(HttpHeaders.COOKIE, cookie);
+            exportHeaders.add("X-DBStudio-Client-Id", clientId);
+            ResponseEntity<String> exported = http.exchange(url("/api/v1/workspaces/" + workspaceId + "/result-exports"),
+                    HttpMethod.POST, new HttpEntity<Map<String, Object>>(exportBody, exportHeaders), String.class);
+            assertEquals(200, exported.getStatusCodeValue());
+            assertTrue(exported.getBody() != null && !exported.getBody().isEmpty());
+            assertTrue(!workspace.gcBusy(), "completed streaming exports must release their activity lease");
         } finally {
             socket.close();
         }

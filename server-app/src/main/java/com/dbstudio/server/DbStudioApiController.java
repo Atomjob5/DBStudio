@@ -108,7 +108,9 @@ import org.slf4j.LoggerFactory;
 public final class DbStudioApiController {
     private static final Logger LOG = LoggerFactory.getLogger(DbStudioApiController.class);
     private static final String DEFAULT_EXECUTION_WARNING_MINUTES = "[1,5]";
+    private final Object memoryReclaimSettingsLock = new Object();
     private static final List<String> SETTING_KEYS = Arrays.asList(
+            "performance.autoMemoryReclaimEnabled", "performance.memoryReclaimThresholdRows",
             "ui.theme", "result.maxRows", "result.autoRefreshIntervalSeconds", "result.streamBatchRows", "result.clobMaxCharacters", "result.columnLayoutScope",
             "result.copyHeaderOnDoubleClick", "result.copySeparator",
             "result.headerSortingEnabled", "result.headerFilteringEnabled", "result.showColumnRemarksInHeader",
@@ -1744,6 +1746,16 @@ public final class DbStudioApiController {
         String key = ApiPayloads.required(body, "key");
         String value = ApiPayloads.text(body, "value");
         if (!SETTING_KEYS.contains(key)) throw new ApiException("INVALID_SETTING", "不支持的设置项");
+        if ("performance.autoMemoryReclaimEnabled".equals(key) && !Arrays.asList("true", "false").contains(value))
+            throw new ApiException("INVALID_SETTING", "自动内存回收开关无效");
+        if ("performance.memoryReclaimThresholdRows".equals(key)) {
+            try {
+                int rows = Integer.parseInt(value);
+                if (rows < 1 || rows > 10_000_000) throw new NumberFormatException();
+            } catch (NumberFormatException invalid) {
+                throw new ApiException("INVALID_SETTING", "内存回收阈值必须在 1 到 10000000 行之间");
+            }
+        }
         if ("ui.theme".equals(key) && !Arrays.asList("system", "light", "dark").contains(value)) {
             throw new ApiException("INVALID_SETTING", "主题设置无效");
         }
@@ -1894,7 +1906,14 @@ public final class DbStudioApiController {
         if ("editor.executionWarningMinutes".equals(key)) value = validateExecutionWarningMinutes(value);
         if ("appearance.colorSchemes".equals(key)) validateColorSchemeSettings(value);
         if ("keyboard.shortcuts".equals(key)) value = validateShortcutSettings(value);
-        settings.put(key, value);
+        if (key.startsWith("performance.")) {
+            synchronized (memoryReclaimSettingsLock) {
+                settings.put(key, value);
+                Map<String, String> saved = readSettings();
+                workspaces.updateMemoryReclaimSettings("true".equals(saved.get("performance.autoMemoryReclaimEnabled")),
+                        Integer.parseInt(saved.get("performance.memoryReclaimThresholdRows")));
+            }
+        } else settings.put(key, value);
         if ("editor.dangerousStatementWarningEnabled".equals(key)) workspaces.clearRiskConfirmations();
         return ApiPayloads.map("key", key, "value", value);
     }
@@ -2292,7 +2311,8 @@ public final class DbStudioApiController {
 
     @PostMapping("/workspaces/{workspaceId}/result-exports")
     public ResponseEntity<StreamingResponseBody> exportResult(@PathVariable String workspaceId,
-                                                               @RequestBody Map<String, Object> body) {
+                                                               @RequestBody Map<String, Object> body,
+                                                               javax.servlet.http.HttpServletRequest servletRequest) {
         final Workspace workspace = workspaces.require(workspaceId);
         final String editorId = ApiPayloads.required(body, "editorId");
         final EditorSession editor = workspace.editors().require(editorId);
@@ -2323,7 +2343,22 @@ public final class DbStudioApiController {
         if ("sql".equals(format) && !resultExports.canExportSql(source, columns, context.provider().dialect())) {
             throw new ApiException("SQL_EXPORT_UNSUPPORTED", "当前结果无法可靠映射到单一目标表");
         }
+        workspace.beginResultExport(editor, executionId);
+        final java.util.concurrent.atomic.AtomicInteger exportState = new java.util.concurrent.atomic.AtomicInteger();
+        final Runnable abandonBeforeStart = () -> {
+            if (exportState.compareAndSet(0, 2)) workspace.endResultExport(editor, executionId);
+        };
+        try {
+            org.springframework.web.context.request.async.WebAsyncUtils.getAsyncManager(servletRequest)
+                    .registerCallableInterceptor(new Object(), new org.springframework.web.context.request.async.CallableProcessingInterceptor() {
+                        @Override public <T> void afterCompletion(org.springframework.web.context.request.NativeWebRequest request,
+                                                                  java.util.concurrent.Callable<T> task) {
+                            abandonBeforeStart.run();
+                        }
+                    });
+        } catch (RuntimeException failure) { abandonBeforeStart.run(); throw failure; }
         StreamingResponseBody responseBody = output -> {
+            if (!exportState.compareAndSet(0, 1)) return;
             try {
                 if ("full".equals(scope)) {
                     try (DatabaseSession session = context.openEditorSession()) {
@@ -2336,11 +2371,14 @@ public final class DbStudioApiController {
                 }
             } catch (SQLException exception) {
                 throw new IOException("完整导出失败：" + SqlLogSupport.sanitizeMessage(exception.getMessage()), exception);
+            } finally {
+                if (exportState.getAndSet(2) == 1) workspace.endResultExport(editor, executionId);
             }
         };
         String prefix = "full".equals(scope) ? "dbstudio-full-result" : "dbstudio-result";
         String extension = "excel".equals(format) ? ".xlsx" : "sql".equals(format) ? ".sql" : ".csv";
-        return resultExportResponse(prefix + extension, format, responseBody);
+        try { return resultExportResponse(prefix + extension, format, responseBody); }
+        catch (RuntimeException failure) { abandonBeforeStart.run(); throw failure; }
     }
 
     @PostMapping("/shutdown")
@@ -2876,6 +2914,14 @@ public final class DbStudioApiController {
             }
         }
         if (!result.containsKey("ui.theme")) result.put("ui.theme", "system");
+        if (!result.containsKey("performance.autoMemoryReclaimEnabled")) result.put("performance.autoMemoryReclaimEnabled", "true");
+        if (!result.containsKey("performance.memoryReclaimThresholdRows")) result.put("performance.memoryReclaimThresholdRows", "10000");
+        if (!Arrays.asList("true", "false").contains(result.get("performance.autoMemoryReclaimEnabled")))
+            result.put("performance.autoMemoryReclaimEnabled", "true");
+        try {
+            int reclaimRows = Integer.parseInt(result.get("performance.memoryReclaimThresholdRows"));
+            if (reclaimRows < 1 || reclaimRows > 10_000_000) throw new NumberFormatException();
+        } catch (NumberFormatException invalid) { result.put("performance.memoryReclaimThresholdRows", "10000"); }
         if (!result.containsKey("result.maxRows")) result.put("result.maxRows", "1000");
         if (!result.containsKey("result.autoRefreshIntervalSeconds")) {
             result.put("result.autoRefreshIntervalSeconds", "10");

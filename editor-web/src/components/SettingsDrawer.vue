@@ -341,6 +341,18 @@
         </el-form-item>
       </section>
 
+      <section class="settings-section performance-settings">
+        <div class="section-heading"><div><strong>性能</strong><span>达到指定行数的结果释放后，等待后端空闲再请求 Java 内存回收，可能引起短暂停顿。</span></div></div>
+        <el-form-item class="compact-setting-row" label="自动内存回收">
+          <el-switch :model-value="autoMemoryReclaimEnabled" @update:model-value="$emit('update:autoMemoryReclaimEnabled', Boolean($event))" />
+        </el-form-item>
+        <el-form-item class="compact-setting-row" label="内存回收阈值（行）">
+          <el-input-number class="compact-number" size="small" :model-value="memoryReclaimThresholdRows" :min="1" :max="10000000" :step="1000" :disabled="!autoMemoryReclaimEnabled" controls-position="right"
+            @update:model-value="$emit('update:memoryReclaimThresholdRows', $event ?? 10000)">
+            <template #increase-icon><ChevronUpIcon /></template><template #decrease-icon><ChevronDownIcon /></template>
+          </el-input-number>
+        </el-form-item>
+      </section>
       <section class="settings-section status-bar-settings">
         <div class="section-heading"><div><strong>状态栏</strong><span>控制当前结果列的辅助信息</span></div></div>
         <el-form-item class="compact-setting-row">
@@ -374,6 +386,7 @@ import { DEFAULT_EXECUTION_WARNING_MINUTES, MAX_EXECUTION_WARNING_MINUTES,
   normalizeExecutionWarningMinutes } from "../executionWarningSettings";
 
 const props = defineProps<{ modelValue: boolean; theme: ThemePreference; resolvedTheme: ResolvedTheme; maxRows: number;
+  autoMemoryReclaimEnabled: boolean; memoryReclaimThresholdRows: number;
   streamBatchRows: number; clobMaxCharacters: number; maxLobBytes: number; columnLayoutScope: ColumnLayoutScope; copyHeaderOnDoubleClick: boolean;
   copySeparator: CopySeparator; maxActiveSessions: number; idleTimeoutMinutes: number;
   headerSortingEnabled: boolean; headerFilteringEnabled: boolean;
@@ -388,6 +401,7 @@ const props = defineProps<{ modelValue: boolean; theme: ThemePreference; resolve
   dangerousStatementWarningEnabled: boolean; continueOnError: boolean;
   executionWarningMinutes: number[] }>();
 const emit = defineEmits<{ "update:modelValue": [value: boolean]; "update:theme": [value: ThemePreference]; "openAppearance": [];
+  "update:autoMemoryReclaimEnabled": [value: boolean]; "update:memoryReclaimThresholdRows": [value: number];
   "update:minimapEnabled": [value: boolean]; "update:wordWrapEnabled": [value: boolean]; "update:rainbowBracketsEnabled": [value: boolean];
   "update:sqlDiagnosticsEnabled": [value: boolean];
   "update:dangerousStatementWarningEnabled": [value: boolean];

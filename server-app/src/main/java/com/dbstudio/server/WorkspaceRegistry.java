@@ -47,6 +47,23 @@ public final class WorkspaceRegistry implements AutoCloseable {
     private volatile int idleTimeoutMinutes;
     private volatile int transactionRollbackMinutes;
     private volatile boolean autoCommit;
+    private volatile JvmResourceService resources;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureResources(JvmResourceService service) {
+        resources = service;
+        service.setBusySupplier(() -> {
+            for (Workspace workspace : runtimes.values()) if (workspace.gcBusy()) return true;
+            return false;
+        });
+        service.configureAutomatic(configuredBoolean("performance.autoMemoryReclaimEnabled", true),
+                configuredInt("performance.memoryReclaimThresholdRows", 10_000, 1, 10_000_000));
+    }
+
+    void updateMemoryReclaimSettings(boolean enabled, int threshold) {
+        JvmResourceService current = resources;
+        if (current != null) current.configureAutomatic(enabled, threshold);
+    }
 
     public WorkspaceRegistry(ObjectMapper mapper, SettingsRepository settings, WorkspaceRepository repository,
                              MachineIdentity machineIdentity, ApplicationRunLifecycle runLifecycle,
@@ -428,6 +445,10 @@ public final class WorkspaceRegistry implements AutoCloseable {
                         QueryRunner.MIN_CLOB_MAX_CHARACTERS, QueryRunner.MAX_CLOB_MAX_CHARACTERS),
                 autoCommit,mapper,
                 AppDirectories.dataDirectory().resolve("tmp").resolve(id),limiter);
+        created.editors().setResultReleaseListener(rows -> {
+            JvmResourceService current = resources;
+            if (current != null) current.resultReleased(rows);
+        });
         created.events().onDisconnected(new WorkspaceEventChannel.DisconnectListener() {
             @Override public void disconnected(String clientId) { browserDisconnected(id,clientId); }
         });
@@ -483,6 +504,9 @@ public final class WorkspaceRegistry implements AutoCloseable {
     }
 
     @Override public void close() {
+        JvmResourceService current = resources;
+        resources = null;
+        if (current != null) current.stopAutomatic();
         resultCleanup.close();
         scheduler.shutdownNow();
         for(ScheduledFuture<?> task:transactionExpiry.values())task.cancel(false);

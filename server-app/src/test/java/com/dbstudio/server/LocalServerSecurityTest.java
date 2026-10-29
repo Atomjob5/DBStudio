@@ -56,7 +56,7 @@ class LocalServerSecurityTest {
     @Autowired ConnectionProfileRepository connectionProfiles;
 
     @Test
-    void servesEmbeddedFrontendAndRejectsUnauthenticatedApi() {
+    void servesEmbeddedFrontendAndRejectsUnauthenticatedApi() throws Exception {
         ResponseEntity<String> index = http.getForEntity(url("/"), String.class);
         assertEquals(HttpStatus.OK, index.getStatusCode());
         assertTrue(index.getBody().contains("id=\"app\""));
@@ -65,6 +65,11 @@ class LocalServerSecurityTest {
         ResponseEntity<String> denied = http.getForEntity(url("/api/v1/bootstrap"), String.class);
         assertEquals(HttpStatus.UNAUTHORIZED, denied.getStatusCode());
         assertTrue(denied.getBody().contains("UNAUTHORIZED"));
+        assertEquals(HttpStatus.UNAUTHORIZED, http.getForEntity(url("/api/v1/jvm/metrics"), String.class).getStatusCode());
+        java.net.HttpURLConnection gc = (java.net.HttpURLConnection) new java.net.URL(url("/api/v1/jvm/gc")).openConnection();
+        gc.setRequestMethod("POST");
+        try { assertEquals(401, gc.getResponseCode()); }
+        finally { gc.disconnect(); }
     }
 
     @Test

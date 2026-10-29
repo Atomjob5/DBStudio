@@ -44,7 +44,7 @@ function mountDrawer(values: JdbcConnectionSlotSnapshot[] = [connected, busy, ..
     return {} as never;
   });
   return mount(JdbcTaskManagerDrawer, {
-    props: { modelValue: true }, global: { plugins: [ElementPlus], stubs: { teleport: true } }
+    props: { modelValue: true }, global: { plugins: [ElementPlus], stubs: { teleport: true, JvmResourcePanel: true } }
   });
 }
 

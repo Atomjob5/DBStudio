@@ -43,4 +43,32 @@ class LocalServerWithoutTokenTest {
     }
 
     private String url(String path) { return "http://127.0.0.1:" + port + path; }
+
+    @Test void jvmMetricsAreAvailableWithoutAnOpenWorkspaceAndRemainLocalOnly() throws Exception {
+        ResponseEntity<String> response = http.getForEntity(url("/api/v1/jvm/metrics"), String.class);
+        assertEquals(200, response.getStatusCodeValue());
+        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("\"heap\""));
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/jvm/gc");
+        request.setLocalPort(33000);
+        request.addHeader(HttpHeaders.HOST, "127.0.0.1:33000");
+        request.addHeader(HttpHeaders.ORIGIN, "https://example.invalid");
+        MockHttpServletResponse rejected = new MockHttpServletResponse();
+        filter.doFilter(request, rejected, new MockFilterChain());
+        assertEquals(403, rejected.getStatus());
+    }
+
+    @Test void automaticReclaimSettingsAreValidatedAndPersisted() {
+        ResponseEntity<java.util.Map> initial = http.getForEntity(url("/api/v1/settings"), java.util.Map.class);
+        assertEquals("true", initial.getBody().get("performance.autoMemoryReclaimEnabled"));
+        assertEquals("10000", initial.getBody().get("performance.memoryReclaimThresholdRows"));
+        java.util.Map<String, String> setting = new java.util.HashMap<String, String>();
+        setting.put("key", "performance.memoryReclaimThresholdRows"); setting.put("value", "20000");
+        assertEquals(200, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
+                new HttpEntity<java.util.Map<String, String>>(setting), String.class).getStatusCodeValue());
+        assertEquals("20000", http.getForEntity(url("/api/v1/settings"), java.util.Map.class).getBody()
+                .get("performance.memoryReclaimThresholdRows"));
+        setting.put("value", "10000001");
+        assertEquals(400, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
+                new HttpEntity<java.util.Map<String, String>>(setting), String.class).getStatusCodeValue());
+    }
 }

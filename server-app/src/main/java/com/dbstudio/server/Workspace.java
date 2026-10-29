@@ -58,6 +58,7 @@ final class Workspace implements AutoCloseable {
     private final Map<String, LargeValueDraft> largeValueDrafts = new ConcurrentHashMap<String, LargeValueDraft>();
     private final ExecutorService tasks;
     private final AtomicInteger activeTasks = new AtomicInteger();
+    private final AtomicInteger activeExports = new AtomicInteger();
     private final EditorConnectionLimiter limiter;
     private final Map<String, ContextReference> contexts = new ConcurrentHashMap<String, ContextReference>();
     private final Map<String, SavedProfile> bindings = new ConcurrentHashMap<String, SavedProfile>();
@@ -118,6 +119,22 @@ final class Workspace implements AutoCloseable {
     EditorSessionRegistry editors() { return editors; }
     WorkspaceEventChannel events() { return events; }
     int activeTasks() { return activeTasks.get(); }
+    boolean gcBusy() {
+        if (activeTasks.get() != 0 || activeExports.get() != 0) return true;
+        for (EditorSession editor : editors.all()) {
+            if (editor.activeExecutionId() != null || editor.transactionOperationActive()) return true;
+        }
+        for (ActiveLease lease : activeLeases.values()) if (lease.runner.isRunning()) return true;
+        return false;
+    }
+    void beginResultExport(EditorSession editor, UUID executionId) {
+        if (!editor.beginResultExport(executionId)) throw new ApiException("RESULT_NOT_FOUND", "查询结果已关闭");
+        activeExports.incrementAndGet();
+    }
+    void endResultExport(EditorSession editor, UUID executionId) {
+        try { editor.endResultExport(executionId); }
+        finally { activeExports.decrementAndGet(); retryResultCleanup(); }
+    }
     boolean disconnected() { return disconnected; }
 
     List<Map<String,Object>> editorRuntimeStates() {
@@ -583,14 +600,18 @@ final class Workspace implements AutoCloseable {
             catch (com.dbstudio.desktop.web.RpcException missing) { entries.remove(); continue; }
             if (activeLeases.containsKey(editor.id().toString()) || editor.activeExecutionId() != null
                     || editor.transactionOperationActive() || editor.transactionDirty() || editor.resultChangesDirty()) continue;
-            for (UUID executionId : entry.getValue()) {
+            java.util.Iterator<UUID> executions = entry.getValue().iterator();
+            while (executions.hasNext()) {
+                UUID executionId = executions.next();
+                if (editor.resultExportActive(executionId)) continue;
                 if (editor.removeExecution(executionId)) {
                     removeLargeValueDrafts(editor.id().toString(), executionId);
                     removed = true;
                     LOG.info("回收旧页面结果 workspaceId={} editorId={} executionId={}", id, editor.id(), executionId);
                 }
+                executions.remove();
             }
-            entries.remove();
+            if (entry.getValue().isEmpty()) entries.remove();
         }
         return removed;
     }

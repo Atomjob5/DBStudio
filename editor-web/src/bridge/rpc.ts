@@ -472,6 +472,8 @@ export class RpcClient {
         if (!executionId) throw new Error("尚未取得当前执行编号");
         return { path: `${ws}/executions/${encodeURIComponent(executionId)}`, method: "DELETE" };
       }
+      case "jvm.metrics": return { path: "/api/v1/jvm/metrics", method: "GET" };
+      case "jvm.gc": return { path: "/api/v1/jvm/gc", method: "POST", body: {} };
       case "jdbc.connections.list": return { path: "/api/v1/jdbc-connections", method: "GET" };
       case "jdbc.connections.executions": return {
         path: `/api/v1/jdbc-connections/${encodeURIComponent(String(body.slotId ?? ""))}/executions`, method: "GET"

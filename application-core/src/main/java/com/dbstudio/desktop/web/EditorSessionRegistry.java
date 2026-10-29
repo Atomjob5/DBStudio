@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import org.slf4j.MDC;
 
 /**
@@ -41,6 +42,12 @@ public final class EditorSessionRegistry implements AutoCloseable {
     private volatile int maxRows;
     private volatile int streamBatchRows;
     private volatile int clobMaxCharacters;
+    private volatile IntConsumer resultReleaseListener = rows -> { };
+
+    /** Receives only the largest individual result row count, after references are detached. */
+    public void setResultReleaseListener(IntConsumer listener) {
+        resultReleaseListener = listener == null ? rows -> { } : listener;
+    }
 
     public EditorSessionRegistry(int maxRows, int streamBatchRows) {
         this(maxRows, streamBatchRows, QueryRunner.DEFAULT_CLOB_MAX_CHARACTERS);
@@ -60,7 +67,8 @@ public final class EditorSessionRegistry implements AutoCloseable {
     /** 为浏览器 Workspace 恢复幂等创建逻辑编辑器，重复提交同一 UUID 返回已有标签。 */
     public EditorSession create(UUID id) {
         if (id == null) throw new RpcException("INVALID_EDITOR_ID", "查询标签 ID 无效");
-        EditorSession created = new EditorSession(id, "查询 " + sequence.getAndIncrement());
+        EditorSession created = new EditorSession(id, "查询 " + sequence.getAndIncrement(),
+                rows -> resultReleaseListener.accept(rows));
         EditorSession existing = sessions.putIfAbsent(id, created);
         return existing == null ? created : existing;
     }
@@ -181,6 +189,7 @@ public final class EditorSessionRegistry implements AutoCloseable {
 
     public static final class EditorSession implements AutoCloseable {
         private final UUID id;
+        private final IntConsumer resultReleaseListener;
         private volatile String title;
         private volatile DatabaseContext context;
         private volatile String bindingKey;
@@ -193,6 +202,8 @@ public final class EditorSessionRegistry implements AutoCloseable {
         private final AtomicBoolean transactionOperation = new AtomicBoolean();
         /** 已完成结果按 executionId 保存，临时 SELECT 不会替换此前的结果。 */
         private final Map<UUID, QueryExecution> retainedExecutions = new LinkedHashMap<UUID, QueryExecution>();
+        private final Map<UUID, Integer> resultExports = new HashMap<UUID, Integer>();
+        private final Set<UUID> deferredResultReleases = new HashSet<UUID>();
         private final Map<UUID, Map<String, String>> originalResultValues =
                 new HashMap<UUID, Map<String, String>>();
         private final Map<UUID, Map<Integer, StatementResult>> originalResultSnapshots =
@@ -200,7 +211,9 @@ public final class EditorSessionRegistry implements AutoCloseable {
         /** Results retained after an aborted JDBC connection are snapshots only and cannot be exported server-side. */
         private final Set<UUID> historicalExecutions = new HashSet<UUID>();
 
-        private EditorSession(UUID id, String title) { this.id = id; this.title = title; }
+        private EditorSession(UUID id, String title, IntConsumer listener) {
+            this.id = id; this.title = title; this.resultReleaseListener = listener;
+        }
         public UUID id() { return id; }
         public String title() { return title; }
         public synchronized void rename(String title) {
@@ -560,8 +573,11 @@ public final class EditorSessionRegistry implements AutoCloseable {
         }
 
         public synchronized boolean removeExecution(UUID executionId) {
-            if (executionId == null || executionId.equals(activeExecutionId)
-                    || retainedExecutions.remove(executionId) == null) return false;
+            if (executionId == null || executionId.equals(activeExecutionId)) return false;
+            if (resultExports.containsKey(executionId)) return false;
+            QueryExecution removed = retainedExecutions.remove(executionId);
+            if (removed == null) return false;
+            int rows = largestResult(removed);
             historicalExecutions.remove(executionId);
             originalResultValues.remove(executionId);
             originalResultSnapshots.remove(executionId);
@@ -574,6 +590,7 @@ public final class EditorSessionRegistry implements AutoCloseable {
                 }
             }
             touch();
+            notifyResultReleased(rows);
             return true;
         }
 
@@ -588,11 +605,47 @@ public final class EditorSessionRegistry implements AutoCloseable {
         }
 
         private void clearRetainedResults() {
-            retainedExecutions.clear();
-            historicalExecutions.clear();
+            int rows = 0;
+            java.util.Iterator<Map.Entry<UUID, QueryExecution>> iterator = retainedExecutions.entrySet().iterator();
+            while (iterator.hasNext()) {
+                Map.Entry<UUID, QueryExecution> entry = iterator.next();
+                if (resultExports.containsKey(entry.getKey())) { deferredResultReleases.add(entry.getKey()); continue; }
+                rows = Math.max(rows, largestResult(entry.getValue()));
+                historicalExecutions.remove(entry.getKey());
+                iterator.remove();
+            }
             lastExecution = null;
             lastExecutionId = null;
             clearResultChanges();
+            notifyResultReleased(rows);
+        }
+
+        public synchronized boolean beginResultExport(UUID executionId) {
+            if (!retainedExecutions.containsKey(executionId)) return false;
+            resultExports.put(executionId, resultExports.getOrDefault(executionId, 0) + 1);
+            return true;
+        }
+
+        public synchronized void endResultExport(UUID executionId) {
+            Integer count = resultExports.get(executionId);
+            if (count == null) return;
+            if (count > 1) { resultExports.put(executionId, count - 1); return; }
+            resultExports.remove(executionId);
+            if (deferredResultReleases.remove(executionId)) removeExecution(executionId);
+        }
+
+        public synchronized boolean resultExportActive(UUID executionId) {
+            return resultExports.containsKey(executionId);
+        }
+
+        private static int largestResult(QueryExecution execution) {
+            int rows = 0;
+            for (StatementResult result : execution.results()) rows = Math.max(rows, result.rows().size());
+            return rows;
+        }
+
+        private void notifyResultReleased(int rows) {
+            if (rows > 0) resultReleaseListener.accept(rows);
         }
 
         public static final class ResultPatch {

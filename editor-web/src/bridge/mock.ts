@@ -3,6 +3,15 @@ import type { HistoryEntry, HistoryCategory } from "../types";
 import { historyContextId } from "../history";
 import { DEFAULT_SHORTCUT_BINDINGS, serializeShortcutBindings } from "../shortcuts";
 import { DEFAULT_COLOR_SCHEMES, serializeColorSchemeSettings } from "../appearance";
+import type { JvmMetrics } from "../jvmResources";
+
+const mockJvm: JvmMetrics = {
+  processId: 'demo', startedAt: Date.now(), javaVersion: '21 (演示)', javaVendor: 'Mock JVM', uptimeMs: 0,
+  cpuPercent: 8.5, heap: { used: 180 * 1024 ** 2, committed: 256 * 1024 ** 2, max: 1024 ** 3 },
+  nonHeap: { used: 48 * 1024 ** 2, committed: 64 * 1024 ** 2, max: null }, threadCount: 36,
+  collectors: ['G1 Young Generation', 'G1 Old Generation'], gcCount: 3, gcTimeMs: 42,
+  sampledAt: Date.now(), gcAvailable: true, gcUnavailableReason: null, gcRunning: false, gcCooldownUntil: 0, lastGc: null
+};
 
 const providers = [{ id: "mysql", displayName: "MySQL", capabilities: ["TABLES", "VIEWS", "PROCEDURES"], fields: [
   { key: "host", label: "主机", type: "TEXT", required: true, defaultValue: "127.0.0.1", description: "数据库主机" },
@@ -65,6 +74,7 @@ const mockJdbcSlots: Array<Record<string, unknown>> = Array.from({ length: 10 },
 }));
 const mockJdbcExecutions = new Map<string, Array<Record<string, unknown>>>();
 const mockSettings: Record<string, string> = {
+  "performance.autoMemoryReclaimEnabled": "true", "performance.memoryReclaimThresholdRows": "10000",
   "ui.theme": "system",
   "result.maxRows": "1000",
   "result.streamBatchRows": "100",
@@ -178,6 +188,14 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
         operation: row.operation, name: row.name })) };
   }
   if (type === "connection.test") return { success: true, message: "连接成功", serverVersion: "MySQL 8.4.9" };
+  if (type === 'jvm.metrics') return { ...mockJvm, sampledAt: Date.now(), uptimeMs: Date.now() - mockJvm.startedAt };
+  if (type === 'jvm.gc') {
+    if (Date.now() < mockJvm.gcCooldownUntil) throw new Error('垃圾回收请求冷却中，请稍后再试');
+    mockJvm.lastGc = { id: crypto.randomUUID(), status: 'completed', source: 'manual', requestedAt: Date.now(),
+      finishedAt: Date.now(), durationMs: 1, before: { ...mockJvm }, after: { ...mockJvm } };
+    mockJvm.gcCooldownUntil = Date.now() + 30_000;
+    return mockJvm.lastGc;
+  }
   if (type === "jdbc.connections.list") return { maximum: Number(mockSettings["connection.maxActiveSessions"]),
     activeCount: mockJdbcSlots.filter((item) => item.physicalConnected).length, overLimitCount: 0,
     slots: mockJdbcSlots.map((item) => ({ ...item })), generatedAt: Date.now() };

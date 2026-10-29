@@ -174,6 +174,8 @@ class ResultCleanupTest {
             String sql = "insert into test values (1)";
             runner.execute(Collections.singletonList(new SqlStatement(sql, 0, sql.length(), StatementType.INSERT)), true).join();
             assertTrue(editor.transactionDirty());
+            assertFalse(workspace.gcBusy(), "an idle transaction alone does not block collection of other results");
+            assertTrue(editor.beginTransactionOperation()); assertTrue(workspace.gcBusy()); editor.endTransactionOperation();
             workspace.releaseAbandonedResults(); assertTrue(editor.hasExecution(id));
             assertTrue(editor.transactionDirty());
             runner.rollback().join(); workspace.retryResultCleanup(); assertFalse(editor.hasExecution(id));
@@ -204,6 +206,34 @@ class ResultCleanupTest {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
             while (editor.hasExecution(id) && System.nanoTime() < deadline) Thread.yield();
             assertFalse(editor.hasExecution(id));
+        }
+    }
+
+    @Test void streamingExportsHoldResultsUntilFinishedAndNotifyOnlyAfterRelease() throws Exception {
+        try (Workspace workspace = workspace("streaming-export")) {
+            List<Integer> released = new ArrayList<Integer>();
+            workspace.editors().setResultReleaseListener(released::add);
+            EditorSession editor = workspace.editors().create(); UUID id = retain(editor);
+            workspace.beginResultExport(editor, id);
+            workspace.releaseAbandonedResults();
+            assertTrue(editor.hasExecution(id)); assertTrue(released.isEmpty()); assertTrue(workspace.gcBusy());
+            workspace.endResultExport(editor, id);
+            assertFalse(editor.hasExecution(id)); assertEquals(Collections.singletonList(1), released);
+            assertFalse(workspace.gcBusy()); workspace.retryResultCleanup(); assertEquals(1, released.size());
+        }
+    }
+
+    @Test void replacementDefersOnlyExportedExecutions() throws Exception {
+        try (Workspace workspace = workspace("replacement-export")) {
+            List<Integer> released = new ArrayList<Integer>(); workspace.editors().setResultReleaseListener(released::add);
+            EditorSession editor = workspace.editors().create(); UUID held = retain(editor); UUID other = retain(editor);
+            workspace.beginResultExport(editor, held);
+            UUID next = UUID.randomUUID(); assertTrue(editor.beginExecution(next, false));
+            assertTrue(editor.hasExecution(held)); assertFalse(editor.hasExecution(other));
+            assertEquals(Collections.singletonList(1), released);
+            workspace.endResultExport(editor, held);
+            assertFalse(editor.hasExecution(held)); assertEquals(Arrays.asList(1, 1), released);
+            editor.endExecution(next);
         }
     }
 
