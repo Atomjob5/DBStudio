@@ -3,6 +3,7 @@ package com.dbstudio.desktop.web;
 import com.dbstudio.desktop.DatabaseContext;
 import com.dbstudio.desktop.query.QueryExecution;
 import com.dbstudio.desktop.query.ChunkedList;
+import com.dbstudio.desktop.query.PackedStringRow;
 import com.dbstudio.desktop.query.QueryResultListener;
 import com.dbstudio.desktop.query.QueryRunner;
 import com.dbstudio.desktop.query.ResultColumnResolver;
@@ -384,7 +385,9 @@ public final class EditorSessionRegistry implements AutoCloseable {
             if (execution == null || resultIndex < 0 || resultIndex >= execution.results().size()) return;
             List<StatementResult> results = new ArrayList<StatementResult>(execution.results());
             StatementResult source = results.get(resultIndex);
-            List<List<String>> combined = ChunkedList.append(source.rows(), rows);
+            List<List<String>> retainedRows = new ArrayList<List<String>>(rows.size());
+            for (List<String> row : rows) retainedRows.add(PackedStringRow.copyOf(row));
+            List<List<String>> combined = ChunkedList.append(source.rows(), retainedRows);
             List<String> combinedIds = ChunkedList.append(source.rowIds(), rowIds);
             List<List<String>> combinedLocators = ChunkedList.append(source.rowLocators(), rowLocators);
             results.set(resultIndex, new StatementResult(source.sql(), source.type(), source.columns(), source.columnDetails(),
@@ -423,7 +426,8 @@ public final class EditorSessionRegistry implements AutoCloseable {
                 if (rowChange.rowIndex() < 0 || rowChange.rowIndex() >= rows.size()) {
                     throw new RpcException("STALE_RESULT", "查询结果行已经过期，请重新执行");
                 }
-                List<String> row = rows.get(rowChange.rowIndex());
+                List<String> row = new ArrayList<String>(rows.get(rowChange.rowIndex()));
+                rows.set(rowChange.rowIndex(), row);
                 for (QueryRunner.CellChange cell : rowChange.cells()) {
                     if (cell.columnIndex() < 0 || cell.columnIndex() >= row.size()) {
                         throw new RpcException("STALE_RESULT", "查询结果字段已经过期，请重新执行");
@@ -462,6 +466,7 @@ public final class EditorSessionRegistry implements AutoCloseable {
                     }
                 }
                 Map<Integer, List<List<String>>> rowsByResult = new HashMap<Integer, List<List<String>>>();
+                Map<Integer, Set<Integer>> changedRowsByResult = new HashMap<Integer, Set<Integer>>();
                 Map<String, String> originals = originalResultValues.get(executionId);
                 if (originals != null) for (Map.Entry<String, String> entry : originals.entrySet()) {
                     String[] parts = entry.getKey().split(":", 3);
@@ -476,6 +481,8 @@ public final class EditorSessionRegistry implements AutoCloseable {
                     }
                     if (rowIndex >= 0 && rowIndex < rows.size()
                             && columnIndex >= 0 && columnIndex < rows.get(rowIndex).size()) {
+                        Set<Integer> changed = changedRowsByResult.computeIfAbsent(resultIndex, ignored -> new HashSet<Integer>());
+                        if (changed.add(rowIndex)) rows.set(rowIndex, new ArrayList<String>(rows.get(rowIndex)));
                         rows.get(rowIndex).set(columnIndex, entry.getValue());
                     }
                 }
@@ -606,9 +613,7 @@ public final class EditorSessionRegistry implements AutoCloseable {
         }
 
         private static List<List<String>> mutableRows(List<List<String>> source) {
-            List<List<String>> result = new ArrayList<List<String>>(source.size());
-            for (List<String> row : source) result.add(new ArrayList<String>(row));
-            return result;
+            return new ArrayList<List<String>>(source);
         }
 
         private static StatementResult resultWithRows(StatementResult source, List<List<String>> rows) {

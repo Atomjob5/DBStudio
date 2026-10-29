@@ -2,6 +2,8 @@ package com.dbstudio.desktop.query;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.dbstudio.spi.DatabaseSession;
@@ -267,15 +269,26 @@ class QueryRunnerTest {
 
             List<Integer> streamedBatches = new ArrayList<Integer>();
             List<List<String>> streamedRows = new ArrayList<List<String>>();
+            List<String> identities = new ArrayList<String>(initial.rowIds());
+            identities.addAll(second.rowIds());
+            identities.addAll(last.rowIds());
             QueryRunner.StreamResult streamed = runner.streamRows(initial.sql(), 2, 2,
                     (rows, rowIds, rowLocators) -> {
                         streamedBatches.add(rows.size());
                         streamedRows.addAll(rows);
+                        identities.addAll(rowIds);
+                        for (List<String> locator : rowLocators) {
+                            assertSame(Collections.<String>emptyList(), locator);
+                        }
                     }, () -> { }).join();
             assertEquals(Arrays.asList(2, 1), streamedBatches);
             assertEquals(Arrays.asList(Arrays.asList("3"), Arrays.asList("4"), Arrays.asList("5")), streamedRows);
             assertEquals(3, streamed.rowsRead());
             assertFalse(streamed.cancelled());
+            assertEquals(identities.size(), new java.util.HashSet<String>(identities).size(),
+                    "initial, paged and streamed rows need distinct opaque identities");
+            assertTrue(identities.stream().allMatch(id -> !id.isEmpty() && id.length() < 16));
+            assertThrows(UnsupportedOperationException.class, () -> initial.rowLocators().get(0).add("bad"));
         }
     }
 

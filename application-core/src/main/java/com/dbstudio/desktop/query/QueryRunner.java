@@ -46,6 +46,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -68,6 +69,9 @@ public final class QueryRunner implements AutoCloseable {
     public static final int MAX_CLOB_MAX_CHARACTERS = 1_000_000;
     private static final int DEFAULT_BINARY_LOB_PREVIEW_BYTES = 10_000;
     private static final AtomicInteger THREAD_SEQUENCE = new AtomicInteger();
+    // Row identities are local to retained executions, not persistent database keys.
+    // A process-wide sequence also stays unique when paging acquires a different runner.
+    private static final AtomicLong ROW_SEQUENCE = new AtomicLong();
 
     private final DatabaseSession session;
     private final boolean ownsSession;
@@ -1476,11 +1480,12 @@ public final class QueryRunner implements AutoCloseable {
                         row.add(displayValue(resultSet.getObject(index), pageClobMaxCharacters));
                     }
                     fetchedRows.add(Collections.unmodifiableList(row));
-                    List<String> locator = new ArrayList<String>(prepared.hiddenColumnCount());
+                    List<String> locator = prepared.hiddenColumnCount() == 0 ? Collections.<String>emptyList()
+                            : new ArrayList<String>(prepared.hiddenColumnCount());
                     for (int index = visibleColumnCount + 1; index <= columnCount; index++) {
                         locator.add(displayValue(resultSet.getObject(index), pageClobMaxCharacters));
                     }
-                    fetchedLocators.add(Collections.unmodifiableList(locator));
+                    fetchedLocators.add(immutableRow(locator));
                 }
                 if (cancelRequested.get()) return PageResult.cancelledResult();
                 boolean hasMore = fetchedRows.size() > plan.requestedLimit();
@@ -1537,13 +1542,14 @@ public final class QueryRunner implements AutoCloseable {
                     for (int index = 1; index <= visibleColumnCount; index++) {
                         row.add(displayValue(resultSet.getObject(index), clobMaxCharacters));
                     }
-                    List<String> locator = new ArrayList<String>(prepared.hiddenColumnCount());
+                    List<String> locator = prepared.hiddenColumnCount() == 0 ? Collections.<String>emptyList()
+                            : new ArrayList<String>(prepared.hiddenColumnCount());
                     for (int index = visibleColumnCount + 1; index <= columnCount; index++) {
                         locator.add(displayValue(resultSet.getObject(index), clobMaxCharacters));
                     }
                     rows.add(Collections.unmodifiableList(row));
-                    rowIds.add(java.util.UUID.randomUUID().toString());
-                    locators.add(Collections.unmodifiableList(locator));
+                    rowIds.add(nextRowId());
+                    locators.add(immutableRow(locator));
                     rowCount++;
                     if (rows.size() == batchRows) {
                         listener.rows(Collections.unmodifiableList(new ArrayList<List<String>>(rows)),
@@ -1707,14 +1713,15 @@ public final class QueryRunner implements AutoCloseable {
             for (int index = 1; index <= visibleColumnCount; index++) {
                 row.add(displayValue(resultSet.getObject(index), resultClobMaxCharacters));
             }
-            List<String> locator = new ArrayList<String>(prepared.hiddenColumnCount());
+            List<String> locator = prepared.hiddenColumnCount() == 0 ? Collections.<String>emptyList()
+                    : new ArrayList<String>(prepared.hiddenColumnCount());
             for (int index = visibleColumnCount + 1; index <= columnCount; index++) {
                 locator.add(displayValue(resultSet.getObject(index), resultClobMaxCharacters));
             }
             List<String> immutableRow = Collections.unmodifiableList(row);
-            rows.add(immutableRow);
-            rowLocators.add(Collections.unmodifiableList(locator));
-            String rowId = java.util.UUID.randomUUID().toString();
+            rows.add(PackedStringRow.copyOf(immutableRow));
+            rowLocators.add(immutableRow(locator));
+            String rowId = nextRowId();
             rowIds.add(rowId);
             rowCount++;
             batch.add(immutableRow);
@@ -1735,8 +1742,13 @@ public final class QueryRunner implements AutoCloseable {
 
     private static List<List<String>> immutableRows(List<List<String>> rows) {
         List<List<String>> copied = new ArrayList<List<String>>(rows.size());
-        for (List<String> row : rows) copied.add(Collections.unmodifiableList(new ArrayList<String>(row)));
+        for (List<String> row : rows) copied.add(row.isEmpty() ? Collections.<String>emptyList()
+                : Collections.unmodifiableList(new ArrayList<String>(row)));
         return Collections.unmodifiableList(copied);
+    }
+
+    private static List<String> immutableRow(List<String> values) {
+        return values.isEmpty() ? Collections.<String>emptyList() : Collections.unmodifiableList(values);
     }
 
     public static final class PageResult {
@@ -1791,8 +1803,12 @@ public final class QueryRunner implements AutoCloseable {
 
     private static List<String> newRowIds(int size) {
         List<String> result = new ArrayList<String>(size);
-        for (int index = 0; index < size; index++) result.add(java.util.UUID.randomUUID().toString());
+        for (int index = 0; index < size; index++) result.add(nextRowId());
         return result;
+    }
+
+    private static String nextRowId() {
+        return "r" + Long.toUnsignedString(ROW_SEQUENCE.incrementAndGet(), 36);
     }
 
     private static List<List<String>> emptyLocators(int size) {

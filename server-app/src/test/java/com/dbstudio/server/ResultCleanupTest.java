@@ -27,6 +27,35 @@ import org.junit.jupiter.api.io.TempDir;
 class ResultCleanupTest {
     @TempDir Path directory;
 
+    @Test void editsAndRollsBackPackedRowsWithoutExpandingUnchangedRows() throws Exception {
+        try (Workspace workspace = workspace("packed-edits")) {
+            EditorSession editor = workspace.editors().create();
+            UUID id = UUID.randomUUID();
+            assertTrue(editor.beginExecution(id));
+            List<String> columns = new ArrayList<String>();
+            List<String> row = new ArrayList<String>();
+            for (int i = 0; i < 50; i++) { columns.add("C" + i); row.add(String.join("", Collections.nCopies(64, "x"))); }
+            StatementResult result = new StatementResult("select wide", StatementType.QUERY, columns,
+                    Arrays.asList(row, row), -1, false, Duration.ZERO, null);
+            Method complete = EditorSession.class.getDeclaredMethod("completeExecution", UUID.class, QueryExecution.class);
+            complete.setAccessible(true);
+            complete.invoke(editor, id, new QueryExecution(Collections.singletonList(result), Duration.ZERO, false));
+            List<String> unchanged = result.rows().get(1);
+            assertInstanceOf(com.dbstudio.desktop.query.PackedStringRow.class, unchanged);
+            editor.recordResultChanges(id, 0, Collections.singletonList(new QueryRunner.RowChange(0,
+                    Arrays.asList(new QueryRunner.CellChange(2, "edited"), new QueryRunner.CellChange(3, null)))));
+            StatementResult changed = editor.execution(id).results().get(0);
+            assertSame(unchanged, changed.rows().get(1));
+            assertEquals("edited", changed.rows().get(0).get(2));
+            assertNull(changed.rows().get(0).get(3));
+            assertEquals(row, result.rows().get(0));
+            editor.rollbackResultChanges();
+            StatementResult restored = editor.execution(id).results().get(0);
+            assertEquals(row, restored.rows().get(0));
+            assertSame(unchanged, restored.rows().get(1));
+        }
+    }
+
     private Workspace workspace(String id) {
         return new Workspace(id, 1000, 100, false, new ObjectMapper(), directory.resolve(id),
                 new EditorConnectionLimiter());

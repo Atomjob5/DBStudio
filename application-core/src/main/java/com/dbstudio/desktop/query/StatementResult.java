@@ -114,7 +114,7 @@ public final class StatementResult {
         if (source instanceof ChunkedList) return source;
         ChunkedList.Builder<List<String>> builder = new ChunkedList.Builder<List<String>>();
         for (List<String> row : source) {
-            builder.add(Collections.unmodifiableList(new ArrayList<String>(row)));
+            builder.add(PackedStringRow.copyOf(row));
         }
         return builder.build();
     }
@@ -125,7 +125,8 @@ public final class StatementResult {
         for (int index = 0; index < size; index++) {
             List<String> values = source != null && index < source.size()
                     ? source.get(index) : Collections.<String>emptyList();
-            builder.add(Collections.unmodifiableList(new ArrayList<String>(values)));
+            builder.add(values.isEmpty() ? Collections.<String>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<String>(values)));
         }
         return builder.build();
     }
