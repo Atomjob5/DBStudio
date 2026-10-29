@@ -825,6 +825,14 @@ const displayRows = computed(() => {
     columns: columnOptions.value.map((column) => [column.index, column.label, column.jdbcType]) });
   const cached = displayRowsCache;
   if (cached?.config === config && cached.rows === rows) return cached.value;
+  const identityOrder = !sort && !filters.length && !pinnedIds.size;
+  if (identityOrder) {
+    const value = visibleRows(rows, columnOptions.value, undefined, []);
+    const index = cached?.index ?? new ResultViewIndex(value, true);
+    index.update(value, false, true);
+    displayRowsCache = { rows, count: rows.length, config, value, index };
+    return value;
+  }
   if (!pinnedIds.size && cached?.config === config && rows.length > cached.count) {
     const appended = Array.from({ length: rows.length - cached.count }, (_, index) => rows[cached.count + index]);
     const value = appendVisibleRows(cached.value, appended, cached.count, columnOptions.value, sort, filters);

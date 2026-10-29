@@ -4,6 +4,8 @@
  * array proxy keeps the existing component API (`rows[index]`, `map`, spread,
  * and `length`) while avoiding materialising every row on each append.
  */
+import { compactStringRow } from "./packedStringRow";
+
 export const RESULT_ROW_CHUNK_SIZE = 1024;
 
 type Chunk<T> = ReadonlyArray<T>;
@@ -13,7 +15,7 @@ const views = new WeakMap<object, Array<unknown>>();
 
 function immutableValue<T>(value: T): T {
   if (!Array.isArray(value)) return value;
-  return Object.freeze([...value]) as T;
+  return (compactStringRow(value) ?? Object.freeze([...value])) as T;
 }
 
 function indexProperty(property: PropertyKey): number | undefined {
@@ -178,4 +180,40 @@ export function viewFor<T>(snapshot: ResultRowsSnapshot<T>): Array<T> {
 
 export function rowsView<T>(values: Iterable<T>): Array<T> {
   return viewFor(ResultRowsSnapshot.from(values));
+}
+
+/** A bounded viewport cache over an immutable source; never materializes the full projection. */
+export function projectedRows<T, U>(source: Array<T>, project: (value: T, index: number) => U): Array<U> {
+  const cached = new Map<number, U>();
+  const read = (index: number): U | undefined => {
+    if (index >= source.length) return undefined;
+    if (cached.has(index)) return cached.get(index);
+    const value = project(source[index], index);
+    if (cached.size >= 256) cached.delete(cached.keys().next().value!);
+    cached.set(index, value);
+    return value;
+  };
+  return new Proxy<U[]>([], {
+    get: (target, property, receiver) => {
+      if (property === "length") return source.length;
+      if (property === "toJSON") return () => Array.from({ length: source.length }, (_, i) => read(i));
+      const index = indexProperty(property);
+      return index === undefined ? Reflect.get(target, property, receiver) : read(index);
+    },
+    has: (target, property) => {
+      const index = indexProperty(property);
+      return index === undefined ? Reflect.has(target, property) : index < source.length;
+    },
+    ownKeys: () => source.length > 4096 ? ["length"]
+      : ["length", ...Array.from({ length: source.length }, (_, i) => String(i))],
+    getOwnPropertyDescriptor: (target, property) => {
+      const index = indexProperty(property);
+      return index === undefined ? Reflect.getOwnPropertyDescriptor(target, property)
+        : index < source.length ? { value: read(index), enumerable: true, configurable: true, writable: false }
+          : undefined;
+    },
+    set: () => false,
+    defineProperty: () => false,
+    deleteProperty: () => false
+  });
 }

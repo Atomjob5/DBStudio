@@ -14,6 +14,25 @@ function measuredRows(sources: number[]) {
 }
 
 describe("display row positions", () => {
+  it("maps the natural order without reading rows, including after append and order changes", () => {
+    const first = measuredRows(Array.from({ length: 120000 }, (_, i) => i));
+    const index = new ResultViewIndex(first.rows, true);
+    expect(index.position(119999)).toBe(119999);
+    expect(index.position(-1)).toBeUndefined();
+    expect(index.position(120000)).toBeUndefined();
+    expect(index.position(0.5)).toBeUndefined();
+    expect(first.reads()).toBe(0);
+    const next = measuredRows(Array.from({ length: 120100 }, (_, i) => i));
+    index.update(next.rows, true, true);
+    expect(index.position(120099)).toBe(120099);
+    expect(next.reads()).toBe(0);
+    index.update([{ sourceIndex: 7, cells: [] }, { sourceIndex: 2, cells: [] }], false);
+    expect(index.position(2)).toBe(1);
+    index.update(first.rows, false, true);
+    expect(index.position(2)).toBe(2);
+    expect(first.reads()).toBe(0);
+  });
+
   it("does not scan unselected results, then indexes once and reads only appended rows", () => {
     const first = measuredRows(Array.from({ length: 120000 }, (_, i) => i));
     const index = new ResultViewIndex(first.rows);

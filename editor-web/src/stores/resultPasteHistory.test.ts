@@ -1,11 +1,22 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useResultEditStore, MAX_EDIT_HISTORY, MAX_EDIT_HISTORY_BYTES } from "./resultEdits";
+import { compactStringRow } from "../packedStringRow";
 const id = ["e", "x", 0] as const;
 const cell = (rowIndex: number, currentValue: string | null, value: string | null) =>
   ({ rowIndex, rowId: `r${rowIndex}`, columnIndex: 1, currentValue, value });
 beforeEach(() => setActivePinia(createPinia()));
 describe("result paste history", () => {
+  it("preserves packed Unicode, lone surrogates and NULL when undoing sparse edits", () => {
+    const store = useResultEditStore();
+    ["中文🚀".repeat(16), "\ud800".repeat(64), null].forEach((value, i) => {
+      const input = Array(50).fill(value) as Array<string | null>;
+      const row = compactStringRow(input) ?? input;
+      store.stage("e", `packed-${i}`, 0, 2, 4, row[4], "changed", "row2");
+      expect(store.session("e", `packed-${i}`, 0)?.cells[0].originalValue).toBe(value);
+      expect(store.undo("e", `packed-${i}`, 0)).toMatchObject({ kind: "batch", cells: [{ value }] });
+    });
+  });
   it("undoes a batch together and preserves earlier drafts after intervening cell edits", () => {
     const store = useResultEditStore();
     store.stage(...id, 0, 1, "original", "draft", "r0");

@@ -103,6 +103,12 @@ export const useResultEditStore = defineStore("result-edits", () => {
   const cleanupQueue = ref<TokenCleanup[]>([]);
   const historyTruncated = ref(0);
   const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  // A slice of packed cell text can retain its entire row. Persistent edits must
+  // own their short values; large fields use the original, unpacked representation.
+  const retainText = (value: string | null): string | null => value === null || value.length > 4096
+    ? value : clone(value);
+  const retainMutation = (value: ResultMutationValue): ResultMutationValue => value.kind === "text"
+    ? { kind: "text", value: retainText(value.value)! } : { ...value };
   const cellKey = (value: ResultCellEdit) => `${value.rowId ?? `row:${value.rowIndex}`}:${value.columnIndex}`;
   function state(current: ResultEditSession): EditState {
     return clone({ cells: current.cells, inserts: current.inserts, deletes: current.deletes });
@@ -151,7 +157,8 @@ export const useResultEditStore = defineStore("result-edits", () => {
     if (!cells.size && !inserts.size && !deletes.size) return;
     const reduce = (value: EditState): EditState => ({ cells: value.cells.filter((item) => cells.has(cellKey(item))),
       inserts: value.inserts.filter((item) => inserts.has(item.rowId)), deletes: value.deletes.filter((item) => deletes.has(item.rowId)) });
-    const entry: HistoryEntry = { before: reduce(before), after: reduce(after), values, deletedRow, bytes: 0 };
+    const entry: HistoryEntry = { before: reduce(before), after: reduce(after),
+      values: values.map(item => ({ ...item, value: retainText(item.value) })), deletedRow, bytes: 0 };
     entry.bytes = new TextEncoder().encode(JSON.stringify(entry)).length;
     const id = key(current.editorId, current.executionId, current.resultIndex);
     const history = histories.value[id] ?? (histories.value[id] = []);
@@ -199,7 +206,7 @@ export const useResultEditStore = defineStore("result-edits", () => {
     const inserted = rowId ? lookup ? lookup.inserts.get(rowId)
       : current.inserts.find((item) => item.rowId === rowId && item.status === "draft") : undefined;
     if (inserted) {
-      const next: ResultMutationValue = value === null ? { kind: "null" } : { kind: "text", value };
+      const next: ResultMutationValue = value === null ? { kind: "null" } : { kind: "text", value: retainText(value)! };
       const existing = lookup ? lookup.values.get(inserted.rowId)?.get(columnIndex)
         : inserted.values.find(item => item.columnIndex === columnIndex);
       if (existing) existing.value = next;
@@ -214,12 +221,13 @@ export const useResultEditStore = defineStore("result-edits", () => {
     let cell = lookup ? lookup.cells.get(identity) : current.cells.find((item) => (rowId ? item.rowId === rowId : item.rowIndex === rowIndex)
       && item.columnIndex === columnIndex);
     if (!cell) {
-      cell = { rowId, rowIndex, columnIndex, originalValue: currentValue,
-        confirmedValue: currentValue, draftValue: value, sequence: current.nextSequence++ };
+      const original = retainText(currentValue);
+      cell = { rowId, rowIndex, columnIndex, originalValue: original,
+        confirmedValue: original, draftValue: retainText(value), sequence: current.nextSequence++ };
       current.cells.push(cell);
       lookup?.cells.set(identity, cell);
     } else {
-      cell.draftValue = value;
+      cell.draftValue = retainText(value);
       cell.draftMutation = undefined;
       cell.error = undefined;
       cell.sequence = current.nextSequence++;
@@ -237,9 +245,9 @@ export const useResultEditStore = defineStore("result-edits", () => {
     const inserted = rowId ? lookup ? lookup.inserts.get(rowId) : current.inserts.find(item => item.rowId === rowId && item.status === "draft") : undefined;
     if (inserted) {
       const existing = lookup ? lookup.values.get(inserted.rowId)?.get(columnIndex) : inserted.values.find(item => item.columnIndex === columnIndex);
-      if (existing) existing.value = value;
+      if (existing) existing.value = retainMutation(value);
       else {
-        const item = { columnIndex, value }; inserted.values.push(item);
+        const item = { columnIndex, value: retainMutation(value) }; inserted.values.push(item);
         lookup?.values.get(inserted.rowId)?.set(columnIndex, item);
       }
       inserted.sequence = current.nextSequence++;
@@ -249,12 +257,13 @@ export const useResultEditStore = defineStore("result-edits", () => {
     let cell = lookup ? lookup.cells.get(identity) : current.cells.find(item => (rowId ? item.rowId === rowId : item.rowIndex === rowIndex)
       && item.columnIndex === columnIndex);
     if (!cell) {
-      cell = { rowId, rowIndex, columnIndex, originalValue: currentValue,
-        confirmedValue: currentValue, draftValue: currentValue, sequence: current.nextSequence++ };
+      const original = retainText(currentValue);
+      cell = { rowId, rowIndex, columnIndex, originalValue: original,
+        confirmedValue: original, draftValue: original, sequence: current.nextSequence++ };
       current.cells.push(cell);
       lookup?.cells.set(identity, cell);
     }
-    cell.draftMutation = value;
+    cell.draftMutation = retainMutation(value);
     cell.error = undefined;
     cell.sequence = current.nextSequence++;
   }
@@ -271,7 +280,7 @@ export const useResultEditStore = defineStore("result-edits", () => {
       status: "draft", sequence: current.nextSequence++,
       values: (options.values ?? editableColumnIndices.map((columnIndex) => ({
         columnIndex, value: { kind: "default" } as ResultMutationValue
-      }))).map((item) => ({ columnIndex: item.columnIndex, value: { ...item.value } }))
+      }))).map((item) => ({ columnIndex: item.columnIndex, value: retainMutation(item.value) }))
     };
     current.inserts.push(inserted);
     return inserted;

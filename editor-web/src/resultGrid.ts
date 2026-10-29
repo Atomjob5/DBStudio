@@ -1,7 +1,7 @@
 import { escapeDelimitedValue } from "./resultCopy";
 import type { QueryColumn, QueryMutationKey, QueryMutationTarget } from "./types";
 import { separatorCharacter, type CopySeparator } from "./resultCopy";
-import { ResultRowsSnapshot, snapshotFor, viewFor } from "./resultRows";
+import { projectedRows, ResultRowsSnapshot, snapshotFor, viewFor } from "./resultRows";
 
 export type SortDirection = "asc" | "desc";
 export type FilterOperator = "contains" | "not-contains" | "eq" | "neq" | "starts" | "ends"
@@ -54,6 +54,7 @@ export function filterCategory(column?: QueryColumn): FilterCategory {
 
 export function visibleRows(rows: Array<Array<string | null>>, columns: QueryColumn[],
                             sort: ResultSort | undefined, filters: ResultFilter[]): ViewRow[] {
+  if (!sort && !filters.length) return projectedRows(rows, (cells, sourceIndex) => ({ sourceIndex, cells }));
   const indexed = rows.map((cells, sourceIndex) => ({ sourceIndex, cells }));
   const filterKeys = filters.map((filter) => prepareValue(filter.value, columns[filter.columnIndex]));
   const filtered = filters.length ? indexed.filter((row) => filters.every((filter, filterIndex) =>
