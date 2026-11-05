@@ -54,6 +54,16 @@ public class AppConfiguration {
     }
     @Bean public SettingsRepository settings(AppDatabase database) { return new SettingsRepository(database); }
     @Bean public WorkspaceRepository workspaces(AppDatabase database) { return new WorkspaceRepository(database); }
+    @Bean public com.dbstudio.desktop.files.FileWorkspaceRepository fileWorkspaces(AppDatabase database, ObjectMapper mapper) {
+        return new com.dbstudio.desktop.files.FileWorkspaceRepository(database, mapper);
+    }
+    @Bean(destroyMethod = "close") public com.dbstudio.desktop.files.FileWorkspaceService fileWorkspaceService(
+            com.dbstudio.desktop.files.FileWorkspaceRepository repository) {
+        return new com.dbstudio.desktop.files.FileWorkspaceService(repository, new com.dbstudio.desktop.files.SystemTrash());
+    }
+    @Bean public com.dbstudio.desktop.files.DirectoryBrowserService directoryBrowser() {
+        return new com.dbstudio.desktop.files.DirectoryBrowserService();
+    }
     @Bean public SecretStore secretStore() { return new SystemSecretStore(); }
     @Bean public CsvService csvService() { return new CsvService(); }
     @Bean public ResultExportService resultExportService(CsvService csv) {

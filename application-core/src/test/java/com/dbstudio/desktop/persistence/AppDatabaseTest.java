@@ -43,12 +43,12 @@ class AppDatabaseTest {
     }
 
     @Test
-    void createsVersionFiveWorkspaceSchemaAndKeepsRecentFileTableForMigrationCompatibility() throws Exception {
+    void createsVersionSixWorkspaceSchemaAndKeepsRecentFileTableForMigrationCompatibility() throws Exception {
         try (AppDatabase database = new AppDatabase(directory)) {
             try (Statement statement = database.connection().createStatement();
                  ResultSet result = statement.executeQuery("SELECT MAX(version) FROM schema_version")) {
                 assertTrue(result.next());
-                assertEquals(5, result.getInt(1));
+                assertEquals(6, result.getInt(1));
             }
             try (Statement statement = database.connection().createStatement();
                  ResultSet result = statement.executeQuery(
@@ -65,7 +65,7 @@ class AppDatabaseTest {
                 assertEquals("默认环境", result.getString(2));
             }
             for (String table : new String[] { "workspace_catalog", "workspace_editor_checkpoint",
-                    "workspace_editor_recovery", "application_run" }) {
+                    "workspace_editor_recovery", "application_run", "workspace_file_record" }) {
                 try (Statement statement = database.connection().createStatement();
                      ResultSet result = statement.executeQuery(
                              "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='" + table + "'")) {

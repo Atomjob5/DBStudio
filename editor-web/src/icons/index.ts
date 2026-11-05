@@ -95,3 +95,7 @@ export const StatusSuccessIcon = /* @__PURE__ */ createIcon("StatusSuccessIcon",
 export const StatusWarningIcon = /* @__PURE__ */ createIcon("StatusWarningIcon", [path("M12 3 22 21H2ZM12 9v5M12 17v1")]);
 export const StatusErrorIcon = /* @__PURE__ */ createIcon("StatusErrorIcon", [path("M8 2h8l6 6v8l-6 6H8l-6-6V8ZM9 9l6 6M15 9l-6 6")]);
 export const StatusInfoIcon = /* @__PURE__ */ createIcon("StatusInfoIcon", [circle(12, 12, 9), path("M12 11v6M12 7v1")]);
+export const FolderIcon = /* @__PURE__ */ createIcon("FolderIcon", [path("M3 5h6l2 2h10v13H3Z")]);
+export const FileIcon = /* @__PURE__ */ createIcon("FileIcon", [...document, path("M8 12h8M8 16h8")]);
+
+export const FolderOpenIcon = /* @__PURE__ */ createIcon("FolderOpenIcon", [path("M3 18V5h6l2 2h10v4M3 20l4-9h15l-4 9Z")]);

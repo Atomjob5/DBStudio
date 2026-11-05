@@ -142,18 +142,22 @@
           :class="{ active: activeTool === 'objects' && panelVisible }" :aria-pressed="activeTool === 'objects' && panelVisible" @click="selectTool('objects')" /></IconTooltip>
         <IconTooltip :content="actionTooltip('连接管理', 'workspace.connections')" placement="right"><el-button text :icon="ConnectionManagerIcon" aria-label="连接管理"
           :class="{ active: activeTool === 'connections' && panelVisible }" :aria-pressed="activeTool === 'connections' && panelVisible" @click="selectTool('connections')" /></IconTooltip>
+        <IconTooltip content="文件管理" placement="right"><el-button text :icon="FolderIcon" aria-label="文件管理"
+          :class="{ active: activeTool === 'files' && panelVisible }" :aria-pressed="activeTool === 'files' && panelVisible" @click="selectTool('files')" /></IconTooltip>
       </nav>
       <el-splitter class="workbench" lazy>
-        <el-splitter-panel v-if="panelOpen" v-model:size="leftWidth" :min="210" :max="420" collapsible>
-          <ObjectExplorer v-if="activeTool === 'objects' && activeConnected && editors.active?.connection" ref="objectExplorer"
+        <el-splitter-panel v-model:size="sidebarSize" :min="panelOpen ? 210 : 0" :max="420" collapsible>
+          <ObjectExplorer v-if="panelOpen && activeTool === 'objects' && activeConnected && editors.active?.connection" ref="objectExplorer"
                           :editor-id="editors.active.id" :tree-cache-key="activeObjectTreeKey"
                           :connection-name="editors.active.connection.name" :completion-loading="activeCompletionLoading"
                           @open="openObject" @definition="openDefinition" @refresh="refreshCompletionFromObjectExplorer" />
-          <el-empty v-else-if="activeTool === 'objects'" class="workspace-empty" description="当前编辑标签尚未选择数据库链接">
+          <el-empty v-else-if="panelOpen && activeTool === 'objects'" class="workspace-empty" description="当前编辑标签尚未选择数据库链接">
             <template #image><el-icon><Coin /></el-icon></template>
             <el-button type="primary" round @click="openConnectionManager">打开连接管理</el-button>
           </el-empty>
-          <ConnectionManagerPanel v-else :providers="connections.providers" :systems="connections.systems" :environments="connections.environments"
+          <FileManagerPanel v-if="filesPanelMounted" v-show="activeTool === 'files' && panelVisible" :key="fileStore.generation" :active="activeTool === 'files' && panelVisible" :rpc="rpc" :before-delete="fileEditors.beforeDelete" :before-directory-change="closeFileWorkspaceEditors"
+                            @open="openManagedFile" @save-as="saveManagedFileAs" @deleted="fileEditors.deleted" @task="fileEditors.taskStarted" @refreshed="fileEditors.checkActive" />
+          <ConnectionManagerPanel v-if="panelOpen && activeTool === 'connections'" :providers="connections.providers" :systems="connections.systems" :environments="connections.environments"
                                   :profiles="connections.profiles" @changed="refreshConnectionCatalog"
                                   @create-profile="openCreateProfile" @edit-profile="openEditProfile" />
         </el-splitter-panel>
@@ -161,7 +165,10 @@
           <div ref="resultContentPanel" class="result-content-panel">
             <el-splitter class="result-content-splitter" layout="vertical" lazy>
               <el-splitter-panel v-model:size="editorHeight" :min="220">
-                <section class="editor-area fill">
+                <section class="editor-area fill" :class="{ 'editor-file-drop-active': editorFileDrop.label.value }"
+                  @dragenter.capture="editorFileDrop.dragOver" @dragover.capture="editorFileDrop.dragOver"
+                  @dragleave="editorFileDrop.leave" @drop.capture="editorFileDrop.drop">
+                  <div v-if="editorFileDrop.label.value" class="editor-file-drop-hint" role="status">{{ editorFileDrop.label.value }}</div>
                   <el-tabs v-if="editors.tabs.length" v-model="editors.activeId" closable class="editor-tabs"
                            @tab-remove="(name) => closeTab(String(name))">
                     <el-tab-pane v-for="tab in editors.tabs" :key="tab.id" :name="tab.id">
@@ -177,12 +184,14 @@
                                 @drop="dropEditorTab($event, tab.id)"
                                 @dragend="endEditorTabDrag"
                                      @command="(command) => handleEditorTabCommand(String(command), tab.id)">
-                          <span class="editor-tab-label">
+                          <span class="editor-tab-label" :title="tab.fileReference?.identity || tab.filePath">
                             <i v-if="editorTabIndicator(tab)" class="dirty-dot"
                                :class="`editor-tab-status-${editorTabIndicator(tab)}`"
                                :aria-label="editorTabIndicatorLabel(tab)"
                                :title="editorTabIndicatorLabel(tab)" />
                             <span class="editor-tab-title">{{ tab.title }}</span>
+                            <span v-if="tab.fileMissing" class="file-tab-warning" title="源文件已删除，可另存为">已删除</span>
+                            <span v-else-if="tab.fileConflict" class="file-tab-warning" title="磁盘版本与编辑内容冲突">冲突</span>
                           </span>
                           <template #dropdown>
                             <el-dropdown-menu>
@@ -339,12 +348,13 @@
                           @confirm="completeSchemaSelection" @cancel="cancelSchemaSelection" />
   <CsvImportDialog v-model="csvDialog" :editor-id="editors.active?.id" />
   <ReleaseNotesDialog v-model="releaseNotesVisible" :releases="pendingReleaseNotes" @dismiss="dismissReleaseNotes" />
+  <FileEditorDialogs ref="fileEditorDialogs" :roots="fileStore.roots" />
 </template>
 
 <script setup lang="ts">
 import {
   BlockCommentIcon, ChevronDownIcon, ClearIcon, CloseIcon, CommitTransactionIcon, CompactSqlIcon,
-  ConnectionManagerIcon, DatabaseObjectsIcon, ExecuteSqlIcon, ExitAppIcon, FormatSqlIcon, ImportDataIcon,
+  FolderIcon, ConnectionManagerIcon, DatabaseObjectsIcon, ExecuteSqlIcon, ExitAppIcon, FormatSqlIcon, ImportDataIcon,
   LineCommentIcon, MoonIcon, MoreIcon, NewQueryIcon, OpenSqlIcon, QueryHistoryIcon,
   RollbackTransactionIcon, SaveSqlIcon, SettingsIcon, SqlInIcon, SqlLowercaseIcon, SqlUppercaseIcon,
   StopExecutionIcon, SunIcon, TaskManagerIcon
@@ -356,6 +366,12 @@ import type { CascaderProps } from "element-plus";
 import { Coin, Document } from "@element-plus/icons-vue";
 import { rpc } from "./bridge/rpc";
 import ConnectionDialog from "./components/ConnectionDialog.vue";
+import FileManagerPanel from "./components/FileManagerPanel.vue";
+import FileEditorDialogs from "./components/FileEditorDialogs.vue";
+import { useEditorFileDrop } from "./files/useEditorFileDrop";
+import { useFileEditors } from "./files/useFileEditors";
+import { parseFileReference, type FileEntry } from "./files/workspaceFiles";
+import { useFileStore } from "./stores/files";
 import ConnectionManagerPanel from "./components/ConnectionManagerPanel.vue";
 import CompletionSchemaDialog from "./components/CompletionSchemaDialog.vue";
 import CsvImportDialog from "./components/CsvImportDialog.vue";
@@ -423,8 +439,14 @@ const appearanceDrawer = ref(false); const appearanceSaving = ref(false);
 const shortcutDrawer = ref(false); const shortcutSaving = ref(false); const csvDialog = ref(false);
 const completionSnippetDrawer = ref(false); const completionSnippetSaving = ref(false);
 const editorTabMenuBusy = ref(false);
-const leftWidth = ref(248); const lastLeftWidth = ref(248); const editorHeight = ref("62%");
-const activeTool = ref<"objects" | "connections">("connections"); const panelOpen = ref(true);
+const leftWidth = ref<string | number>(248); const lastLeftWidth = ref(248); const editorHeight = ref("62%");
+const activeTool = ref<"objects" | "connections" | "files">("connections"); const panelOpen = ref(true);
+const filesPanelMounted = ref(false);
+watch(activeTool, tool => { if (tool === 'files') filesPanelMounted.value = true; });
+const sidebarSize = computed({
+  get: () => panelOpen.value ? leftWidth.value : 0,
+  set: (value: string | number) => { if (panelOpen.value) leftWidth.value = value; },
+});
 const editingProfile = ref<SavedProfile>(); const profileEnvironmentId = ref("");
 const connectionCascader = ref();
 const connectionCascaderOpen = ref(false);
@@ -1085,6 +1107,22 @@ watch(resultContentPanel, async () => {
   observeResultContentPanel();
 }, { flush: "post" });
 
+const fileStore = useFileStore();
+const fileEditorDialogs = ref<InstanceType<typeof FileEditorDialogs>>();
+const fileEditors = useFileEditors({ rpc, dialogs: fileEditorDialogs, getContent: editorContent,
+  setContent: (tab, content) => { monacoEditor.value?.setValue(content, tab.id); editors.patch(tab.id, { content }); },
+  newEditor: (content, path, title) => newEditor(content, path, title),
+  persist: persistDraftById, report: reportError,
+});
+const editorFileDrop = useEditorFileDrop(rpc, node => openManagedFile(node));
+async function openManagedFile(node: FileEntry): Promise<void> {
+  try { await fileEditors.open(node); } catch (error) { reportError(error); }
+}
+async function saveManagedFileAs(node: FileEntry): Promise<void> {
+  try { const tab = await fileEditors.open(node); if (tab) await fileEditors.save(tab, true); }
+  catch (error) { reportError(error); }
+}
+
 onMounted(async () => {
   window.addEventListener("keydown", handleShortcut, true);
   if (typeof ResizeObserver !== "undefined") {
@@ -1708,7 +1746,7 @@ async function bootstrapWorkspace(recovered: RecoveredEditor[]): Promise<void> {
     pendingLoadAll.clear();
     monacoEditor.value?.clearResultHighlight?.();
     for (const value of [...recovered].sort((left, right) => left.sortOrder - right.sortOrder)) {
-      editors.add({ id: value.id, title: value.title, content: value.content, filePath: value.filePath,
+      editors.add({ id: value.id, title: value.title, content: value.content, filePath: value.filePath, fileReference: parseFileReference(value.fileReference),
         dirty: value.dirty, transactionDirty: value.transactionState === "active" || value.transactionState === "disconnected-protected",
         transactionState: value.transactionState, busy: false, executionPhase: "idle",
         transactionOperation: "idle", connection: value.connection,
@@ -1718,7 +1756,8 @@ async function bootstrapWorkspace(recovered: RecoveredEditor[]): Promise<void> {
     if (active) editors.activeId = active.id;
     if (!editors.tabs.length) await newEditor();
     else if (editors.active?.connection) void ensureCompletionForEditor(editors.active);
-    activeTool.value = editors.active?.connection ? "objects" : "connections";
+    await fileEditors.initialize();
+    activeTool.value = fileStore.roots.length ? "files" : editors.active?.connection ? "objects" : "connections";
     app.status = recovered.length ? `已打开 ${currentWorkspace.value?.name ?? "工作空间"} · 已恢复编辑器内容` : `已打开 ${currentWorkspace.value?.name ?? "工作空间"}`;
   } finally { app.loading = false; }
 }
@@ -1794,7 +1833,7 @@ async function persistDraftById(editorId: string, immediate: boolean, keepalive 
   if (immediate) editors.patch(editorId, { content: sqlText });
   const payload = { title: tab.title, sqlText,
     sortOrder: editors.tabs.findIndex((item) => item.id === editorId), fileName: tab.filePath,
-    filePath: tab.filePath, profileId: tab.connection?.id, dirty: tab.dirty, active: editors.activeId === editorId
+    filePath: tab.filePath, fileReference: tab.fileReference ? JSON.stringify(tab.fileReference) : undefined, profileId: tab.connection?.id, dirty: tab.dirty, active: editors.activeId === editorId
   };
   const saveCurrent = async (): Promise<boolean> => {
     if (!workspaceOpened.value || draftWorkspaceEpoch !== workspaceEpoch
@@ -2438,7 +2477,7 @@ async function loadResultRows(resultIndex: number, initialOffset: number, all: b
   }
 }
 
-function selectTool(tool: "objects" | "connections"): void {
+function selectTool(tool: "objects" | "connections" | "files"): void {
   if (activeTool.value === tool && panelVisible.value) {
     panelOpen.value = false;
     return;
@@ -2446,7 +2485,7 @@ function selectTool(tool: "objects" | "connections"): void {
   expandTool(tool);
 }
 function openConnectionManager(): void { expandTool("connections"); }
-function expandTool(tool: "objects" | "connections"): void {
+function expandTool(tool: "objects" | "connections" | "files"): void {
   activeTool.value = tool;
   const wasUnmounted = !panelOpen.value;
   panelOpen.value = true;
@@ -2738,6 +2777,7 @@ function runShortcutAction(actionId: ShortcutActionId): void {
   if (actionId === "workspace.objects") { selectTool("objects"); return; }
   if (actionId === "workspace.connections") { selectTool("connections"); return; }
   if (actionId === "workspace.refreshObjects") {
+    if (activeTool.value === "files" && panelVisible.value) { void fileStore.refresh(rpc).then(() => fileEditors.checkActive()).catch(reportError); return; }
     if (activeTool.value === "objects" && panelVisible.value) objectExplorer.value?.refresh();
     return;
   }
@@ -2822,6 +2862,7 @@ async function openRecent(name: string): Promise<void> {
 }
 async function saveActive(saveAs: boolean): Promise<boolean> {
   const tab = editors.active; if (!tab) return false;
+  if (tab.fileReference) return fileEditors.save(tab, saveAs);
   const file = await saveSqlFile(monacoEditor.value?.getValue(tab.id) ?? tab.content, tab.title, tab.fileHandle, saveAs);
   if (!file) return false;
   const sameFile = !saveAs && tab.fileHandle !== undefined && file.handle === tab.fileHandle;
@@ -2927,6 +2968,13 @@ async function closeTab(id: string): Promise<boolean> {
 }
 
 type EditorTabMenuCommand = "close" | "close-others" | "close-all" | "duplicate" | "rename";
+
+async function closeFileWorkspaceEditors(rootId: string): Promise<boolean> {
+  const ids = editors.tabs.filter(tab => tab.fileReference?.rootId === rootId).map(tab => tab.id);
+  // Drain scheduled/in-flight drafts before closing so a late draft cannot recreate a closed file reference.
+  for (const id of ids) if (!await persistDraftById(id, true)) return false;
+  return closeEditorTabs(ids);
+}
 
 async function closeEditorTabs(ids: string[]): Promise<boolean> {
   for (const id of ids) {
@@ -3715,6 +3763,7 @@ function message(error: unknown): string { return error instanceof Error ? error
 }
 .toolbar-spacer { flex: 1; }
 .workspace { display: flex; gap: 6px; padding: 8px 8px 6px 0; min-height: 0; overflow: hidden; }
+.file-tab-warning { font-size:10px; color:var(--el-color-warning); margin-left:5px; }
 .activity-bar { width: 40px; flex:none; display:flex; flex-direction:column; align-items:center; gap:4px; padding:5px 3px; border:1px solid var(--db-border); border-left:0; border-radius:0 11px 11px 0; background:var(--db-panel-soft); box-shadow:var(--db-shadow-sm); }
 .activity-bar :deep(.el-button) { position:relative; width:32px; height:32px; margin:0; padding:0; border-radius:8px; color:var(--db-text-secondary); }
 .activity-bar :deep(.el-button .el-icon) { width:22px; height:22px; font-size:22px; }
@@ -3743,7 +3792,9 @@ function message(error: unknown): string { return error instanceof Error ? error
   min-width: 0;
   min-height: 0;
 }
-.editor-area { display: flex; flex-direction: column; background: var(--db-editor-bg); }
+.editor-file-drop-active { outline:2px solid var(--db-accent); outline-offset:-3px; }
+.editor-file-drop-hint { position:absolute; inset:45px 16px auto; z-index:20; padding:10px; border-radius:8px; background:var(--db-accent-soft); color:var(--db-text); text-align:center; pointer-events:none; }
+.editor-area { position:relative; display: flex; flex-direction: column; background: var(--db-editor-bg); }
 .editor-tabs {
   flex: none;
   height: 36px;

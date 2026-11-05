@@ -127,7 +127,7 @@ public final class DbStudioApiController {
             "editor.executionWarningMinutes",
             "appearance.colorSchemes",
             "keyboard.shortcuts",
-            "layout.leftWidth", "layout.editorHeight");
+            "layout.leftWidth", "layout.editorHeight", "layout.fileRecentHeight", "files.sortField", "files.sortDirection");
     private static final Set<String> COMPLETION_SNIPPET_FIELDS = new LinkedHashSet<String>(Arrays.asList(
             "id", "trigger", "remarks", "sql"));
     private static final Set<String> SHORTCUT_ACTION_IDS = new LinkedHashSet<String>(Arrays.asList(
@@ -1746,6 +1746,16 @@ public final class DbStudioApiController {
         String key = ApiPayloads.required(body, "key");
         String value = ApiPayloads.text(body, "value");
         if (!SETTING_KEYS.contains(key)) throw new ApiException("INVALID_SETTING", "不支持的设置项");
+        if ("files.sortField".equals(key) && !Arrays.asList("name", "modifiedAt", "createdAt", "type").contains(value))
+            throw new ApiException("INVALID_SETTING", "文件排序字段无效");
+        if ("files.sortDirection".equals(key) && !Arrays.asList("asc", "desc").contains(value))
+            throw new ApiException("INVALID_SETTING", "文件排序方向无效");
+        if ("layout.fileRecentHeight".equals(key)) {
+            try {
+                double height=Double.parseDouble(value);
+                if (!Double.isFinite(height) || height<0 || height>10000) throw new NumberFormatException();
+            } catch (NumberFormatException invalid) { throw new ApiException("INVALID_SETTING", "最近打开高度无效"); }
+        }
         if ("performance.autoMemoryReclaimEnabled".equals(key) && !Arrays.asList("true", "false").contains(value))
             throw new ApiException("INVALID_SETTING", "自动内存回收开关无效");
         if ("performance.memoryReclaimThresholdRows".equals(key)) {
@@ -2913,6 +2923,9 @@ public final class DbStudioApiController {
                 result.put(key, stored);
             }
         }
+        if (!result.containsKey("files.sortField")) result.put("files.sortField", "name");
+        if (!result.containsKey("files.sortDirection")) result.put("files.sortDirection", "asc");
+        if (!result.containsKey("layout.fileRecentHeight")) result.put("layout.fileRecentHeight", "160");
         if (!result.containsKey("ui.theme")) result.put("ui.theme", "system");
         if (!result.containsKey("performance.autoMemoryReclaimEnabled")) result.put("performance.autoMemoryReclaimEnabled", "true");
         if (!result.containsKey("performance.memoryReclaimThresholdRows")) result.put("performance.memoryReclaimThresholdRows", "10000");

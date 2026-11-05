@@ -538,6 +538,8 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
       resultChangesDirty: false, message });
     return { dirty: false, resultChangesDirty: false, message };
   }
+  if (type === "files.roots" || type === "files.tasks" || type === "files.recent" || type === "files.list") return [];
+  if (type.startsWith("files.")) throw { code: "MOCK_FILES_UNAVAILABLE", message: "模拟模式不访问本机磁盘，请启动本地 Java 服务体验文件管理" };
   if (type === "query.cancel") return { cancelled: true };
   return {};
 };

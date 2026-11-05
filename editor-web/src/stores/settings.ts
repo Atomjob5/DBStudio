@@ -1,3 +1,4 @@
+import type { FileSortField, FileSortDirection } from "../files/fileTreePresentation";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import type { ColumnLayoutScope } from "../columnLayout";
@@ -16,6 +17,9 @@ import {
 } from "../shortcuts";
 
 export const useSettingsStore = defineStore("settings", () => {
+  const fileSortField = ref<FileSortField>("name");
+  const fileSortDirection = ref<FileSortDirection>("asc");
+  const fileRecentHeight = ref(160);
   const maxResultRows = ref(1000);
   const autoMemoryReclaimEnabled = ref(true);
   const memoryReclaimThresholdRows = ref(10_000);
@@ -57,6 +61,11 @@ export const useSettingsStore = defineStore("settings", () => {
   const colorSchemes = ref<ColorSchemeSettings>(cloneColorSchemes(parseColorSchemeSettings()));
 
   function initialize(settings: Record<string, string>, recent: string[]): void {
+    const field = settings["files.sortField"];
+    fileSortField.value = field === "modifiedAt" || field === "createdAt" || field === "type" ? field : "name";
+    fileSortDirection.value = settings["files.sortDirection"] === "desc" ? "desc" : "asc";
+    const height = Number(settings["layout.fileRecentHeight"] ?? 160);
+    fileRecentHeight.value = Number.isFinite(height) && height >= 0 && height <= 10000 ? height : 160;
     autoMemoryReclaimEnabled.value = settings["performance.autoMemoryReclaimEnabled"] !== "false";
     const reclaimThreshold = Number(settings["performance.memoryReclaimThresholdRows"] ?? "10000");
     memoryReclaimThresholdRows.value = Number.isInteger(reclaimThreshold) && reclaimThreshold >= 1
@@ -136,7 +145,7 @@ export const useSettingsStore = defineStore("settings", () => {
     completionSnippets.value = value.map((item) => ({ ...item }));
   }
 
-  return { maxResultRows, autoMemoryReclaimEnabled, memoryReclaimThresholdRows, autoRefreshIntervalSeconds, streamBatchRows, clobMaxCharacters, maxResultLobBytes, columnLayoutScope, copyHeaderOnDoubleClick, copySeparator,
+  return { fileSortField, fileSortDirection, fileRecentHeight, maxResultRows, autoMemoryReclaimEnabled, memoryReclaimThresholdRows, autoRefreshIntervalSeconds, streamBatchRows, clobMaxCharacters, maxResultLobBytes, columnLayoutScope, copyHeaderOnDoubleClick, copySeparator,
     headerSortingEnabled, headerFilteringEnabled, showColumnRemarksInHeader, zebraStripesEnabled,
     compareHighlightMode, compareScope, compareCaseSensitive, showSelectedColumnRemarks, columnJumpPanelPinned,
     scrollOptimizationBufferScreens,

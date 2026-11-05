@@ -100,7 +100,10 @@ class QueryHistoryRepositoryTest {
                 statement.execute("CREATE TABLE query_history(id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id TEXT, catalog_name TEXT, "
                         + "sql_text TEXT NOT NULL, executed_at TEXT NOT NULL, duration_ms INTEGER NOT NULL, status TEXT NOT NULL, "
                         + "row_count INTEGER NOT NULL DEFAULT 0, error_message TEXT)");
-                statement.execute("DELETE FROM schema_version WHERE version=5");
+                statement.execute("DELETE FROM schema_version WHERE version>=5");
+                statement.execute("DROP TABLE workspace_file_record");
+                statement.execute("ALTER TABLE workspace_editor_recovery DROP COLUMN file_reference");
+                statement.execute("ALTER TABLE workspace_editor_checkpoint DROP COLUMN file_reference");
             }
             try (PreparedStatement insert = database.connection().prepareStatement(
                     "INSERT INTO query_history(profile_id,sql_text,executed_at,duration_ms,status) VALUES (?, ?, ?, 2, 'SUCCESS')")) {

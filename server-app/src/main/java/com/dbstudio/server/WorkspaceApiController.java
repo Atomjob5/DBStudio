@@ -32,10 +32,12 @@ public final class WorkspaceApiController {
     private final WorkspaceRepository repository;
     private final ConnectionProfileRepository profiles;
     private final ApplicationRunLifecycle lifecycle;
+    private final com.dbstudio.desktop.files.FileWorkspaceService files;
 
     public WorkspaceApiController(WorkspaceRegistry registry, WorkspaceRepository repository,
-                                  ConnectionProfileRepository profiles, ApplicationRunLifecycle lifecycle) {
-        this.registry=registry; this.repository=repository; this.profiles=profiles; this.lifecycle=lifecycle;
+                                  ConnectionProfileRepository profiles, ApplicationRunLifecycle lifecycle,
+                                  com.dbstudio.desktop.files.FileWorkspaceService files) {
+        this.registry=registry; this.repository=repository; this.profiles=profiles; this.lifecycle=lifecycle; this.files=files;
     }
 
     @GetMapping
@@ -122,7 +124,7 @@ public final class WorkspaceApiController {
     @PutMapping("/{workspaceId}/editors/{editorId}/draft")
     public Map<String,Object> draft(@PathVariable String workspaceId,@PathVariable String editorId,
                                    @RequestHeader("X-DBStudio-Client-Id") String clientId,
-                                   @RequestBody Map<String,Object> body) throws SQLException {
+                                   @RequestBody Map<String,Object> body) throws Exception {
         Workspace workspace=registry.requireOwned(workspaceId,clientId);
         EditorSession editor=workspace.editors().require(editorId);
         String title=ApiPayloads.text(body,"title").trim();
@@ -131,8 +133,8 @@ public final class WorkspaceApiController {
         EditorDraft draft=new EditorDraft(workspaceId,editorId,lifecycle.runId(),
                 title,ApiPayloads.text(body,"sqlText"),integer(body,"sortOrder",0),
                 nullable(body,"fileName"),nullable(body,"filePath"),nullable(body,"profileId"),
-                ApiPayloads.bool(body,"dirty",false),ApiPayloads.bool(body,"active",false),transaction,null);
-        repository.saveDraft(draft);
+                ApiPayloads.bool(body,"dirty",false),ApiPayloads.bool(body,"active",false),transaction,null, nullable(body,"fileReference"));
+        files.persistDraft(repository,draft);
         editor.rename(title);
         return ApiPayloads.map("saved",true,"updatedAt",java.time.Instant.now().toString());
     }
@@ -166,7 +168,7 @@ public final class WorkspaceApiController {
                     "fileName",draft.fileName(),"filePath",draft.filePath(),"active",draft.active(),
                     "transactionState",processRestarted&& !"none".equals(draft.transactionState())
                             ?"auto-rolled-back":workspace.editors().require(draft.editorId()).transactionDirty()?"active":"none",
-                    "connectionState","unbound");
+                    "connectionState","unbound", "fileReference",draft.fileReference());
             if(draft.profileId()!=null&&!draft.profileId().trim().isEmpty()){
                 try{
                     Optional<SavedProfile> saved=profiles.find(UUID.fromString(draft.profileId()));

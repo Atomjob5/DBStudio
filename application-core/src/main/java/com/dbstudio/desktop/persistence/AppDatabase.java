@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class AppDatabase implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(AppDatabase.class);
-    private static final int SCHEMA_VERSION = 5;
+    private static final int SCHEMA_VERSION = 6;
     private final Connection connection;
 
     public AppDatabase(Path dataDirectory) throws SQLException, IOException {
@@ -51,10 +51,23 @@ public final class AppDatabase implements AutoCloseable {
         if (version == 2) { LOG.info("执行SQLite迁移 V3"); migrateToV3(); recordVersion(3); version = 3; }
         if (version == 3) { LOG.info("执行SQLite迁移 V4"); migrateToV4(); recordVersion(4); version = 4; }
         if (version == 4) { LOG.info("执行SQLite迁移 V5"); migrateToV5(); version = 5; }
+        if (version == 5) { migrateToV6(); version = 6; }
         if (version > SCHEMA_VERSION) {
             throw new SQLException("Local database schema is newer than this application: " + version);
         }
         LOG.info("本地SQLite数据库就绪 schemaVersion={}", version);
+    }
+
+    private void migrateToV6() throws SQLException {
+        connection.setAutoCommit(false);
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE workspace_file_record (workspace_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(workspace_id,kind,id))");
+            statement.execute("ALTER TABLE workspace_editor_recovery ADD COLUMN file_reference TEXT");
+            statement.execute("ALTER TABLE workspace_editor_checkpoint ADD COLUMN file_reference TEXT");
+            statement.execute("INSERT INTO schema_version(version) VALUES(6)");
+            connection.commit();
+        } catch (SQLException exception) { connection.rollback(); throw exception; }
+        finally { connection.setAutoCommit(true); }
     }
 
     private int currentVersion() throws SQLException {

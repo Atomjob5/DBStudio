@@ -420,6 +420,11 @@ export class RpcClient {
     }
     const ws = `/api/v1/workspaces/${this.workspaceId}`;
     const editorId = encodeURIComponent(String(body.editorId ?? ""));
+    if (type.startsWith("files.")) {
+      const operation = type.slice(6);
+      if (!["folderColors", "setFolderColor", "directoryRoots", "browseDirectories", "validateRoot", "roots", "recent", "configure", "remove", "list", "read", "save", "create", "trash", "move", "tasks", "resume"].includes(operation)) throw new Error("未知文件操作");
+      return { path: `${ws}/files/${operation}`, method: "POST", body };
+    }
     switch (type) {
       case "app.bootstrap": return { path: `/api/v1/bootstrap?workspaceId=${this.workspaceId}`, method: "GET" };
       case "connection.test": return { path: "/api/v1/connections/test", method: "POST", body };

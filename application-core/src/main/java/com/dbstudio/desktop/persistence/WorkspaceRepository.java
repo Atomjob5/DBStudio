@@ -99,12 +99,12 @@ public final class WorkspaceRepository {
 
     public synchronized void saveDraft(EditorDraft draft) throws SQLException {
         String sql = "INSERT INTO workspace_editor_recovery(workspace_id,editor_id,run_id,title,sql_text,"
-                + "sort_order,file_name,file_path,profile_id,dirty,is_active,transaction_state,updated_at) "
-                + "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,editor_id) DO UPDATE SET "
+                + "sort_order,file_name,file_path,profile_id,dirty,is_active,transaction_state,updated_at,file_reference) "
+                + "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,editor_id) DO UPDATE SET "
                 + "run_id=excluded.run_id,title=excluded.title,sql_text=excluded.sql_text,sort_order=excluded.sort_order,"
                 + "file_name=excluded.file_name,file_path=excluded.file_path,profile_id=excluded.profile_id,"
                 + "dirty=excluded.dirty,is_active=excluded.is_active,transaction_state=excluded.transaction_state,"
-                + "updated_at=excluded.updated_at";
+                + "updated_at=excluded.updated_at,file_reference=excluded.file_reference";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             bindDraft(statement, draft); statement.executeUpdate();
         }
@@ -119,17 +119,17 @@ public final class WorkspaceRepository {
 
     public synchronized void saveCheckpoint(EditorDraft draft) throws SQLException {
         String sql = "INSERT INTO workspace_editor_checkpoint(workspace_id,editor_id,title,sql_text,sort_order,"
-                + "file_name,file_path,profile_id,is_active,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) "
+                + "file_name,file_path,profile_id,is_active,updated_at,file_reference) VALUES(?,?,?,?,?,?,?,?,?,?,?) "
                 + "ON CONFLICT(workspace_id,editor_id) DO UPDATE SET title=excluded.title,sql_text=excluded.sql_text,"
                 + "sort_order=excluded.sort_order,file_name=excluded.file_name,file_path=excluded.file_path,"
-                + "profile_id=excluded.profile_id,is_active=excluded.is_active,updated_at=excluded.updated_at";
+                + "profile_id=excluded.profile_id,is_active=excluded.is_active,updated_at=excluded.updated_at,file_reference=excluded.file_reference";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, draft.workspaceId()); statement.setString(2, draft.editorId());
             statement.setString(3, draft.title()); statement.setString(4, draft.sqlText());
             statement.setInt(5, draft.sortOrder()); statement.setString(6, draft.fileName());
             statement.setString(7, draft.filePath()); statement.setString(8, draft.profileId());
             statement.setBoolean(9, draft.active()); statement.setString(10, Instant.now().toString());
-            statement.executeUpdate();
+            statement.setString(11, draft.fileReference()); statement.executeUpdate();
         }
     }
 
@@ -191,8 +191,8 @@ public final class WorkspaceRepository {
 
     private List<EditorDraft> editorRows(String table, String workspaceId, boolean recovery) throws SQLException {
         String fields = recovery
-                ? "workspace_id,editor_id,run_id,title,sql_text,sort_order,file_name,file_path,profile_id,dirty,is_active,transaction_state,updated_at"
-                : "workspace_id,editor_id,'' AS run_id,title,sql_text,sort_order,file_name,file_path,profile_id,0 AS dirty,is_active,'none' AS transaction_state,updated_at";
+                ? "workspace_id,editor_id,run_id,title,sql_text,sort_order,file_name,file_path,profile_id,dirty,is_active,transaction_state,updated_at,file_reference"
+                : "workspace_id,editor_id,'' AS run_id,title,sql_text,sort_order,file_name,file_path,profile_id,0 AS dirty,is_active,'none' AS transaction_state,updated_at,file_reference";
         List<EditorDraft> result = new ArrayList<EditorDraft>();
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT " + fields + " FROM " + table + " WHERE workspace_id=? ORDER BY sort_order,editor_id")) {
@@ -203,7 +203,7 @@ public final class WorkspaceRepository {
                         rows.getString("sql_text"), rows.getInt("sort_order"), rows.getString("file_name"),
                         rows.getString("file_path"), rows.getString("profile_id"), rows.getBoolean("dirty"),
                         rows.getBoolean("is_active"), rows.getString("transaction_state"),
-                        rows.getString("updated_at")));
+                        rows.getString("updated_at"), rows.getString("file_reference")));
             }
         }
         return Collections.unmodifiableList(result);
@@ -216,7 +216,7 @@ public final class WorkspaceRepository {
         statement.setString(7, draft.fileName()); statement.setString(8, draft.filePath());
         statement.setString(9, draft.profileId()); statement.setBoolean(10, draft.dirty());
         statement.setBoolean(11, draft.active()); statement.setString(12, draft.transactionState());
-        statement.setString(13, Instant.now().toString());
+        statement.setString(13, Instant.now().toString()); statement.setString(14, draft.fileReference());
     }
 
     private void deleteEditorRow(String table, String workspaceId, String editorId) throws SQLException {
@@ -265,6 +265,7 @@ public final class WorkspaceRepository {
     public static final class EditorDraft {
         private final String workspaceId, editorId, runId, title, sqlText, fileName, filePath, profileId,
                 transactionState, updatedAt;
+        private String fileReference;
         private final int sortOrder;
         private final boolean dirty, active;
         public EditorDraft(String workspaceId, String editorId, String runId, String title, String sqlText,
@@ -275,6 +276,14 @@ public final class WorkspaceRepository {
             this.profileId=profileId; this.dirty=dirty; this.active=active;
             this.transactionState=transactionState == null ? "none" : transactionState; this.updatedAt=updatedAt;
         }
+        public EditorDraft(String workspaceId, String editorId, String runId, String title, String sqlText,
+                           int sortOrder, String fileName, String filePath, String profileId, boolean dirty,
+                           boolean active, String transactionState, String updatedAt, String fileReference) {
+            this(workspaceId, editorId, runId, title, sqlText, sortOrder, fileName, filePath, profileId,
+                    dirty, active, transactionState, updatedAt);
+            this.fileReference = fileReference;
+        }
+        public String fileReference(){return fileReference;}
         public String workspaceId(){return workspaceId;} public String editorId(){return editorId;}
         public String runId(){return runId;} public String title(){return title;} public String sqlText(){return sqlText;}
         public int sortOrder(){return sortOrder;} public String fileName(){return fileName;}

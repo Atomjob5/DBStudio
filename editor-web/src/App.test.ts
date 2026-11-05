@@ -11,6 +11,7 @@ import { useExecutionAttentionStore } from "./stores/executionAttention";
 import { useMetadataStore } from "./stores/metadata";
 import { useQueryStore } from "./stores/query";
 import { useResultEditStore } from "./stores/resultEdits";
+import { useFileStore } from "./stores/files";
 import { useSettingsStore } from "./stores/settings";
 import { CURRENT_RELEASE, RELEASE_NOTES_LAST_SEEN_VERSION_KEY, RELEASE_NOTES_RELEASES, releaseNotesStorageKey, type ReleaseNotesRelease } from "./releaseNotes";
 import { cloneColorSchemes, DEFAULT_COLOR_SCHEMES, serializeColorSchemeSettings } from "./appearance";
@@ -137,6 +138,7 @@ describe("App result loading status toolbar", () => {
     rpcMock.deleteResultLargeValueDraft.mockClear();
     rpcMock.listeners.clear();
     rpcRequest.mockImplementation(async (type: string, payload: Record<string, unknown>) => {
+      if (["files.roots", "files.recent", "files.tasks"].includes(type)) return [];
       if (type === "app.bootstrap") return { providers: [], profiles: [], recentFiles: [], settings: {} };
       if (type === "editor.create") return { id: "bootstrap-editor", title: "查询 1", connectionState: "unbound" };
       if (type === "metadata.completionNamespaces") return completionNamespaces();
@@ -520,6 +522,26 @@ describe("App result loading status toolbar", () => {
     expect(copied?.filePath).toBeUndefined();
     expect(copied?.fileHandle).toBeUndefined();
     expect(editors.activeId).toBe("copied-editor");
+  });
+
+  it("drains file drafts and closes only tabs bound to the directory being changed", async () => {
+    const editors = useEditorStore();
+    editors.patch("bootstrap-editor", { fileReference: { rootId: "root", path: "a.sql", identity: "/scripts/a.sql", version: "v", bom: false, eol: "\n" } });
+    editors.add({ ...editors.tabs[0], id: "unrelated", fileReference: { ...editors.tabs[0].fileReference!, rootId: "other" } });
+    await flushPromises();
+    const vm = wrapper.vm as unknown as { closeFileWorkspaceEditors: (id: string) => Promise<boolean> };
+    expect(await vm.closeFileWorkspaceEditors("root")).toBe(true);
+    expect(editors.tabs.map(tab => tab.id)).toEqual(["unrelated"]);
+    expect(rpcMock.saveEditorDraft).toHaveBeenCalledWith("bootstrap-editor", expect.objectContaining({ fileReference: expect.stringContaining('"rootId":"root"') }), false);
+  });
+
+  it("keeps directory tabs open when the user cancels pending edits", async () => {
+    const editors = useEditorStore();
+    editors.patch("bootstrap-editor", { dirty: true, fileReference: { rootId: "root", path: "a.sql", identity: "/scripts/a.sql", version: "v", bom: false, eol: "\n" } });
+    const vm = wrapper.vm as unknown as { closeFileWorkspaceEditors: (id: string) => Promise<boolean> };
+    const closing = vm.closeFileWorkspaceEditors("root"); await flushPromises();
+    document.querySelector<HTMLButtonElement>(".el-message-box__headerbtn")!.click(); await flushPromises();
+    expect(await closing).toBe(false); expect(editors.tabs.some(tab => tab.id === "bootstrap-editor")).toBe(true);
   });
 
   it("renames a tab without changing its dirty or file state and persists immediately", async () => {
@@ -1783,6 +1805,49 @@ describe("App result loading status toolbar", () => {
     expect(loadRequestCount).toBe(1);
     expect(queries.executions["editor-1"].results[0].rows).toEqual([["1"], ["2"]]);
     expect(wrapper.find('button[aria-label="取消执行"]').exists()).toBe(false);
+  });
+
+  it("opens internal file drops without replacing editor contents and reuses an existing tab", async () => {
+    const editors = useEditorStore(), files = useFileStore(), original = editors.active!;
+    editors.patch(original.id, { content: 'select keep;', dirty: true });
+    files.roots = [{ id: 'drop-root', name: 'scripts', directory: '/scripts', online: true, extensions: [] }];
+    const base = rpcRequest.getMockImplementation()!;
+    rpcRequest.mockImplementation(async (type, payload) => {
+      if (type === 'files.read') return { content: 'select 42;', reference: { rootId: 'drop-root', path: 'open.sql', identity: '/scripts/open.sql', version: 'v1', bom: false, eol: '\n' } };
+      if (type === 'editor.create') return { id: 'dropped-editor', title: 'open.sql', connectionState: 'unbound' };
+      return base(type, payload);
+    });
+    const drop = async () => {
+      files.drag = { token: 'drop-token', workspaceId: 'workspace-1', generation: files.generation, node: { rootId: 'drop-root', path: 'open.sql', name: 'open.sql', directory: false } };
+      await nextTick();
+      const transfer = { types: ['application/x-dbstudio-workspace-file'], getData: () => 'drop-token', dropEffect: '' };
+      await wrapper.find('.editor-area').trigger('dragover', { dataTransfer: transfer });
+      expect(wrapper.text()).toContain('打开「open.sql」');
+      await wrapper.find('.editor-area').trigger('drop', { dataTransfer: transfer }); await flushPromises();
+    };
+    await drop(); expect(editors.active?.fileReference?.identity).toBe('/scripts/open.sql'); expect(editors.active?.content).toBe('select 42;');
+    expect(editors.tabs.find(tab => tab.id === original.id)?.content).toBe('select keep;');
+    const count = editors.tabs.length; await drop(); expect(editors.tabs.length).toBe(count);
+    expect(wrapper.find('.editor-file-drop-hint').exists()).toBe(false);
+  });
+
+  it("retains file tree rows when switching tools and collapsing the sidebar", async () => {
+    const base = rpcRequest.getMockImplementation()!;
+    rpcRequest.mockImplementation(async (type, payload) => {
+      if (type === 'files.roots') return [{ id: 'tree-root', name: 'scripts', directory: '/scripts', online: true, extensions: [] }];
+      if (type === 'files.list') return [{ path: 'a.sql', name: 'a.sql', directory: false }];
+      return base(type, payload);
+    });
+    const vm = wrapper.vm as unknown as { selectTool: (tool: 'files' | 'connections') => void };
+    vm.selectTool('files'); await flushPromises();
+    await wrapper.find('.file-tree .el-tree-node__expand-icon').trigger('click'); await flushPromises();
+    const row = wrapper.find('[data-file-key="tree-root:a.sql"]').element;
+    vm.selectTool('connections'); await flushPromises(); vm.selectTool('files'); await flushPromises();
+    expect(wrapper.find('[data-file-key="tree-root:a.sql"]').element).toBe(row);
+    vm.selectTool('files'); await flushPromises(); vm.selectTool('files'); await flushPromises();
+    expect(wrapper.find('[data-file-key="tree-root:a.sql"]').element).toBe(row);
+    useFileStore().clear(); await flushPromises();
+    expect(wrapper.find('[data-file-key="tree-root:a.sql"]').exists()).toBe(false);
   });
 
   it("手动折叠左侧面板后可通过 Activity Bar 单击恢复", async () => {

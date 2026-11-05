@@ -227,6 +227,7 @@ export interface WorkspaceSummary {
   transactionCount: number;
 }
 export interface RecoveredEditor {
+  fileReference?: string;
   id: string;
   title: string;
   content: string;
@@ -547,6 +548,9 @@ export interface CompletionCacheStats {
 }
 
 export interface EditorTab {
+  fileReference?: import("./files/workspaceFiles").FileReference;
+  fileMissing?: boolean;
+  fileConflict?: boolean;
   id: string;
   title: string;
   content: string;

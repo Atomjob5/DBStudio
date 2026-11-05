@@ -253,6 +253,23 @@ class LocalServerSecurityTest {
     }
 
     @Test
+    void validatesAndPersistsFilePresentationSettings() {
+        HttpHeaders headers=authenticatedHeaders();
+        Map<String,String> values=new LinkedHashMap<String,String>();
+        values.put("files.sortField","createdAt"); values.put("files.sortDirection","desc"); values.put("layout.fileRecentHeight","240.5");
+        for(Map.Entry<String,String> entry:values.entrySet()) {
+            Map<String,String> body=new HashMap<String,String>(); body.put("key",entry.getKey()); body.put("value",entry.getValue());
+            assertEquals(HttpStatus.OK,http.exchange(url("/api/v1/settings"),HttpMethod.PUT,new HttpEntity<Map<String,String>>(body,headers),String.class).getStatusCode());
+        }
+        ResponseEntity<String> stored=http.exchange(url("/api/v1/settings"),HttpMethod.GET,new HttpEntity<String>(headers),String.class);
+        for(Map.Entry<String,String> entry:values.entrySet()) assertTrue(stored.getBody().contains("\""+entry.getKey()+"\":\""+entry.getValue()+"\""));
+        for(String[] invalid:new String[][] {{"files.sortField","size"},{"files.sortDirection","up"},{"layout.fileRecentHeight","NaN"},{"layout.fileRecentHeight","-1"}}) {
+            Map<String,String> body=new HashMap<String,String>(); body.put("key",invalid[0]); body.put("value",invalid[1]);
+            assertEquals(HttpStatus.BAD_REQUEST,http.exchange(url("/api/v1/settings"),HttpMethod.PUT,new HttpEntity<Map<String,String>>(body,headers),String.class).getStatusCode());
+        }
+    }
+
+    @Test
     void validatesAndPersistsColumnLayoutScope() {
         HttpHeaders headers = authenticatedHeaders();
         ResponseEntity<String> defaults = http.exchange(url("/api/v1/settings"), HttpMethod.GET,
