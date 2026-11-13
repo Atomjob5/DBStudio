@@ -3,23 +3,7 @@
     <header class="file-manager-header">
       <div class="file-manager-title"><strong>文件管理</strong></div>
       <div class="file-manager-actions">
-      <el-dropdown ref="headerMenu" trigger="click" @command="run">
-        <IconTooltip content="文件操作菜单" placement="bottom"><el-button text circle size="small" :icon="MoreIcon" aria-label="文件操作菜单" /></IconTooltip>
-        <template #dropdown><el-dropdown-menu>
-          <el-dropdown-item v-for="action in actions" :key="action.id" :command="action.id" :disabled="action.disabled" :divided="action.id === 'delete'">{{ action.label }}</el-dropdown-item>
-
-      <el-menu class="file-sort-menu" mode="horizontal" menu-trigger="click" :ellipsis="false" :default-active="`${settings.fileSortField}:${settings.fileSortDirection}`" @select="sortFromMenu">
-        <el-sub-menu index="sort" :show-timeout="0" :hide-timeout="100" popper-class="file-sort-popup">
-          <template #title><span>排序</span></template>
-          <el-sub-menu v-for="field in FILE_SORT_FIELDS" :key="field.value" :index="field.value">
-            <template #title>{{ field.label }}{{ settings.fileSortField === field.value ? ' ✓' : '' }}</template>
-            <el-menu-item :index="`${field.value}:asc`">升序{{ settings.fileSortField === field.value && settings.fileSortDirection === 'asc' ? ' ✓' : '' }}</el-menu-item>
-            <el-menu-item :index="`${field.value}:desc`">降序{{ settings.fileSortField === field.value && settings.fileSortDirection === 'desc' ? ' ✓' : '' }}</el-menu-item>
-          </el-sub-menu>
-        </el-sub-menu>
-      </el-menu>
-        </el-dropdown-menu></template>
-      </el-dropdown>
+      <IconTooltip content="文件操作菜单" placement="bottom"><el-button ref="headerTrigger" text circle size="small" :icon="MoreIcon" aria-label="文件操作菜单" aria-haspopup="menu" :aria-expanded="menu.visible && menu.kind === 'header'" @click="openHeaderMenu" @keydown.down.prevent="openHeaderMenu" /></IconTooltip>
 
       <IconTooltip content="刷新文件树" placement="bottom"><el-button text circle size="small" :icon="RefreshIcon" aria-label="刷新文件树" @click="refresh" /></IconTooltip>
       </div>
@@ -36,8 +20,7 @@
     <el-empty v-if="!files.roots.length" description="添加磁盘目录以管理 SQL 脚本" :image-size="64">
       <el-button size="small" @click="configure()">添加文件工作区</el-button>
     </el-empty>
-    <el-dropdown v-else class="file-tree-context" trigger="contextmenu" @command="run">
-    <div ref="treeRegion" class="file-tree-region" :class="{ 'file-tree-batch': expandingAll || batchChange }" @contextmenu.self="selected = undefined"
+    <div v-else ref="treeRegion" class="file-tree-region" tabindex="-1" :class="{ 'file-tree-batch': expandingAll || batchChange }" @contextmenu.prevent="backgroundContext"
       @dragenter.capture="fileDrag.over" @dragover.capture="fileDrag.over" @dragleave="fileDrag.leave" @drop.capture="fileDrag.drop"
       @pointerdown.capture="fileDrag.pointerDown" @click.capture="fileDrag.guardClick" @dblclick.capture="fileDrag.guardClick">
     <el-tree :empty-text="filterText ? '已加载节点中没有匹配项' : '目录为空'" :icon="ChevronRightIcon" :filter-node-method="filterNode" ref="tree" class="file-tree" :data="initialTreeData" node-key="key"
@@ -45,28 +28,19 @@
              :expand-on-click-node="false" :default-expanded-keys="files.expandedKeys" :current-node-key="selected?.key"
              @node-expand="expand" @node-collapse="collapse" @node-click="select" @node-contextmenu="context">
       <template #default="{ data, node }">
-        <el-dropdown class="file-node-menu" trigger="contextmenu" @command="command => runForNode(String(command), data)">
         <span class="file-node" :class="{ 'file-drop-target': fileDrag.targetKey.value === data.key }" :data-file-key="data.key"
-          :draggable="fileDrag.canDrag(data)" @dragstart.stop="fileDrag.start($event, data)" @dragend="fileDrag.end" :title="nodeTitle(data)" @contextmenu="context($event, data)" @dblclick="open(data)">
+          :draggable="fileDrag.canDrag(data)" @dragstart.stop="fileDrag.start($event, data)" @dragend="fileDrag.end" :title="nodeTitle(data)" @dblclick="open(data)">
           <el-icon v-if="data.directory" :style="{ color: folderColor(data) }"><component :is="node.expanded ? FolderOpenIcon : FolderIcon" /></el-icon><FileTypeIcon v-else :name="data.name" />
           <span>{{ data.name }}</span>
           <small v-if="emptyDirectories.has(data.key)">空目录</small><small v-if="data.symlink">链接</small><small v-else-if="data.root && !rootFor(data)?.online">离线</small>
         </span>
-        <template #dropdown><el-dropdown-menu>
-          <el-dropdown-item v-for="action in actionsFor(data)" :key="action.id" :command="action.id"
-                            :disabled="action.disabled" :divided="action.id === 'delete'">{{ action.label }}</el-dropdown-item>
-        </el-dropdown-menu></template>
-        </el-dropdown>
       </template>
     </el-tree>
     <div v-if="fileDrag.hint.value" class="file-drag-hint" role="status">{{ fileDrag.hint.value }}</div>
     </div>
-    <template #dropdown><el-dropdown-menu>
-      <el-dropdown-item command="expand-all" :disabled="!files.roots.length || expandingAll">全部展开</el-dropdown-item>
-      <el-dropdown-item command="collapse-all" :disabled="!files.roots.length">全部折叠</el-dropdown-item>
-      <el-dropdown-item command="refresh">刷新</el-dropdown-item>
-    </el-dropdown-menu></template>
-    </el-dropdown>
+    <FileManagerMenu :key="menu.generation" :visible="menu.visible" :x="menu.x" :y="menu.y" :actions="menuActions"
+      :show-sort="menu.kind === 'header'" :sort-field="settings.fileSortField" :sort-direction="settings.fileSortDirection"
+      @close="closeMenu" @command="runMenuCommand" @sort="sortFromMenu" />
     <div v-if="files.recent.length" class="file-recent-divider" role="separator" tabindex="0" aria-label="调整最近打开高度" aria-orientation="horizontal"
       :aria-valuenow="Math.round(recentHeight)" :aria-valuemin="Math.round(recentBounds.min)" :aria-valuemax="Math.round(recentBounds.max)"
       @pointerdown="startRecentResize" @keydown="resizeRecentWithKeyboard" />
@@ -119,8 +93,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ElMessage, ElMessageBox, type ButtonInstance, type DropdownInstance } from "element-plus";
+import { ElMessage, ElMessageBox, type ButtonInstance } from "element-plus";
 import { Search } from "@element-plus/icons-vue";
+import FileManagerMenu from "./FileManagerMenu.vue";
 import FileTypeIcon from "./FileTypeIcon.vue";
 import FolderColorField from "./FolderColorField.vue";
 import IconTooltip from "./IconTooltip.vue";
@@ -129,7 +104,7 @@ import DirectoryBrowserDialog from "./DirectoryBrowserDialog.vue";
 import type { RpcClient } from "../bridge/rpc";
 import { useSettingsStore } from "../stores/settings";
 import { useManagedFileTree, type FileTreeNode as Node } from "../files/useManagedFileTree";
-import { FILE_SORT_FIELDS, clampRecentHeight, recentHeightBounds } from "../files/fileTreePresentation";
+import { clampRecentHeight, recentHeightBounds } from "../files/fileTreePresentation";
 import { useFileTreeDrag } from "../files/useFileTreeDrag";
 import { useFileStore } from "../stores/files";
 import { FILE_EXTENSION_OPTIONS, normalizeExtensions } from "../files/fileExtensions";
@@ -143,8 +118,36 @@ const settings = useSettingsStore();
 const { reveal, tree, treeRegion, initialTreeData, selected, failure, filterText, emptyDirectories, rootNodes, rootFor,
   filterNode, refresh, loadNodes, loadDirectories, expand, collapse, expandingAll, expandedCount, batchChange, cancelExpand, expandAll, collapseAll, setSort } = useManagedFileTree(props, () => emit("refreshed"));
 const busy = ref(false);
-const headerMenu = ref<DropdownInstance>();
-async function sortFromMenu(command: string): Promise<void> { headerMenu.value?.handleClose(); await setSort(command); }
+const menu = ref({ visible: false, x: 0, y: 0, kind: 'header' as 'header' | 'node' | 'background', target: undefined as Node | undefined, generation: 0 });
+const headerTrigger = ref<ButtonInstance>();
+let menuTrigger: HTMLElement | undefined;
+function closeMenu(restoreFocus = false): void {
+  menu.value.visible = false;
+  if (restoreFocus) {
+    const trigger = menuTrigger, generation = menu.value.generation;
+    // Let the teleported submenu release its focus trap before restoring focus.
+    void nextTick(() => requestAnimationFrame(() => {
+      if (!disposed && props.active && !menu.value.visible && menu.value.generation === generation && trigger?.isConnected
+        && !Array.from(document.querySelectorAll('.el-overlay-dialog, .el-message-box')).some(dialog => (dialog.checkVisibility?.() ?? dialog.getClientRects().length > 0))) trigger.focus({ preventScroll: true });
+    }));
+  }
+}
+function showMenu(event: MouseEvent | KeyboardEvent, kind: 'header' | 'node' | 'background', target?: Node): void {
+  closeMenu();
+  menuTrigger = kind === 'header' ? headerTrigger.value?.ref : tree.value?.$el.querySelector('.el-tree-node.is-current') ?? treeRegion.value;
+  const bounds = (event.currentTarget as HTMLElement)?.getBoundingClientRect();
+  menu.value = { visible: true, kind, target, generation: menu.value.generation + 1,
+    x: kind === 'header' ? bounds?.left ?? 0 : (event as MouseEvent).clientX,
+    y: kind === 'header' ? bounds?.bottom ?? 0 : (event as MouseEvent).clientY };
+}
+function openHeaderMenu(event: MouseEvent | KeyboardEvent): void { showMenu(event, 'header', selected.value); }
+function backgroundContext(event: MouseEvent): void { showMenu(event, 'background'); }
+async function sortFromMenu(command: string): Promise<void> { closeMenu(true); await setSort(command); }
+async function runMenuCommand(command: string): Promise<void> {
+  const target = menu.value.target;
+  closeMenu(true);
+  await run(command, target);
+}
 const fileDrag = useFileTreeDrag({ rpc: props.rpc, tree, region: treeRegion,
   select: node => { selected.value = { ...node, key: `${node.rootId}:${node.path}` }; },
   task: task => emit('task', task), error: error => { failure.value = errorText(error); ElMessage.error(failure.value); } });
@@ -162,7 +165,7 @@ watch(() => files.tasks, async () => {
   } catch (error) { if (!disposed) failure.value = errorText(error); }
   finally { revealing = false; }
 }, { deep: true });
-watch(() => props.active, active => { if (!active) fileDrag.end(); });
+watch(() => props.active, active => { if (!active) { fileDrag.end(); closeMenu(); } });
 const selectingDirectory = ref(false);
 const directoryTrigger = ref<ButtonInstance>();
 async function restoreDirectoryFocus(): Promise<void> {
@@ -205,7 +208,10 @@ function actionsFor(node?: Node) {
     { id: "refresh", label: "刷新", disabled: false },
   ];
 }
-const actions = computed(() => actionsFor(selected.value));
+const menuActions = computed(() => {
+  const actions = actionsFor(menu.value.target);
+  return menu.value.kind === 'background' ? actions.filter(action => ['expand-all', 'collapse-all', 'refresh'].includes(action.id)) : actions;
+});
 function select(data: Node, _node?: unknown, _instance?: unknown, event?: MouseEvent): void {
   selected.value = data;
   if (!event || event.detail > 1 || !data.directory || data.symlink) return;
@@ -213,11 +219,10 @@ function select(data: Node, _node?: unknown, _instance?: unknown, event?: MouseE
   if (node.expanded) { node.collapse(); collapse(data); }
   else if (rootFor(data)?.online) node.expand(() => expand(data));
 }
-function context(evt: Event, node: Node): void {
-  evt.preventDefault(); selected.value = node; tree.value?.setCurrentKey(node.key);
-}
-async function runForNode(command: string, node: Node): Promise<void> {
-  selected.value = node; tree.value?.setCurrentKey(node.key); await run(command);
+function context(event: Event, node: Node): void {
+  event.preventDefault(); event.stopPropagation();
+  selected.value = node; tree.value?.setCurrentKey(node.key);
+  showMenu(event as MouseEvent, 'node', node);
 }
 function open(node: FileEntry): void { if (!node.directory && !node.symlink) emit("open", node); }
 function configure(root?: FileRoot): void {
@@ -249,9 +254,8 @@ async function saveSettings(): Promise<void> {
   } catch (e) { dialogFailure.value = errorText(e); }
   finally { busy.value = false; }
 }
-async function run(command: string): Promise<void> {
-  if (actions.value.find(a => a.id === command)?.disabled) return;
-  const node = selected.value;
+async function run(command: string, node?: Node): Promise<void> {
+  if (actionsFor(node).find(a => a.id === command)?.disabled) return;
   try {
     if (command === "add") { configure(); return; }
     if (command === "refresh") { await refresh(); return; }
@@ -375,14 +379,12 @@ onBeforeUnmount(() => { disposed = true; resizeObserver?.disconnect(); stopResiz
 .file-manager-title strong { font-size:13px; }
 .file-manager-actions { display:flex; align-items:center; gap:1px; }
 .file-manager-search { padding:0 8px 8px; border-bottom:1px solid var(--db-border-soft); }
-.file-tree-context { display:flex; flex:1; min-height:0; overflow:hidden; color:inherit; }
 .file-tree-region { width:100%; position:relative; overflow-anchor:none; flex:1; min-height:0; overflow:auto; padding:5px 6px 8px; }
 .file-tree { background:transparent; }
 .file-filter-empty { text-align:center; font-size:12px; color:var(--db-muted); padding:18px 8px; }
 :deep(.el-tree-node__content) { min-height:30px; margin:1px 0; border-radius:7px; }
 :deep(.el-tree-node__content:hover) { background:var(--db-control-hover); }
 :deep(.el-tree-node.is-current>.el-tree-node__content) { background:var(--db-accent-soft); }
-.file-node-menu { display:flex; width:100%; min-width:0; }
 .directory-selection { display:flex; width:100%; gap:8px; }
 .directory-selection .el-input { flex:1; min-width:0; }
 .file-manager :deep(.el-select) { width:100%; }
@@ -398,9 +400,6 @@ onBeforeUnmount(() => { disposed = true; resizeObserver?.disconnect(); stopResiz
 .file-recent-divider { height:5px; flex-shrink:0; cursor:row-resize; border-top:1px solid var(--db-border-soft); touch-action:none; }
 .file-recent-divider:hover { background:var(--db-accent-soft); }
 .file-recent-divider:focus-visible { outline:2px solid var(--db-accent); outline-offset:-2px; }
-.file-sort-menu { width:100%; height:32px; border:0; background:transparent; --el-menu-horizontal-height:32px; --el-menu-item-height:32px; }
-.file-sort-menu :deep(.el-sub-menu) { width:100%; }
-.file-sort-menu :deep(.el-sub-menu__title) { width:100%; justify-content:space-between; border:0!important; padding:0 12px!important; height:32px; font-size:14px; color:var(--el-text-color-regular); }
 .file-manager-actions :deep(.el-button) { width:24px; height:24px; padding:0; }
 .file-manager-actions :deep(.el-button .el-icon) { font-size:12px; }
 :deep(.el-tree-node__content:has(.file-drop-target)) { background:var(--db-accent-soft); outline:1px solid var(--db-accent); outline-offset:-1px; }

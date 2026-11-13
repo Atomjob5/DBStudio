@@ -3066,3 +3066,110 @@ test("paste preview keeps its footer during resizing and validation errors", asy
   await expect(page.locator(".result-cell-pending")).toHaveCount(0);
   await popup.getByRole("button", { name: "取消", exact: true }).click(); await expect(page.locator(".table-host")).toBeFocused();
 });
+
+async function openFileMenuFixture(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const path = '/src/bridge/rpc.ts';
+    const { rpc } = await import(/* @vite-ignore */ path);
+    const original = rpc.request.bind(rpc);
+    rpc.request = async (type: string, ...args: unknown[]) => {
+      if (type === 'files.roots') return [{ id: 'menu-root', name: '菜单测试', directory: '/scripts', online: true, extensions: [] }];
+      if (type === 'files.read') { const entry = args[0] as { rootId: string; path: string }; return { content: 'select 1;', reference: { ...entry, identity: `/scripts/${entry.path}`, writable: true, version: '1' } }; }
+      if (type === 'files.list') return [{ name: 'a.sql', path: 'a.sql', directory: false }, { name: 'b.sql', path: 'b.sql', directory: false }];
+      return original(type, ...args);
+    };
+  });
+  await page.getByRole('button', { name: '文件管理', exact: true }).click();
+  await page.locator('[data-file-key="menu-root:"]').click();
+  await expect(page.locator('[data-file-key="menu-root:a.sql"]')).toBeVisible();
+}
+
+test('file manager replaces context menus and keeps commands tied to their target', async ({ page }) => {
+  await openFileMenuFixture(page);
+  const menu = page.locator('.file-manager-menu');
+  const file = page.locator('[data-file-key="menu-root:a.sql"]');
+  for (const target of [file.locator('span').last(), file.locator('svg'), file.locator('..'), page.locator('[data-file-key="menu-root:b.sql"]')]) {
+    await target.evaluate(element => element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 400, clientY: 200 })));
+    await expect(menu).toHaveCount(1);
+    await expect(menu.getByRole('menuitem', { name: '打开', exact: true })).toBeEnabled();
+    await expect(page.locator('.el-tree-node.is-current')).toContainText(/[ab]\.sql/);
+  }
+  await menu.getByRole('menuitem', { name: '打开', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'b.sql', exact: true })).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await file.click({ button: 'right' });
+  await page.getByRole('button', { name: '文件操作菜单', exact: true }).click();
+  await expect(menu).toHaveCount(1);
+  await expect(menu.getByText('排序', { exact: true })).toBeVisible();
+  await page.locator('.file-tree-region').click({ button: 'right', position: { x: 12, y: 200 } });
+  await expect(menu.getByRole('menuitem')).toHaveText(['全部展开', '全部折叠', '刷新']);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await file.evaluate(element => element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 1438, clientY: 898 })));
+  await expect(menu).toBeVisible();
+  const bounds = (await menu.boundingBox())!;
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(1440);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(900);
+  await page.locator('.file-manager-search input').click();
+  await expect(menu).toHaveCount(0);
+  await file.click({ button: 'right' });
+  await page.locator('.file-tree-region').dispatchEvent('scroll');
+  await expect(menu).toHaveCount(0);
+  await file.click({ button: 'right' });
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await expect(menu).toHaveCount(0);
+  await file.click({ button: 'right' });
+  await page.getByRole('button', { name: '数据库对象', exact: true }).click();
+  await expect(menu).toHaveCount(0);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`file manager sorting uses one side submenu with keyboard navigation in ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 640, height: 700 });
+    await openFileMenuFixture(page);
+    await page.evaluate(async theme => {
+      const path = '/src/stores/app.ts';
+      (await import(/* @vite-ignore */ path)).useAppStore().setThemePreference(theme);
+    }, theme);
+    const trigger = page.getByRole('button', { name: '文件操作菜单', exact: true });
+    const menu = page.locator('.file-manager-menu');
+    const popup = page.locator('.el-popper.file-manager-sort-popup:visible');
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowRight');
+    await expect(popup).toBeVisible();
+    await expect(popup.getByRole('menuitemradio')).toHaveText(['名称✓', '修改时间', '创建时间', '文件类型', '升序✓', '降序']);
+    await expect(popup.getByRole('menuitemradio').first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await menu.getByText('排序', { exact: true }).hover();
+    await expect(popup.getByRole('menuitemradio', { name: '修改时间' })).toHaveAttribute('aria-checked', 'true');
+    await popup.getByRole('menuitemradio', { name: '降序' }).click();
+    await trigger.click();
+    await page.keyboard.press('End'); await page.keyboard.press('ArrowRight');
+    await expect(popup.getByRole('menuitemradio', { name: '降序' })).toHaveAttribute('aria-checked', 'true');
+    const bounds = (await popup.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(640);
+    expect(bounds.y).toBeGreaterThanOrEqual(0); expect(bounds.y + bounds.height).toBeLessThanOrEqual(700);
+    await expect(popup.locator('.el-sub-menu')).toHaveCount(0);
+    const saved = await page.evaluate(async () => {
+      const path = '/src/bridge/rpc.ts';
+      return (await (await import(/* @vite-ignore */ path)).rpc.request('app.bootstrap')).settings;
+    });
+    expect(saved['files.sortField']).toBe('modifiedAt'); expect(saved['files.sortDirection']).toBe('desc');
+    await page.screenshot({ path: testInfo.outputPath(`file-sort-${theme}.png`), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('.el-sub-menu__title')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(popup.getByRole('menuitemradio').first()).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(popup).toHaveCount(0);
+    await expect(menu.locator('.el-sub-menu__title')).toBeFocused();
+    await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0);
+  });
+}

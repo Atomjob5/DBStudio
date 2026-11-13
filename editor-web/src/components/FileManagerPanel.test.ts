@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import ElementPlus, { ElDialog, ElDropdown, ElDropdownItem, ElSelect, ElTree, ElMenu } from "element-plus";
+import ElementPlus, { ElDialog, ElSelect, ElTree } from "element-plus";
 import type { RpcClient } from "../bridge/rpc";
+import FileManagerMenu from "./FileManagerMenu.vue";
 import FileManagerPanel from "./FileManagerPanel.vue";
 import DirectoryBrowserDialog from "./DirectoryBrowserDialog.vue";
 import { useFileStore } from "../stores/files";
@@ -36,11 +37,15 @@ describe("file manager panel", () => {
       global: { plugins: [ElementPlus] } });
   });
   afterEach(() => { wrapper.unmount(); vi.useRealTimers(); document.body.innerHTML = ""; });
-  const headerMenu = () => wrapper.findComponent(ElDropdown);
+  const headerMenu = () => wrapper.findComponent(FileManagerMenu);
+  async function command(value: string): Promise<void> {
+    await wrapper.find('[aria-label="文件操作菜单"]').trigger('click');
+    headerMenu().vm.$emit('command', value); await flushPromises();
+  }
   async function openSettings(): Promise<void> {
     await flushPromises();
     wrapper.findComponent(ElTree).vm.$emit("node-click", rootNode);
-    await wrapper.vm.$nextTick(); headerMenu().vm.$emit("command", "settings"); await flushPromises();
+    await wrapper.vm.$nextTick(); await command("settings"); await flushPromises();
   }
   async function button(label: string): Promise<void> {
     const element = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(b => b.textContent?.trim() === label);
@@ -51,16 +56,14 @@ describe("file manager panel", () => {
   }
   it("uses Element Plus menus for both entry points, selects the right-clicked node and protects roots", async () => {
     await flushPromises();
-    const menu = wrapper.findAllComponents(ElDropdown).find(item => item.classes().includes("file-node-menu"))!;
-    const items = menu.findAllComponents(ElDropdownItem);
-    const action = (label: string) => items.find(item => item.text() === label)!;
-    expect(action("移到系统回收站").props("disabled")).toBe(true);
-    expect(action("移到系统回收站").props("divided")).toBe(true);
-    expect(action("新建文件").props("disabled")).toBe(false);
-    expect(action("移除文件工作区").props("disabled")).toBe(false);
+    await wrapper.find('.file-node').trigger('contextmenu'); await flushPromises();
+    const action = (label: string) => headerMenu().props('actions').find(item => item.label === label)!;
+    expect(action("移到系统回收站").disabled).toBe(true);
+    expect(action("新建文件").disabled).toBe(false);
+    expect(action("移除文件工作区").disabled).toBe(false);
     wrapper.findComponent(ElTree).vm.$emit("node-click", { ...rootNode, rootId: "other", key: "other:" });
     await wrapper.find(".file-node").trigger("contextmenu"); await flushPromises();
-    headerMenu().vm.$emit("command", "settings"); await flushPromises();
+    await command("settings"); await flushPromises();
     expect(document.querySelector<HTMLInputElement>('[aria-label="已选择的磁盘目录"]')?.value).toBe("/scripts");
     expect(document.querySelector(".file-context-overlay")).toBeNull();
   });
@@ -132,13 +135,13 @@ describe("file manager panel", () => {
   it("saves and clears folder color without closing tabs or rebuilding the tree", async () => {
     await flushPromises(); const revision = useFileStore().revision;
     wrapper.findComponent(ElTree).vm.$emit("node-click", rootNode); await flushPromises();
-    headerMenu().vm.$emit("command", "color"); await flushPromises();
+    await command("color"); await flushPromises();
     const field = wrapper.findComponent({ name: "FolderColorField" });
     field.vm.$emit("update:modelValue", "#527fc7"); await flushPromises();
     await button("保存");
     expect(request).toHaveBeenCalledWith("files.setFolderColor", {rootId:"root",path:"",color:"#527fc7"});
     expect(beforeChange).not.toHaveBeenCalled(); expect(useFileStore().revision).toBe(revision);
-    headerMenu().vm.$emit("command", "color"); await flushPromises();
+    await command("color"); await flushPromises();
     wrapper.findComponent({ name: "FolderColorField" }).vm.$emit("update:modelValue", ""); await flushPromises();
     await button("保存");
     expect(request).toHaveBeenCalledWith("files.setFolderColor", {rootId:"root",path:"",color:""});
@@ -183,7 +186,7 @@ describe("file manager panel", () => {
     const tree = wrapper.findComponent(ElTree), original = tree.vm.getNode("root:a.sql");
     request.mockClear(); useFileStore().invalidateDirectories([{ rootId: "root", path: "" }]); await flushPromises();
     expect(request.mock.calls.map(call => call[0])).toEqual(["files.list"]);
-    wrapper.findComponent(ElMenu).vm.$emit("select", "name:desc"); await flushPromises();
+    headerMenu().vm.$emit("sort", "name:desc"); await flushPromises();
     expect(tree.vm.getNode("root:a.sql")).toBe(original);
     expect(tree.vm.getNode("root:").childNodes.map(node => node.data.name)).toEqual(["queries", "link", "a.sql"]);
     expect(request).toHaveBeenCalledWith("settings.update", { key: "files.sortDirection", value: "desc" });
@@ -193,10 +196,11 @@ describe("file manager panel", () => {
     request.mockImplementation(async (type, body) => type === "files.list" ? body.path === "" ? [
       { name: "nested", path: "nested", directory: true }, { name: "link", path: "link", directory: true, symlink: true },
     ] : body.path === "nested" ? [{ name: "deep", path: "nested/deep", directory: true }] : [] : []);
-    headerMenu().vm.$emit("command", "expand-all"); await flushPromises();
+    await command("expand-all"); await flushPromises();
     expect(useFileStore().expandedKeys).toEqual(["root:", "root:nested", "root:nested/deep"]);
     expect(request.mock.calls.filter(call => call[0] === "files.list").map(call => call[1].path)).toEqual(["", "nested", "nested/deep"]);
-    const background = wrapper.findAllComponents(ElDropdown).find(item => item.classes().includes("file-tree-context"))!;
+    await wrapper.find('.file-tree-region').trigger('contextmenu'); await flushPromises();
+    const background = headerMenu();
     background.vm.$emit("command", "collapse-all"); await flushPromises();
     expect(useFileStore().expandedKeys).toEqual([]);
     expect(wrapper.findComponent(ElTree).vm.getNode("root:").expanded).toBe(false);
@@ -204,8 +208,8 @@ describe("file manager panel", () => {
   it("does not reopen folders when a cancelled recursive read completes", async () => {
     await flushPromises(); let resolve!: (value: unknown[]) => void;
     request.mockImplementation(type => type === "files.list" ? new Promise(done => { resolve = done; }) : Promise.resolve([]));
-    headerMenu().vm.$emit("command", "expand-all"); await flushPromises();
-    headerMenu().vm.$emit("command", "collapse-all"); await flushPromises();
+    await command("expand-all"); await flushPromises();
+    await command("collapse-all"); await flushPromises();
     resolve([{ name: "nested", path: "nested", directory: true }]); await flushPromises();
     expect(useFileStore().expandedKeys).toEqual([]);
     expect(wrapper.findComponent(ElTree).vm.getNode("root:").expanded).toBe(false);
@@ -230,7 +234,7 @@ describe("file manager panel", () => {
       if (body.path === 'folder3') throw new Error('no permission');
       return body.path === '' ? Array.from({ length: 9 }, (_, index) => ({ name: `folder${index}`, path: `folder${index}`, directory: true })) : [];
     });
-    headerMenu().vm.$emit('command', 'expand-all');
+    await command("expand-all");
     for (let index = 0; index < 8; index++) { await new Promise(resolve => setTimeout(resolve, 10)); await flushPromises(); }
     expect(maximum).toBeLessThanOrEqual(4);
     expect(useFileStore().expandedKeys).toContain('root:folder8');
@@ -241,7 +245,7 @@ describe("file manager panel", () => {
     await flushPromises(); let resolve!: (value: unknown[]) => void;
     request.mockImplementation(type => type === 'files.list' ? new Promise(done => { resolve = done; }) : Promise.resolve([]));
     await wrapper.find('.el-tree-node__expand-icon').trigger('click'); await flushPromises();
-    headerMenu().vm.$emit('command', 'collapse-all'); await flushPromises();
+    await command("collapse-all"); await flushPromises();
     resolve([{ path: 'a.sql', name: 'a.sql', directory: false }]); await flushPromises();
     expect(wrapper.findComponent(ElTree).vm.getNode('root:').expanded).toBe(false);
     expect(useFileStore().expandedKeys).toEqual([]);
@@ -250,7 +254,8 @@ describe("file manager panel", () => {
   it("uses a compact header with sorting inside the operation menu and toggles whole folder rows once", async () => {
     await flushPromises(); expect(wrapper.text()).not.toContain('磁盘目录 · SQL 脚本');
     expect(wrapper.find('.file-manager-actions .file-sort-menu').exists()).toBe(false);
-    expect(headerMenu().findComponent(ElMenu).exists()).toBe(true);
+    await wrapper.find('[aria-label="文件操作菜单"]').trigger('click');
+    expect(headerMenu().props('showSort')).toBe(true);
     const tree = wrapper.findComponent(ElTree), node = tree.vm.getNode('root:');
     await wrapper.find('[data-file-key="root:"]').trigger('click', { detail: 1 }); await flushPromises(); expect(node.expanded).toBe(true);
     await wrapper.find('[data-file-key="root:"]').trigger('click', { detail: 2 }); expect(node.expanded).toBe(true);
@@ -277,6 +282,36 @@ describe("file manager panel", () => {
     expect(source.attributes('draggable')).toBe('true');
     expect(request).toHaveBeenCalledWith('files.move', { rootId: 'root', path: 'a.sql', targetRootId: 'root', targetDirectory: 'queries' });
     expect(wrapper.find('[data-file-key="root:a.sql"]').exists()).toBe(true);
+  });
+
+  it("replaces node, header and blank menus without using stale node context", async () => {
+    await flushPromises();
+    await wrapper.find('.el-tree-node__expand-icon').trigger('click'); await flushPromises();
+    for (const key of ['root:', 'root:a.sql', 'root:queries', 'root:a.sql']) {
+      await wrapper.findAll('.el-tree-node__content').find(row => row.find(`[data-file-key="${key}"]`).exists())!.trigger('contextmenu', { clientX: 100, clientY: 200 });
+      await flushPromises();
+      expect(document.querySelectorAll('.file-manager-menu')).toHaveLength(1);
+      expect(headerMenu().props('showSort')).toBe(false);
+      expect(wrapper.findComponent(ElTree).vm.getCurrentKey()).toBe(key);
+    }
+    await wrapper.find('[aria-label="文件操作菜单"]').trigger('click'); await flushPromises();
+    expect(document.querySelectorAll('.file-manager-menu')).toHaveLength(1);
+    expect(headerMenu().props('showSort')).toBe(true);
+    await wrapper.find('.file-tree-region').trigger('contextmenu'); await flushPromises();
+    expect(headerMenu().props('actions').map(item => item.id)).toEqual(['expand-all', 'collapse-all', 'refresh']);
+    expect(wrapper.findComponent(ElTree).vm.getCurrentKey()).toBe('root:a.sql');
+    headerMenu().vm.$emit('command', 'open'); await flushPromises();
+    expect(wrapper.emitted('open')).toBeUndefined();
+  });
+  it("dismisses the menu when hidden and removes it on unmount", async () => {
+    await flushPromises();
+    await wrapper.find('.file-node').trigger('contextmenu'); await flushPromises();
+    await wrapper.setProps({ active: false }); await flushPromises();
+    expect(document.querySelector('.file-manager-menu')).toBeNull();
+    await wrapper.setProps({ active: true }); await flushPromises();
+    await wrapper.find('.file-node').trigger('contextmenu'); await flushPromises();
+    wrapper.unmount(); expect(document.querySelector('.file-manager-menu')).toBeNull();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
 
 });
