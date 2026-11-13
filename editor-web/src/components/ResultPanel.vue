@@ -289,7 +289,8 @@
                            :show-snapshot="!singleRecordMode" :can-snapshot="canSnapshotSelection"
                            @close="closeDataMenu" @command="dataMenuCommand" />
     <ResultSnapshotDialog v-if="snapshotSource" v-model="snapshotVisible" :source="snapshotSource" :theme="app.theme" />
-    <ResultValueDialog v-model="valueDialog.visible" :value="valueDialog.value" />
+    <ResultValueDialog v-model="valueDialog.visible" :value="valueDialog.value"
+                       :default-font-size="settings.seniorModeFontSize" />
     <ResultValueCompareDialog v-model="compareDialog" :left="compareValues.left" :right="compareValues.right"
                               :theme="app.theme" />
     <ResultLargeValueDialog v-if="largeValueEditor && execution && activeResult"

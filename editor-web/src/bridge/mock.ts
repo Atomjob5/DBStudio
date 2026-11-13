@@ -1,5 +1,5 @@
 import type { MockRequestHandler } from "./rpc";
-import type { HistoryEntry, HistoryCategory } from "../types";
+import type { HistoryEntry, HistoryCategory, WorkspaceSummary } from "../types";
 import { historyContextId } from "../history";
 import { DEFAULT_SHORTCUT_BINDINGS, serializeShortcutBindings } from "../shortcuts";
 import { DEFAULT_COLOR_SCHEMES, serializeColorSchemeSettings } from "../appearance";
@@ -45,6 +45,7 @@ const environments = [{ id: "environment-dev", systemId: "system-demo", name: "D
 const profiles = [{ id: "c5d49b11-47bc-4c64-a31e-a17633e68a73", providerId: "mysql", name: "本地开发库", environmentId: "environment-dev", revision: "1",
   settings: { host: "127.0.0.1", port: "3306", database: "eastwealthcrawler", username: "root", timeoutSeconds: "10" }, rememberPassword: true }];
 const mockHistory: HistoryEntry[] = [];
+const mockWorkspaces: WorkspaceSummary[] = [];
 let historySequence = 0;
 function mockHistoryCategories(sql: string): HistoryCategory[] {
   const result = new Set<HistoryCategory>();
@@ -79,6 +80,7 @@ const mockSettings: Record<string, string> = {
   "result.maxRows": "1000",
   "result.streamBatchRows": "100",
   "result.clobMaxCharacters": "10000",
+  "result.seniorModeFontSize": "30",
   "result.columnLayoutScope": "result",
   "result.columnJumpPanelPinned": "false",
   "result.copyHeaderOnDoubleClick": "true",
@@ -116,6 +118,32 @@ function metadata(payload: Record<string, unknown>): unknown[] {
 }
 
 export const developmentMockRequest: MockRequestHandler = async (type, payload, emit) => {
+  if (type === "workspace.list") return mockWorkspaces.map((workspace) => ({ ...workspace }));
+  if (type === "workspace.create") {
+    const now = new Date().toISOString();
+    const workspace: WorkspaceSummary = { id: crypto.randomUUID(), name: String(payload.name),
+      createdAt: now, updatedAt: now, state: "available", recoveryState: "none",
+      unsavedEditorCount: 0, transactionCount: 0 };
+    mockWorkspaces.push(workspace);
+    return { ...workspace };
+  }
+  if (type === "workspace.open") {
+    const workspace = mockWorkspaces.find((value) => value.id === payload.workspaceId);
+    if (!workspace) throw new Error("工作空间不存在");
+    workspace.lastOpenedAt = new Date().toISOString();
+    return { workspaceId: workspace.id, workspace: { ...workspace }, editors: [] };
+  }
+  if (type === "workspace.rename") {
+    const workspace = mockWorkspaces.find((value) => value.id === payload.workspaceId);
+    if (!workspace) throw new Error("工作空间不存在");
+    workspace.name = String(payload.name); workspace.updatedAt = new Date().toISOString();
+    return { ...workspace };
+  }
+  if (type === "workspace.delete") {
+    const index = mockWorkspaces.findIndex((value) => value.id === payload.workspaceId);
+    if (index >= 0) mockWorkspaces.splice(index, 1);
+    return {};
+  }
   if (type === "app.bootstrap") return { providers: providers.map(provider => ({ ...provider,
     capabilities: [...provider.capabilities, "EXPLAIN_PLAN"] })), systems, environments, profiles, recentFiles: [], settings: { ...mockSettings } };
   if (type === "query.closeResult") return { closed: true };
@@ -538,7 +566,8 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
       resultChangesDirty: false, message });
     return { dirty: false, resultChangesDirty: false, message };
   }
-  if (type === "files.roots" || type === "files.tasks" || type === "files.recent" || type === "files.list") return [];
+  if (type === "files.roots" || type === "files.tasks" || type === "files.recent"
+      || type === "files.folderColors" || type === "files.list") return [];
   if (type.startsWith("files.")) throw { code: "MOCK_FILES_UNAVAILABLE", message: "模拟模式不访问本机磁盘，请启动本地 Java 服务体验文件管理" };
   if (type === "query.cancel") return { cancelled: true };
   return {};

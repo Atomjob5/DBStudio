@@ -72,6 +72,15 @@ describe("CompletionClient worker protocol", () => {
     expect(request).not.toHaveProperty("sql");
   });
 
+  it("requests structural diagnostics without a connection, metadata, or a SQL copy", async () => {
+    vi.stubGlobal("Worker", MockWorker);
+    const client = new CompletionClient();
+    await client.diagnoseStructure("generic", "editor", 9);
+    expect(MockWorker.latest?.messages[0]).toMatchObject({ type: "diagnose-structure",
+      providerId: "generic", modelKey: "editor", modelVersion: 9 });
+    expect(MockWorker.latest?.messages[0]).not.toHaveProperty("sql");
+  });
+
   it("uses the same Worker channel for sync, incremental change, and release", async () => {
     vi.stubGlobal("Worker", MockWorker);
     const client = new CompletionClient();

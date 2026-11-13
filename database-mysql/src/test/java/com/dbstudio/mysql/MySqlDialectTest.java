@@ -14,6 +14,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MySqlDialectTest {
     private final MySqlDialect dialect = new MySqlDialect();
 
+    @Test void formatsWithoutChangingSqlFragments() {
+        String source = "select `Mixed`, 'a  b' from t # keep\nwhere id=1; -- tail\n/* final */";
+        String formatted = dialect.format(source);
+        assertEquals("select `Mixed`, 'a  b'\nfrom t # keep\nwhere id=1;\n-- tail\n/* final */", formatted);
+        assertEquals(formatted, dialect.format(formatted));
+    }
+
     @Test
     void resolvesPhysicalNamesForSimpleSelectAliases() {
         assertEquals(Arrays.asList("id", "amount", ""), new MySqlDialect().resultColumnNames(

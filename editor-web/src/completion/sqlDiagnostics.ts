@@ -66,10 +66,26 @@ export function resolveLocalSqlDiagnostics(index: CompletionIndex | undefined, p
                                            sql: string): LocalSqlDiagnostics {
   const dialect = completionDialect(providerId);
   const scan = scanSqlStructure(sql, dialect);
+  const structure = structureDiagnostics(scan.issues);
+  const diagnostics = structure.diagnostics;
+  const quickFixes = structure.quickFixes;
+
+  const completionIndex = index ?? createCompletionIndex("", []);
+  for (const range of scan.statements) {
+    diagnoseStatement(completionIndex, Boolean(index), providerId, sql, range, diagnostics, quickFixes);
+  }
+  return { diagnostics: deduplicateDiagnostics(diagnostics), quickFixes: deduplicateFixes(quickFixes) };
+}
+
+/** Structural errors do not depend on a connection or a loaded metadata index. */
+export function resolveSqlStructureDiagnostics(providerId: string, sql: string): LocalSqlDiagnostics {
+  return structureDiagnostics(scanSqlStructure(sql, completionDialect(providerId)).issues);
+}
+
+function structureDiagnostics(issues: ReturnType<typeof scanSqlStructure>["issues"]): LocalSqlDiagnostics {
   const diagnostics: SqlDiagnostic[] = [];
   const quickFixes: SqlQuickFix[] = [];
-
-  for (const issue of scan.issues) {
+  for (const issue of issues) {
     const code = issue.kind === "unclosed-comment" ? "SQL_UNCLOSED_COMMENT"
       : issue.kind === "unclosed-string" ? "SQL_UNCLOSED_STRING" : "SQL_UNMATCHED_PARENTHESIS";
     const message = issue.kind === "unclosed-comment" ? "块注释缺少结束符 */"
@@ -83,10 +99,6 @@ export function resolveLocalSqlDiagnostics(index: CompletionIndex | undefined, p
     });
   }
 
-  const completionIndex = index ?? createCompletionIndex("", []);
-  for (const range of scan.statements) {
-    diagnoseStatement(completionIndex, Boolean(index), providerId, sql, range, diagnostics, quickFixes);
-  }
   return { diagnostics: deduplicateDiagnostics(diagnostics), quickFixes: deduplicateFixes(quickFixes) };
 }
 

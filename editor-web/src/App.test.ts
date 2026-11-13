@@ -1026,6 +1026,22 @@ describe("App result loading status toolbar", () => {
     expect(settings.scrollOptimizationBufferScreens).toBe(1.5);
   });
 
+  it("persists the senior mode default font size and reports failed saves", async () => {
+    const settings = useSettingsStore();
+    const vm = wrapper.vm as unknown as { updateSeniorModeFontSize: (value: number) => Promise<void> };
+    rpcRequest.mockResolvedValueOnce({});
+    await vm.updateSeniorModeFontSize(34);
+    expect(settings.seniorModeFontSize).toBe(34);
+    expect(rpcRequest).toHaveBeenLastCalledWith("settings.update", {
+      key: "result.seniorModeFontSize", value: "34"
+    });
+    const error = vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    rpcRequest.mockRejectedValueOnce(new Error("保存失败"));
+    await vm.updateSeniorModeFontSize(28);
+    expect(settings.seniorModeFontSize).toBe(34);
+    expect(error).toHaveBeenCalledWith("保存失败");
+  });
+
   it("persists zebra stripes and global record comparison preferences", async () => {
     const settings = useSettingsStore();
     const vm = wrapper.vm as unknown as {

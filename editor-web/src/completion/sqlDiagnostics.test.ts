@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { createCompletionIndex, upsertCompletionObjects, upsertCompletionSynonyms } from "../sqlCompletion";
 import { mysqlIndex, oracleIndex } from "./testFixtures";
-import { resolveLocalSqlDiagnostics } from "./sqlDiagnostics";
+import { resolveLocalSqlDiagnostics, resolveSqlStructureDiagnostics } from "./sqlDiagnostics";
 
 describe("local SQL diagnostics", () => {
+  it.each(["generic", "mysql", "oracle", "oceanbase-oracle"])(
+    "reports and clears an unclosed single quote without metadata for %s", (providerId) => {
+      const broken = resolveSqlStructureDiagnostics(providerId, "select 'abc from dual;");
+      expect(broken.diagnostics).toContainEqual(expect.objectContaining({
+        code: "SQL_UNCLOSED_STRING", startOffset: 7, endOffset: 8,
+      }));
+      expect(resolveSqlStructureDiagnostics(providerId, "select 'abc' from dual;").diagnostics).toEqual([]);
+    });
   it.each(["mysql", "oracle", "oceanbase-oracle"])("reports structural errors for %s", (providerId) => {
     const result = resolveLocalSqlDiagnostics(mysqlIndex, providerId, "select (1, '未闭合😀");
     expect(result.diagnostics.map((value) => value.code)).toEqual(expect.arrayContaining([

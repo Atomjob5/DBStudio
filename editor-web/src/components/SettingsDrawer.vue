@@ -248,6 +248,19 @@
           </el-input-number></div>
         </el-form-item>
         <el-form-item class="compact-setting-row">
+          <template #label><div class="setting-label"><span>老年模式默认字号</span></div></template>
+          <div class="number-with-unit">
+            <el-input-number class="compact-number" size="small" aria-label="老年模式默认字号"
+              :model-value="seniorModeFontSize" :min="MIN_SENIOR_MODE_FONT_SIZE" :max="MAX_SENIOR_MODE_FONT_SIZE"
+              :step="SENIOR_MODE_FONT_SIZE_STEP" :step-strictly="true" controls-position="right"
+              @update:model-value="$emit('update:seniorModeFontSize', normalizeSeniorModeFontSize($event))">
+              <template #increase-icon><ChevronUpIcon /></template>
+              <template #decrease-icon><ChevronDownIcon /></template>
+            </el-input-number>
+            <span>px</span>
+          </div>
+        </el-form-item>
+        <el-form-item class="compact-setting-row">
           <template #label>
             <div class="setting-label"><span>可编辑大字段上限(MiB)</span>
               <el-tooltip content="CLOB、BLOB 与 RAW 草稿采用临时文件流式读写；超过上限会在写入数据库前拒绝。" placement="top">
@@ -381,13 +394,15 @@ import { QuestionFilled } from "@element-plus/icons-vue";
 import type { ResolvedTheme, ThemePreference } from "../types";
 import type { ColumnLayoutScope } from "../columnLayout";
 import type { CopySeparator } from "../resultCopy";
+import { MAX_SENIOR_MODE_FONT_SIZE, MIN_SENIOR_MODE_FONT_SIZE, normalizeSeniorModeFontSize,
+  SENIOR_MODE_FONT_SIZE_STEP } from "../seniorModeFontSize";
 import { DEFAULT_EXECUTION_WARNING_MINUTES, MAX_EXECUTION_WARNING_MINUTES,
   MIN_EXECUTION_WARNING_MINUTES,
   normalizeExecutionWarningMinutes } from "../executionWarningSettings";
 
 const props = defineProps<{ modelValue: boolean; theme: ThemePreference; resolvedTheme: ResolvedTheme; maxRows: number;
   autoMemoryReclaimEnabled: boolean; memoryReclaimThresholdRows: number;
-  streamBatchRows: number; clobMaxCharacters: number; maxLobBytes: number; columnLayoutScope: ColumnLayoutScope; copyHeaderOnDoubleClick: boolean;
+  streamBatchRows: number; clobMaxCharacters: number; seniorModeFontSize: number; maxLobBytes: number; columnLayoutScope: ColumnLayoutScope; copyHeaderOnDoubleClick: boolean;
   copySeparator: CopySeparator; maxActiveSessions: number; idleTimeoutMinutes: number;
   headerSortingEnabled: boolean; headerFilteringEnabled: boolean;
   showColumnRemarksInHeader: boolean; zebraStripesEnabled: boolean;
@@ -407,6 +422,7 @@ const emit = defineEmits<{ "update:modelValue": [value: boolean]; "update:theme"
   "update:dangerousStatementWarningEnabled": [value: boolean];
   "update:continueOnError": [value: boolean];
   "update:maxRows": [value: number]; "update:streamBatchRows": [value: number]; "update:clobMaxCharacters": [value: number];
+  "update:seniorModeFontSize": [value: number];
   "update:maxLobBytes": [value: number];
   "update:columnLayoutScope": [value: ColumnLayoutScope]; "update:copyHeaderOnDoubleClick": [value: boolean];
   "update:copySeparator": [value: CopySeparator]; "update:maxActiveSessions": [value: number];

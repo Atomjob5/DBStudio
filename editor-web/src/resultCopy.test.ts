@@ -13,10 +13,14 @@ describe("result copy formatting", () => {
       .toBe('1;Alice, Inc.\nNULL;"line\n""two"""');
   });
 
-  it("preserves JSON values through delimiter quoting", () => {
-    const json = '{"source":"oracle-docker","row":2}';
-    expect(parsePasteText(resultCopyText([{ label: "payload", index: 0 }], [[json]], "data", "comma"), ","))
-      .toEqual([[json]]);
+  it("copies a single value verbatim while retaining reversible quoting for grids", () => {
+    const json = '{"source":"oracle-docker","row":2}\nC:\\tmp\tend';
+    const column = [{ label: "payload", index: 0 }];
+    expect(resultCopyText(column, [[json]], "data", "comma")).toBe(json);
+    expect(resultCopyText(column, [[""]], "data", "comma")).toBe("");
+    expect(resultCopyText(column, [[null]], "data", "comma")).toBe("NULL");
+    expect(parsePasteText(resultCopyText(column, [[json], ["next"]], "data", "comma"), ","))
+      .toEqual([[json], ["next"]]);
   });
 
   it("supports all separator presets and empty loaded data", () => {

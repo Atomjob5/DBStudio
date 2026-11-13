@@ -49,6 +49,11 @@ export class CompletionClient {
       modelVersion, metadataReady }) as Promise<LocalSqlDiagnostics>;
   }
 
+  diagnoseStructure(providerId: string, modelKey: string, modelVersion: number): Promise<LocalSqlDiagnostics> {
+    return this.send({ id: crypto.randomUUID(), type: "diagnose-structure", providerId, modelKey,
+      modelVersion }) as Promise<LocalSqlDiagnostics>;
+  }
+
   resolveResultColumnRemarks(cacheKey: string, providerId: string, sql: string,
                              columns: ResultColumnRemarkLookup[]): Promise<ResolvedResultColumnRemark[]> {
     return this.send({ id: crypto.randomUUID(), type: "result-columns.resolve", cacheKey, providerId,

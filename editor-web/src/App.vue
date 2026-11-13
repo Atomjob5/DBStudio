@@ -288,6 +288,7 @@
                   :auto-memory-reclaim-enabled="settings.autoMemoryReclaimEnabled" :memory-reclaim-threshold-rows="settings.memoryReclaimThresholdRows"
                   @update:auto-memory-reclaim-enabled="updateAutoMemoryReclaimEnabled" @update:memory-reclaim-threshold-rows="updateMemoryReclaimThresholdRows"
                   :stream-batch-rows="settings.streamBatchRows" :clob-max-characters="settings.clobMaxCharacters"
+                  :senior-mode-font-size="settings.seniorModeFontSize"
                   :max-lob-bytes="settings.maxResultLobBytes"
                   :column-layout-scope="settings.columnLayoutScope"
                   :copy-header-on-double-click="settings.copyHeaderOnDoubleClick" :copy-separator="settings.copySeparator"
@@ -311,6 +312,7 @@
                   :completion-cache-loading-count="metadata.completionStats.loadingCount" :can-clear-completion-caches="metadata.canClearCompletions"
                   @update:theme="updateTheme" @update:max-rows="updateMaxRows" @update:max-lob-bytes="updateMaxLobBytes"
                   @update:stream-batch-rows="updateStreamBatchRows" @update:clob-max-characters="updateClobMaxCharacters"
+                  @update:senior-mode-font-size="updateSeniorModeFontSize"
                   @update:column-layout-scope="updateColumnLayoutScope"
                   @update:copy-header-on-double-click="updateCopyHeaderOnDoubleClick"
                   @update:header-sorting-enabled="updateHeaderSortingEnabled"
@@ -3205,6 +3207,11 @@ async function updateClobMaxCharacters(value: number): Promise<void> {
   const previous = settings.clobMaxCharacters; settings.clobMaxCharacters = value;
   try { await rpc.request("settings.update", { key: "result.clobMaxCharacters", value: String(value) }); }
   catch (error) { settings.clobMaxCharacters = previous; reportError(error); }
+}
+async function updateSeniorModeFontSize(value: number): Promise<void> {
+  const previous = settings.seniorModeFontSize; settings.seniorModeFontSize = value;
+  try { await rpc.request("settings.update", { key: "result.seniorModeFontSize", value: String(value) }); }
+  catch (error) { settings.seniorModeFontSize = previous; reportError(error); }
 }
 async function updateColumnLayoutScope(value: ColumnLayoutScope): Promise<void> {
   const previous = settings.columnLayoutScope; settings.columnLayoutScope = value;

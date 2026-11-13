@@ -388,8 +388,8 @@ watch(() => props.rainbowBracketsEnabled, (enabled) => {
 watch(() => [props.completionKey, props.providerId, props.completionRevision, props.completionMetadataReady], () => {
   const model = instance.value?.getModel();
   const key = model && modelKeys.get(model);
-  if (model && key && isCompletionBound()) {
-    synchronizeInBackground(key, model);
+  if (model && key) {
+    if (isCompletionBound() || props.diagnosticsEnabled) synchronizeInBackground(key, model);
     scheduleDiagnostics(key, model, 0);
   } else clearAllDiagnostics();
 });
@@ -408,8 +408,7 @@ watch(() => props.dangerousStatementWarningEnabled, () => {
 function scheduleDiagnostics(key: string, model: monaco.editor.ITextModel, delay = 400): void {
   clearModelDiagnostics(key, model);
   diagnosticScheduler.invalidate();
-  if (!props.diagnosticsEnabled || !isCompletionBound() || props.providerId === "generic"
-      || instance.value?.getModel() !== model) return;
+  if (!props.diagnosticsEnabled || instance.value?.getModel() !== model) return;
   const snapshot: DiagnosticRunIdentity = {
     key,
     version: model.getVersionId(),
@@ -424,34 +423,56 @@ function scheduleDiagnostics(key: string, model: monaco.editor.ITextModel, delay
 async function runDiagnostics(model: monaco.editor.ITextModel,
                               snapshot: DiagnosticRunIdentity,
                               sequence: number): Promise<void> {
-  const localRequest = modelSynchronizer.execute(snapshot.key, model, snapshot.version,
-    () => completionClient.diagnose(snapshot.completionKey, snapshot.providerId, snapshot.key, snapshot.version,
-      snapshot.completionMetadataReady));
-  const serverRequest = rpc.request<SqlDiagnosticsResponse>("sql.diagnostics", {
-    editorId: snapshot.key, text: model.getValue(), modelVersion: snapshot.version,
-  });
-  const [localResult, serverResult] = await Promise.allSettled([localRequest, serverRequest]);
-  const current: DiagnosticRunIdentity = { key: props.modelKey, version: model.getVersionId(),
-    providerId: props.providerId, completionKey: props.completionKey,
-    completionRevision: props.completionRevision,
-    completionMetadataReady: props.completionMetadataReady };
-  if (!diagnosticScheduler.isCurrent(sequence) || instance.value?.getModel() !== model
-      || !sameDiagnosticRun(snapshot, current) || !props.diagnosticsEnabled) return;
+  let structural: LocalSqlDiagnostics = { diagnostics: [], quickFixes: [] };
+  let semantic: LocalSqlDiagnostics = { diagnostics: [], quickFixes: [] };
+  let server: SqlDiagnostic[] = [];
+  const current = (): boolean => {
+    const identity: DiagnosticRunIdentity = { key: props.modelKey, version: model.getVersionId(),
+      providerId: props.providerId, completionKey: props.completionKey,
+      completionRevision: props.completionRevision,
+      completionMetadataReady: props.completionMetadataReady };
+    return diagnosticScheduler.isCurrent(sequence) && instance.value?.getModel() === model
+      && sameDiagnosticRun(snapshot, identity) && props.diagnosticsEnabled;
+  };
+  const publish = (): void => {
+    if (!current()) return;
+    const local = mergeSqlDiagnostics(structural.diagnostics, semantic.diagnostics);
+    const filteredServer = filterServerSqlDiagnostics(model.getValue(), snapshot.providerId,
+      props.dangerousStatementWarningEnabled, server, local);
+    const diagnostics = mergeSqlDiagnostics(local, filteredServer);
+    const seenFixes = new Set<string>();
+    const quickFixes = [...structural.quickFixes, ...semantic.quickFixes].filter((fix) => {
+      const key = JSON.stringify(fix);
+      if (seenFixes.has(key)) return false;
+      seenFixes.add(key);
+      return true;
+    });
+    diagnosticStates.set(snapshot.key, { version: snapshot.version, diagnostics, quickFixes });
+    monaco.editor.setModelMarkers(model, SQL_DIAGNOSTIC_MARKER_OWNER, diagnostics.map((diagnostic) =>
+      sqlDiagnosticMarker(diagnostic, offsetRange(model, diagnostic.startOffset, diagnostic.endOffset),
+        monaco.MarkerSeverity.Error, monaco.MarkerSeverity.Warning)));
+  };
 
-  const local: LocalSqlDiagnostics = localResult.status === "fulfilled"
-    ? localResult.value : { diagnostics: [], quickFixes: [] };
-  const server = serverResult.status === "fulfilled"
-      && serverResult.value.modelVersion === snapshot.version
-      && serverResult.value.providerId === snapshot.providerId
-    ? serverResult.value.diagnostics : [];
-  const filteredServer = filterServerSqlDiagnostics(model.getValue(), snapshot.providerId,
-    props.dangerousStatementWarningEnabled, server, local.diagnostics);
-  const diagnostics = mergeSqlDiagnostics(local.diagnostics, filteredServer);
-  diagnosticStates.set(snapshot.key, { version: snapshot.version, diagnostics,
-    quickFixes: local.quickFixes });
-  monaco.editor.setModelMarkers(model, SQL_DIAGNOSTIC_MARKER_OWNER, diagnostics.map((diagnostic) =>
-    sqlDiagnosticMarker(diagnostic, offsetRange(model, diagnostic.startOffset, diagnostic.endOffset),
-      monaco.MarkerSeverity.Error, monaco.MarkerSeverity.Warning)));
+  try {
+    structural = await modelSynchronizer.execute(snapshot.key, model, snapshot.version,
+      () => completionClient.diagnoseStructure(snapshot.providerId, snapshot.key, snapshot.version));
+    publish();
+  } catch { /* The other diagnostic sources can still complete. */ }
+  if (!current() || snapshot.providerId === "generic") return;
+
+  if (snapshot.completionKey !== "unbound") {
+    void modelSynchronizer.execute(snapshot.key, model, snapshot.version,
+      () => completionClient.diagnose(snapshot.completionKey, snapshot.providerId, snapshot.key, snapshot.version,
+        snapshot.completionMetadataReady)).then((value) => { semantic = value; publish(); }).catch(() => undefined);
+  }
+  void rpc.request<SqlDiagnosticsResponse>("sql.diagnostics", {
+    editorId: snapshot.key, text: model.getValue(), modelVersion: snapshot.version,
+  }).then((value) => {
+    if (value.modelVersion === snapshot.version && value.providerId === snapshot.providerId) {
+      server = value.diagnostics;
+      publish();
+    }
+  }).catch(() => undefined);
 }
 
 function clearModelDiagnostics(key: string, model: monaco.editor.ITextModel): void {
@@ -505,10 +526,8 @@ function switchModel(key: string, value: string): void {
     if (!changingModel) emit("dirty", { editorId: key, content: model.getValue() });
   });
   changingModel = false;
-  if (isCompletionBound()) {
-    synchronizeInBackground(key, model);
-    scheduleDiagnostics(key, model, 0);
-  } else clearModelDiagnostics(key, model);
+  if (isCompletionBound() || props.diagnosticsEnabled) synchronizeInBackground(key, model);
+  scheduleDiagnostics(key, model, 0);
   emitSelectionState();
   instance.value.focus();
 }
@@ -522,7 +541,7 @@ function registerMirrorListener(key: string, model: monaco.editor.ITextModel): v
   mirrorListeners.set(key, model.onDidChangeContent((event) => {
     insertEditors.value?.sourceChanged(key, event.versionId);
     clearModelDiagnostics(key, model);
-    if (isCompletionBound()) {
+    if (isCompletionBound() || props.diagnosticsEnabled) {
       modelSynchronizer.change(key, event.versionId, event.changes.map((change) => ({
         rangeOffset: change.rangeOffset, rangeLength: change.rangeLength, text: change.text
       })));
@@ -599,7 +618,7 @@ function setValue(value: string, key = props.modelKey): void {
   changingModel = true;
   model.setValue(value);
   changingModel = false;
-  if (isCompletionBound()) synchronizeInBackground(key, model);
+  if (isCompletionBound() || props.diagnosticsEnabled) synchronizeInBackground(key, model);
 }
 
 function sourceKey(source: Pick<QueryExecutionSource, "sql" | "startOffset" | "endOffset">): string {

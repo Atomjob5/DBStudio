@@ -15,6 +15,7 @@ describe("SettingsDrawer compact result settings", () => {
         memoryReclaimThresholdRows: 10_000,
         streamBatchRows: 100,
         clobMaxCharacters: 10_000,
+        seniorModeFontSize: 30,
         maxLobBytes: 268_435_456,
         columnLayoutScope: "result",
         copyHeaderOnDoubleClick: true,
@@ -50,13 +51,26 @@ describe("SettingsDrawer compact result settings", () => {
   it("renders compact connection and result settings without the old alert", async () => {
     const wrapper = mountDrawer();
     await flushPromises();
-    expect(wrapper.findAll(".compact-setting-row")).toHaveLength(29);
+    expect(wrapper.findAll(".compact-setting-row")).toHaveLength(30);
     expect(wrapper.findComponent({ name: "ElAlert" }).exists()).toBe(false);
     const separator = wrapper.findAllComponents({ name: "ElRadioGroup" })
       .find((group) => group.props("modelValue") === "comma");
     expect(separator).toBeDefined();
     expect(separator!.findAllComponents({ name: "ElRadioButton" }).map((button) => button.props("value")))
       .toEqual(["comma", "tab", "semicolon", "pipe"]);
+    wrapper.unmount();
+  });
+
+  it("exposes the senior mode default font size in pixels", async () => {
+    const wrapper = mountDrawer();
+    await flushPromises();
+    const number = wrapper.findAllComponents({ name: "ElInputNumber" })
+      .find(item => item.props("ariaLabel") === "老年模式默认字号");
+    expect(number).toBeDefined();
+    expect(number!.props()).toMatchObject({ modelValue: 30, min: 20, max: 36, step: 2, stepStrictly: true });
+    expect(number!.element.parentElement?.textContent).toContain("px");
+    number!.vm.$emit("update:modelValue", 34);
+    expect(wrapper.emitted("update:seniorModeFontSize")).toEqual([[34]]);
     wrapper.unmount();
   });
 

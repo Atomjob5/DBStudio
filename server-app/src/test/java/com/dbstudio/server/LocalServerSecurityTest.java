@@ -8,6 +8,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.dbstudio.desktop.persistence.ConnectionCatalogRepository;
 import com.dbstudio.desktop.persistence.ConnectionProfileRepository;
 import com.dbstudio.desktop.persistence.ConnectionProfileRepository.SavedProfile;
+import com.dbstudio.desktop.persistence.SettingsRepository;
 import com.dbstudio.desktop.web.EditorSessionRegistry.EditorSession;
 import com.dbstudio.spi.ConnectionProfile;
 import java.net.URI;
@@ -54,6 +55,43 @@ class LocalServerSecurityTest {
     @Autowired ObjectMapper mapper;
     @Autowired ConnectionCatalogRepository connectionCatalog;
     @Autowired ConnectionProfileRepository connectionProfiles;
+    @Autowired SettingsRepository settings;
+
+    @Test
+    void validatesPersistsAndRestoresSeniorModeFontSize() throws Exception {
+        String key = "result.seniorModeFontSize";
+        HttpHeaders headers = authenticatedHeaders();
+        Map<String, String> body = new HashMap<String, String>();
+        body.put("key", key);
+        try {
+            ResponseEntity<String> defaults = http.exchange(url("/api/v1/settings"), HttpMethod.GET,
+                    new HttpEntity<String>(headers), String.class);
+            assertTrue(defaults.getBody().contains("\"result.seniorModeFontSize\":\"30\""));
+            for (String value : Arrays.asList("20", "28", "30", "36", "32")) {
+                body.put("value", value);
+                assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
+                        new HttpEntity<Map<String, String>>(body, headers), String.class).getStatusCode());
+            }
+            assertEquals("32", settings.get(key).orElse(null));
+            ResponseEntity<String> saved = http.exchange(url("/api/v1/settings"), HttpMethod.GET,
+                    new HttpEntity<String>(headers), String.class);
+            assertTrue(saved.getBody().contains("\"result.seniorModeFontSize\":\"32\""));
+            for (String value : Arrays.asList("", "19", "21", "37", "30px", "30.0", " 30", "invalid")) {
+                body.put("value", value);
+                ResponseEntity<String> rejected = http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
+                        new HttpEntity<Map<String, String>>(body, headers), String.class);
+                assertEquals(HttpStatus.BAD_REQUEST, rejected.getStatusCode());
+                assertTrue(rejected.getBody().contains("INVALID_SETTING"));
+            }
+            assertEquals("32", settings.get(key).orElse(null));
+            settings.put(key, "31");
+            ResponseEntity<String> restored = http.exchange(url("/api/v1/settings"), HttpMethod.GET,
+                    new HttpEntity<String>(headers), String.class);
+            assertTrue(restored.getBody().contains("\"result.seniorModeFontSize\":\"30\""));
+        } finally {
+            settings.put(key, "30");
+        }
+    }
 
     @Test
     void servesEmbeddedFrontendAndRejectsUnauthenticatedApi() throws Exception {

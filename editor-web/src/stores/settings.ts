@@ -8,6 +8,7 @@ import type { SqlCompletionSnippet } from "../types";
 import { cloneColorSchemes, parseColorSchemeSettings, type ColorSchemeSettings } from "../appearance";
 import { parseSqlCompletionSnippets } from "../completion/snippets";
 import { parseExecutionWarningMinutes } from "../executionWarningSettings";
+import { DEFAULT_SENIOR_MODE_FONT_SIZE, normalizeSeniorModeFontSize } from "../seniorModeFontSize";
 import {
   DEFAULT_SHORTCUT_BINDINGS,
   parseShortcutBindings,
@@ -26,6 +27,7 @@ export const useSettingsStore = defineStore("settings", () => {
   const autoRefreshIntervalSeconds = ref(10);
   const streamBatchRows = ref(100);
   const clobMaxCharacters = ref(10_000);
+  const seniorModeFontSize = ref(DEFAULT_SENIOR_MODE_FONT_SIZE);
   const maxResultLobBytes = ref(268_435_456);
   const columnLayoutScope = ref<ColumnLayoutScope>("result");
   const columnJumpPanelPinned = ref(false);
@@ -80,6 +82,7 @@ export const useSettingsStore = defineStore("settings", () => {
     const clobCharacters = Number.parseInt(settings["result.clobMaxCharacters"] ?? "10000", 10);
     clobMaxCharacters.value = Number.isFinite(clobCharacters)
       ? Math.max(1, Math.min(1_000_000, clobCharacters)) : 10_000;
+    seniorModeFontSize.value = normalizeSeniorModeFontSize(settings["result.seniorModeFontSize"]);
     const lobBytes = Number.parseInt(settings["result.edit.maxLobBytes"] ?? "268435456", 10);
     maxResultLobBytes.value = Number.isFinite(lobBytes) ? lobBytes : 268_435_456;
     columnLayoutScope.value = settings["result.columnLayoutScope"] === "editor" ? "editor" : "result";
@@ -145,7 +148,7 @@ export const useSettingsStore = defineStore("settings", () => {
     completionSnippets.value = value.map((item) => ({ ...item }));
   }
 
-  return { fileSortField, fileSortDirection, fileRecentHeight, maxResultRows, autoMemoryReclaimEnabled, memoryReclaimThresholdRows, autoRefreshIntervalSeconds, streamBatchRows, clobMaxCharacters, maxResultLobBytes, columnLayoutScope, copyHeaderOnDoubleClick, copySeparator,
+  return { fileSortField, fileSortDirection, fileRecentHeight, maxResultRows, autoMemoryReclaimEnabled, memoryReclaimThresholdRows, autoRefreshIntervalSeconds, streamBatchRows, clobMaxCharacters, seniorModeFontSize, maxResultLobBytes, columnLayoutScope, copyHeaderOnDoubleClick, copySeparator,
     headerSortingEnabled, headerFilteringEnabled, showColumnRemarksInHeader, zebraStripesEnabled,
     compareHighlightMode, compareScope, compareCaseSensitive, showSelectedColumnRemarks, columnJumpPanelPinned,
     scrollOptimizationBufferScreens,

@@ -27,6 +27,7 @@ import com.dbstudio.spi.SqlDmlRiskAnalyzer;
 import com.dbstudio.spi.SqlStatement;
 import com.dbstudio.spi.SqlSyntaxDiagnosticSupport;
 import com.dbstudio.spi.SqlTextCompactor;
+import com.dbstudio.spi.SqlTextFormatter;
 import com.dbstudio.spi.StatementType;
 import com.dbstudio.spi.TransactionEffect;
 import java.sql.Types;
@@ -165,11 +166,7 @@ public class OracleDialect implements SqlDialect {
     }
 
     @Override public String format(String sql) {
-        if (sql == null || sql.trim().isEmpty()) return sql == null ? "" : sql;
-        try { return SQLUtils.format(sql, DbType.oracle); }
-        catch (RuntimeException exception) {
-            throw new IllegalArgumentException("无法格式化当前 Oracle SQL：" + exception.getMessage(), exception);
-        }
+        return SqlTextFormatter.format(sql, false);
     }
 
     @Override public List<SqlDiagnostic> syntaxDiagnostics(String script) {

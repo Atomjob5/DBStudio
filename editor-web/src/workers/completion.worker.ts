@@ -27,7 +27,7 @@ import type {
 } from "../types";
 import type { CompletionWorkerRequest, CompletionWorkerResponse } from "../completion/workerProtocol";
 import { CompletionDocumentMirror } from "../completion/documentMirror";
-import { resolveLocalSqlDiagnostics } from "../completion/sqlDiagnostics";
+import { resolveLocalSqlDiagnostics, resolveSqlStructureDiagnostics } from "../completion/sqlDiagnostics";
 
 interface LegacyStoredSnapshot {
   cacheKey: string;
@@ -142,6 +142,9 @@ async function handle(request: CompletionWorkerRequest) {
     return resolveCompletion(entry?.index, { providerId: request.providerId, sql,
       cursorOffset: request.cursorOffset, prefix: request.prefix, limit: request.limit,
       preciseMatchingEnabled: request.preciseMatchingEnabled });
+  }
+  if (request.type === "diagnose-structure") {
+    return resolveSqlStructureDiagnostics(request.providerId, documents.read(request.modelKey, request.modelVersion));
   }
   if (request.type === "diagnose") {
     const sql = documents.read(request.modelKey, request.modelVersion);

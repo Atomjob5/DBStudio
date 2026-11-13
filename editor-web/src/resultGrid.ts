@@ -1,6 +1,6 @@
-import { escapeDelimitedValue } from "./resultCopy";
+import { resultCopyText } from "./resultCopy";
 import type { QueryColumn, QueryMutationKey, QueryMutationTarget } from "./types";
-import { separatorCharacter, type CopySeparator } from "./resultCopy";
+import type { CopySeparator } from "./resultCopy";
 import { projectedRows, ResultRowsSnapshot, snapshotFor, viewFor } from "./resultRows";
 
 export type SortDirection = "asc" | "desc";
@@ -243,13 +243,7 @@ export function selectRows(order: number[], current: number[], anchor: number | 
 
 export function copyGrid(columns: Array<{ label: string; index: number }>, rows: ViewRow[],
                          includeHeaders: boolean, separator: CopySeparator): string {
-  const delimiter = separatorCharacter(separator);
-  const line = (values: Array<string | null | undefined>) => values.map((value) =>
-    escapeDelimitedValue(value === null || value === undefined ? "NULL" : value, delimiter)).join(delimiter);
-  const output: string[] = [];
-  if (includeHeaders) output.push(line(columns.map((column) => column.label)));
-  for (const row of rows) output.push(line(columns.map((column) => row.cells[column.index])));
-  return output.join("\n");
+  return resultCopyText(columns, rows.map((row) => row.cells), includeHeaders ? "headers-and-data" : "data", separator);
 }
 
 export function copyInPredicate(columns: Array<{ index: number; label?: string; quotedLabel?: string; jdbcType: number }>,

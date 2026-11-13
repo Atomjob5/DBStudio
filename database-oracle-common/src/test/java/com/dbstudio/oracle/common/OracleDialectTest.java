@@ -17,6 +17,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class OracleDialectTest {
     private final OracleDialect dialect = new OracleDialect();
 
+    @Test void formatsWithoutRemovingOrDuplicatingComments() {
+        String source = "-- header\nselect /* keep inline */ q'[it's  text]' as Mixed from dual; -- tail\n/* final */";
+        String formatted = dialect.format(source);
+        assertEquals("-- header\nselect /* keep inline */ q'[it's  text]' as Mixed\nfrom dual;\n-- tail\n/* final */", formatted);
+        assertEquals(formatted, dialect.format(formatted));
+    }
+
     @Test void splitsSqlAndPlSqlWithoutSendingSlash() {
         String script = "SELECT 1 FROM dual;\nCREATE OR REPLACE PROCEDURE demo AS\n"
                 + "BEGIN\n  INSERT INTO audit_log(id) VALUES (1);\n  COMMIT;\nEND;\n/\nSELECT 2 FROM dual;";

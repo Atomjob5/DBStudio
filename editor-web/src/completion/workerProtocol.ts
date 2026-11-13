@@ -13,6 +13,7 @@ export type CompletionWorkerRequest =
       preciseMatchingEnabled: boolean }
   | { id: string; type: "diagnose"; cacheKey: string; providerId: string; modelKey: string;
       modelVersion: number; metadataReady: boolean }
+  | { id: string; type: "diagnose-structure"; providerId: string; modelKey: string; modelVersion: number }
   | { id: string; type: "result-columns.resolve"; cacheKey: string; providerId: string;
       sql: string; columns: ResultColumnRemarkLookup[] }
   | { id: string; type: "query.enrich"; cacheKey: string; providerId: string; url: string;

@@ -1247,6 +1247,193 @@ test("clones all selected result rows as local insert drafts", async ({ page }) 
   await expect(page.getByText("200 行 · 38 ms", { exact: true })).toBeVisible();
 });
 
+async function seedValuePreviews(page: Page, values: Array<string | null>): Promise<void> {
+  await expect(page.locator(".editor-tab-title").first()).toBeVisible();
+  await page.evaluate(async values => {
+    const queryPath = "/src/stores/query.ts";
+    const editorPath = "/src/stores/editor.ts";
+    const store = (await import(queryPath)).useQueryStore();
+    const editorId = (await import(editorPath)).useEditorStore().activeId;
+    store.start(editorId, "reading-preview");
+    store.addResult(editorId, { resultIndex: 0, sql: "select id, name from sample", type: "QUERY",
+      columns: ["id", "name"], columnDetails: ["id", "name"].map(name => ({
+        label: name, name, typeName: "VARCHAR", jdbcType: 12, remarks: "", catalog: "", schema: "", table: "sample"
+      })), rows: values.map((value, rowIndex) => [String(rowIndex + 1), value]),
+      updateCount: -1, truncated: false, complete: true, durationMs: 1 });
+    store.complete(editorId, { durationMs: 1 });
+  }, values);
+}
+
+test("large text reading preserves native copy, font state and both result preview entries", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const value = "ABC123456789XY中文，abcdefghi  123456789012\n第二行🙂\tA1B2C3D4";
+  await seedValuePreviews(page, [value, '{"id":"ABC123456789XY"}', "", null]);
+  const cell = (row: number) => page.locator(`.record-view--grid .result-cell[data-grid-row="${row}"][data-grid-column="1"]`);
+  const dialog = page.locator(".result-value-dialog");
+  const content = dialog.locator(".result-value-reading");
+  await cell(0).dblclick();
+  await expect(dialog.getByRole("tab")).toHaveText(["文本", "老年模式"]);
+  await expect(dialog.locator(".result-value-content")).toHaveText(value);
+  await dialog.getByRole("tab", { name: "文本", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.getByRole("tab", { name: "老年模式", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(content).toBeVisible();
+
+  const groups = content.locator(".result-value-reading-group");
+  const first = (await groups.nth(0).boundingBox())!;
+  const third = (await groups.nth(2).boundingBox())!;
+  await page.mouse.move(first.x + 1, first.y + first.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(third.x + third.width - 1, third.y + third.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("ABC123456789XY");
+  await page.keyboard.press("ControlOrMeta+C");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("ABC123456789XY");
+
+  await content.evaluate(element => {
+    const range = document.createRange(); range.selectNodeContents(element);
+    const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+  });
+  await page.keyboard.press("ControlOrMeta+C");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(value);
+  const increase = dialog.getByRole("button", { name: "放大字号", exact: true });
+  await increase.focus();
+  await page.keyboard.press("Enter");
+  await expect(content).toHaveCSS("font-size", "32px");
+  await dialog.getByRole("tab", { name: "文本", exact: true }).click();
+  await dialog.getByRole("tab", { name: "老年模式", exact: true }).click();
+  await expect(content).toHaveCSS("font-size", "32px");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await cell(0).dblclick();
+  await expect(dialog.getByRole("tab", { name: "文本", exact: true })).toHaveAttribute("aria-selected", "true");
+  await dialog.getByRole("tab", { name: "老年模式", exact: true }).click();
+  await expect(content).toHaveCSS("font-size", "30px");
+  await page.keyboard.press("Escape");
+
+  await cell(0).click();
+  await page.getByRole("button", { name: "单个记录查看", exact: true }).click();
+  await page.locator('.record-view--detail .result-cell[data-grid-row="1"][data-grid-column="1"]').dblclick();
+  await dialog.getByRole("tab", { name: "老年模式", exact: true }).click();
+  expect(await content.textContent()).toBe(value);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "返回结果表格", exact: true }).click();
+  await cell(1).dblclick();
+  await expect(dialog.getByRole("tab")).toHaveText(["文本", "老年模式", "JSON"]);
+  await page.setViewportSize({ width: 320, height: 700 });
+  const jsonTab = await dialog.getByRole("tab", { name: "JSON", exact: true }).boundingBox();
+  const closeButton = await dialog.locator(".el-dialog__headerbtn").boundingBox();
+  expect(jsonTab!.x + jsonTab!.width).toBeLessThanOrEqual(closeButton!.x);
+  await dialog.getByRole("tab", { name: "JSON", exact: true }).click();
+  await expect(dialog.locator(".result-value-json")).toHaveText('{\n  "id": "ABC123456789XY"\n}');
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await cell(2).dblclick();
+  await dialog.getByRole("tab", { name: "老年模式", exact: true }).click();
+  await expect(content).toBeEmpty();
+  await page.keyboard.press("Escape");
+  await cell(3).dblclick();
+  await expect(dialog.getByRole("tab")).toHaveCount(0);
+  await expect(dialog.locator(".result-value-content")).toHaveText("NULL");
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`large text reading wraps intact groups at maximum font size in narrow ${theme} windows`, async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    const value = "ABC123456789XY中文，abcdefghi  123456789012\n第二行🙂\tA1B2C3D4\n".repeat(30);
+    await seedValuePreviews(page, [value]);
+    if (theme === "dark") await page.getByRole("button", { name: "切换界面主题", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.locator('.record-view--grid .result-cell[data-grid-row="0"][data-grid-column="1"]').dblclick();
+    const dialog = page.locator(".result-value-dialog");
+    await dialog.getByRole("tab", { name: "老年模式", exact: true }).click();
+    const content = dialog.locator(".result-value-reading");
+    const increase = dialog.getByRole("button", { name: "放大字号", exact: true });
+    for (let index = 0; index < 3; index++) await increase.click();
+    await expect(increase).toBeDisabled();
+    await page.setViewportSize({ width: 480, height: 700 });
+    const headerGeometry = await dialog.evaluate(element => {
+      const header = element.querySelector(".el-dialog__header")!.getBoundingClientRect();
+      const tabs = element.querySelector(".result-value-tabs .el-tabs__header")!.getBoundingClientRect();
+      const close = element.querySelector(".el-dialog__headerbtn")!.getBoundingClientRect();
+      const tools = element.querySelector(".result-value-reading-tools")!.getBoundingClientRect();
+      return { headerTop: header.top, headerBottom: header.bottom, tabsTop: tabs.top, tabsBottom: tabs.bottom,
+        tabsRight: tabs.right, closeTop: close.top, closeBottom: close.bottom, closeLeft: close.left, toolsTop: tools.top };
+    });
+    expect(Math.abs(headerGeometry.tabsTop - headerGeometry.headerTop)).toBeLessThanOrEqual(1);
+    expect(Math.abs(headerGeometry.tabsBottom - headerGeometry.headerBottom)).toBeLessThanOrEqual(1);
+    expect(Math.abs(headerGeometry.closeTop - headerGeometry.tabsTop)).toBeLessThanOrEqual(1);
+    expect(headerGeometry.tabsRight).toBeLessThanOrEqual(headerGeometry.closeLeft);
+    expect(headerGeometry.toolsTop).toBeGreaterThanOrEqual(headerGeometry.headerBottom);
+    const geometry = await content.evaluate(element => {
+      const style = getComputedStyle(element);
+      const groups = Array.from(element.querySelectorAll(".result-value-reading-group"));
+      const bounds = element.getBoundingClientRect();
+      return {
+        fontSize: style.fontSize, lineHeight: style.lineHeight, letterSpacing: style.letterSpacing,
+        color: style.color, expectedColor: style.getPropertyValue("--db-text").trim(),
+        scrollWidth: element.scrollWidth, width: element.clientWidth, height: element.clientHeight,
+        scrollHeight: element.scrollHeight, top: bounds.top, bottom: bounds.bottom,
+        groupLines: groups.slice(0, 3).map(group => group.getBoundingClientRect().top),
+        intact: groups.every(group => group.getClientRects().length === 1),
+        groupGap: getComputedStyle(groups[1]).marginInlineStart
+      };
+    });
+    expect(geometry).toMatchObject({ fontSize: "36px", lineHeight: "64.8px", letterSpacing: "4.32px", groupGap: "27px", intact: true });
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width);
+    expect(geometry.scrollHeight).toBeGreaterThan(geometry.height);
+    expect(geometry.bottom).toBeLessThanOrEqual(700);
+    expect(geometry.groupLines[1]).toBeGreaterThan(geometry.groupLines[0]);
+    expect(await content.textContent()).toBe(value);
+    await expect(content).toHaveCSS("color", theme === "light" ? "rgb(29, 29, 31)" : "rgb(245, 245, 247)");
+    await dialog.screenshot({ path: testInfo.outputPath(`large-text-reading-${theme}.png`) });
+    await content.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    expect(await content.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  });
+}
+
+test("senior mode uses the configured default while keeping window changes temporary", async ({ page }) => {
+  test.setTimeout(60_000);
+  await seedValuePreviews(page, ["ABC123456789"]);
+  await page.locator('button[aria-label="更多操作"]').click();
+  await page.getByRole("menuitem", { name: "设置", exact: true }).click();
+  const settings = page.locator(".settings-drawer");
+  await expect(settings.locator(".compact-setting-row")).toHaveCount(30);
+  const row = settings.locator(".result-settings .compact-setting-row").filter({ hasText: "老年模式默认字号" });
+  const fontSize = row.locator("input");
+  await expect(fontSize).toHaveValue("30");
+  await expect(row).toContainText("px");
+  await fontSize.fill("31");
+  await fontSize.blur();
+  await expect(fontSize).toHaveValue("32");
+  await fontSize.fill("28");
+  await fontSize.blur();
+  await expect.poll(() => page.evaluate(async () => {
+    const path = "/src/stores/settings.ts";
+    return (await import(path)).useSettingsStore().seniorModeFontSize;
+  })).toBe(28);
+  const saved = await page.evaluate(async () => {
+    const path = "/src/bridge/mock.ts";
+    const { developmentMockRequest } = await import(path);
+    const bootstrap = await developmentMockRequest("app.bootstrap", {}, () => {});
+    return bootstrap.settings["result.seniorModeFontSize"];
+  });
+  expect(saved).toBe("28");
+  await settings.getByRole("button", { name: "Close this dialog", exact: true }).click();
+  const cell = page.locator('.record-view--grid .result-cell[data-grid-row="0"][data-grid-column="1"]');
+  const dialog = page.locator(".result-value-dialog");
+  await cell.dblclick();
+  await dialog.getByRole("tab", { name: "老年模式", exact: true }).click();
+  await expect(dialog.locator(".result-value-reading")).toHaveCSS("font-size", "28px");
+  await dialog.getByRole("button", { name: "放大字号", exact: true }).click();
+  await expect(dialog.locator(".result-value-reading")).toHaveCSS("font-size", "30px");
+  await page.keyboard.press("Escape");
+  await cell.dblclick();
+  await dialog.getByRole("tab", { name: "老年模式", exact: true }).click();
+  await expect(dialog.locator(".result-value-reading")).toHaveCSS("font-size", "28px");
+});
+
 async function setSnapshotSwitch(dialog: Locator, name: string, checked: boolean): Promise<void> {
   const input = dialog.getByRole("switch", { name, exact: true });
   if (await input.isChecked() !== checked) await input.locator("..").click();
@@ -2116,7 +2303,7 @@ test("supports Apple appearance, system theme settings and compact windows", asy
   await expect(page.getByText("斑马纹", { exact: true })).toBeVisible();
   await expect(page.getByText("多列复制分隔符", { exact: true })).toBeVisible();
   const compactRows = page.locator(".settings-drawer .compact-setting-row");
-  await expect(compactRows).toHaveCount(27);
+  await expect(compactRows).toHaveCount(30);
   expect(await compactRows.evaluateAll((rows) => rows.every((row) => {
     const style = getComputedStyle(row);
     const label = row.querySelector(".el-form-item__label")?.getBoundingClientRect();

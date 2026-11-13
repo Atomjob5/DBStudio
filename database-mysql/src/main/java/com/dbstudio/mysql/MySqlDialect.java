@@ -24,6 +24,7 @@ import com.dbstudio.spi.SqlDmlRiskAnalyzer;
 import com.dbstudio.spi.SqlStatement;
 import com.dbstudio.spi.SqlSyntaxDiagnosticSupport;
 import com.dbstudio.spi.SqlTextCompactor;
+import com.dbstudio.spi.SqlTextFormatter;
 import com.dbstudio.spi.StatementType;
 import com.dbstudio.spi.DatabaseObject;
 import com.dbstudio.spi.TransactionEffect;
@@ -212,14 +213,7 @@ public final class MySqlDialect implements SqlDialect {
 
     @Override
     public String format(String sql) {
-        if (sql == null || sql.trim().isEmpty()) {
-            return sql == null ? "" : sql;
-        }
-        try {
-            return SQLUtils.format(sql, DbType.mysql);
-        } catch (RuntimeException exception) {
-            throw new IllegalArgumentException("无法格式化当前 SQL：" + exception.getMessage(), exception);
-        }
+        return SqlTextFormatter.format(sql, true);
     }
 
     @Override

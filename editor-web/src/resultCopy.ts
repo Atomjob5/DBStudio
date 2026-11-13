@@ -29,6 +29,9 @@ export function escapeDelimitedValue(value: string, separator: string): string {
 
 export function resultCopyText(columns: CopyColumn[], rows: Array<Array<string | null>>,
                                mode: ResultCopyMode, separator: CopySeparator): string {
+  if (mode === "data" && columns.length === 1 && rows.length === 1) {
+    return rows[0][columns[0].index] ?? "NULL";
+  }
   const delimiter = separatorCharacter(separator);
   const line = (values: Array<string | null | undefined>) => values
     .map((value) => escapeDelimitedValue(value === null || value === undefined ? "NULL" : value, delimiter))

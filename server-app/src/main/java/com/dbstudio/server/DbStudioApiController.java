@@ -112,7 +112,7 @@ public final class DbStudioApiController {
     private static final List<String> SETTING_KEYS = Arrays.asList(
             "performance.autoMemoryReclaimEnabled", "performance.memoryReclaimThresholdRows",
             "ui.theme", "result.maxRows", "result.autoRefreshIntervalSeconds", "result.streamBatchRows", "result.clobMaxCharacters", "result.columnLayoutScope",
-            "result.copyHeaderOnDoubleClick", "result.copySeparator",
+            "result.copyHeaderOnDoubleClick", "result.copySeparator", "result.seniorModeFontSize",
             "result.headerSortingEnabled", "result.headerFilteringEnabled", "result.showColumnRemarksInHeader",
             "result.zebraStripesEnabled", "result.compareHighlightMode", "result.compareScope",
             "result.compareCaseSensitive", "result.columnJumpPanelPinned",
@@ -1614,7 +1614,11 @@ public final class DbStudioApiController {
     public Map<String, Object> format(@PathVariable String workspaceId,
                                       @RequestBody Map<String, Object> body) {
         DatabaseProvider provider = databaseFor(workspaces.require(workspaceId), body).provider();
-        return ApiPayloads.map("text", provider.dialect().format(ApiPayloads.text(body, "text")));
+        try {
+            return ApiPayloads.map("text", provider.dialect().format(ApiPayloads.text(body, "text")));
+        } catch (IllegalArgumentException exception) {
+            throw new ApiException("SQL_FORMAT_UNSAFE", "无法安全格式化当前 SQL，请检查字符串、注释或转义方式", exception);
+        }
     }
 
     @PostMapping("/workspaces/{workspaceId}/sql/compact")
@@ -1794,6 +1798,9 @@ public final class DbStudioApiController {
             } catch (NumberFormatException exception) {
                 throw new ApiException("INVALID_SETTING", "流式推送行数必须在 1 到 1000 之间");
             }
+        }
+        if ("result.seniorModeFontSize".equals(key) && !isValidSeniorModeFontSize(value)) {
+            throw new ApiException("INVALID_SETTING", "老年模式默认字号必须是 20 到 36 之间的偶数");
         }
         if ("result.clobMaxCharacters".equals(key)) {
             try {
@@ -2943,6 +2950,9 @@ public final class DbStudioApiController {
         if (!result.containsKey("result.clobMaxCharacters")) {
             result.put("result.clobMaxCharacters", String.valueOf(QueryRunner.DEFAULT_CLOB_MAX_CHARACTERS));
         }
+        if (!isValidSeniorModeFontSize(result.get("result.seniorModeFontSize"))) {
+            result.put("result.seniorModeFontSize", "30");
+        }
         if (!result.containsKey("result.columnLayoutScope")) result.put("result.columnLayoutScope", "result");
         if (!result.containsKey("result.columnJumpPanelPinned")) result.put("result.columnJumpPanelPinned", "false");
         if (!result.containsKey("result.copyHeaderOnDoubleClick")) result.put("result.copyHeaderOnDoubleClick", "true");
@@ -2985,6 +2995,16 @@ public final class DbStudioApiController {
             result.put("connection.transactionDisconnectRollbackMinutes", "10");
         }
         return result;
+    }
+
+    private static boolean isValidSeniorModeFontSize(String value) {
+        if (value == null || !value.matches("[0-9]+")) return false;
+        try {
+            int size = Integer.parseInt(value);
+            return size >= 20 && size <= 36 && size % 2 == 0;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
     }
 
     @SuppressWarnings("unchecked")

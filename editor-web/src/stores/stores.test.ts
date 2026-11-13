@@ -462,6 +462,20 @@ describe("application stores", () => {
     settings.initialize({ "result.autoRefreshIntervalSeconds": "3601" }, []);
     expect(settings.autoRefreshIntervalSeconds).toBe(10);
   });
+
+  it("loads a valid senior mode font size and defaults missing or invalid values to 30", () => {
+    const settings = useSettingsStore();
+    for (const value of ["20", "28", "30", "36"]) {
+      settings.initialize({ "result.seniorModeFontSize": value }, []);
+      expect(settings.seniorModeFontSize).toBe(Number(value));
+    }
+    for (const value of ["", "19", "21", "37", "30px", "30.0", " 30", "NaN"]) {
+      settings.initialize({ "result.seniorModeFontSize": value }, []);
+      expect(settings.seniorModeFontSize).toBe(30);
+    }
+    settings.initialize({}, []);
+    expect(settings.seniorModeFontSize).toBe(30);
+  });
 });
 
 function summary(sourceProfileId: string, objectCount: number, columnCount: number, estimatedBytes: number): CompletionCacheSummary {
