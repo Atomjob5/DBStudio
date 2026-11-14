@@ -1,22 +1,18 @@
 <template>
   <div class="result-virtual-grid"
-       :class="{ 'is-seeking': seeking, 'is-scrollbar-dragging': scrollbarDragging }"
-       role="table" :aria-rowcount="rows.length" :aria-colcount="columns.length + 1"
-       :aria-busy="seeking">
+       :class="{ 'is-scrollbar-dragging': scrollbarDragging }"
+       role="table" aria-busy="false" :aria-rowcount="rows.length" :aria-colcount="columns.length + 1">
     <div class="result-virtual-grid__header" role="row" :style="headerStyle">
       <span class="result-row-number result-row-number-header result-virtual-grid__gutter"
             role="columnheader" title="双击全选当前结果" @dblclick="handleHeaderDoubleClick">#</span>
       <div class="result-virtual-grid__header-viewport" :style="headerViewportStyle">
-        <div class="result-virtual-grid__header-canvas" :style="headerCanvasStyle">
+        <div ref="headerCanvas" class="result-virtual-grid__header-canvas" :style="headerCanvasStyle">
           <div v-for="entry in visibleColumns" :key="entry.slot"
                class="result-virtual-grid__header-cell" role="columnheader"
                :class="{ 'result-column-jump-highlight': highlightedColumn === entry.column.sourceIndex }"
                :data-grid-column="entry.column.visibleIndex"
                :style="headerCellStyle(entry.index)">
-            <span v-if="seeking" class="result-virtual-grid__seek-header" :title="entry.column.label">
-              {{ entry.column.label }}
-            </span>
-            <StableHeaderRenderer v-else :renderer="entry.column.headerRenderer" />
+            <StableHeaderRenderer :renderer="entry.column.headerRenderer" />
           </div>
         </div>
       </div>
@@ -41,15 +37,14 @@
                 :title="`选择第 ${entry.row.sourceIndex + 1} 行；按住拖动可连续选择多行`">
             {{ entry.row.sourceIndex + 1 }}
           </span>
-          <span v-for="columnEntry in visibleColumns" :key="columnEntry.slot"
+          <span v-for="columnEntry in entry.cells" :key="columnEntry.slot"
                 class="result-cell result-virtual-grid__cell"
-                :class="seeking ? 'result-virtual-grid__cell--seeking' : cellClasses(entry.index, columnEntry.column)"
+                :class="cellClasses(entry.row, entry.index, columnEntry.column, columnEntry)"
                 role="cell" data-grid-kind="cell" :data-grid-row="entry.index"
                 :data-grid-column="columnEntry.column.visibleIndex"
-                :style="cellStyle(columnEntry.index)"
-                :title="seeking ? undefined : cellTitle(entry.row, columnEntry.column)">
-            <span v-if="seeking" class="result-virtual-grid__seek-bar" aria-hidden="true" />
-            <input v-else-if="isEditing(entry.row, columnEntry.column)" v-focus
+                :style="columnEntry.style"
+                :title="columnEntry.title">
+            <input v-if="isEditing(entry.row, columnEntry.column)" v-focus
                    class="result-cell-editor" :value="editingValue ?? ''"
                    aria-label="编辑结果值"
                    @pointerdown.stop @dblclick.stop
@@ -57,12 +52,11 @@
                    @keydown.enter.prevent.stop="$emit('commit-edit', 'enter')"
                    @keydown.esc.prevent.stop="$emit('cancel-edit')"
                    @blur="$emit('commit-edit', 'blur')" />
-            <template v-else>{{ cellText(entry.row, columnEntry.column) }}</template>
+            <template v-else>{{ columnEntry.text }}</template>
           </span>
         </div>
       </div>
     </div>
-    <span v-if="seeking" class="result-virtual-grid__seek-status" role="status">快速定位中…</span>
     <div v-if="hasFooter" class="result-virtual-grid__footer"><slot name="footer" /></div>
   </div>
 </template>
@@ -73,7 +67,7 @@ import type { PropType, VNodeChild } from "vue";
 import type { CellRange, ViewRow } from "../resultGrid";
 import { normalizeRange } from "../resultGrid";
 import {
-  clampScroll, columnMetrics, containsRange, visibleColumnRange, visibleRowRange,
+  clampScroll, columnMetrics, containsRange, resultCellPreview, visibleColumnRange, visibleRowRange,
   type ResultGridScrollPosition, type ResultViewIdentity, type ResultVirtualColumn, type VirtualRange
 } from "../resultVirtualGrid";
 
@@ -81,8 +75,6 @@ const ROW_HEIGHT = 32;
 const GUTTER_WIDTH = 34;
 const SCROLLBAR_HIT_SIZE = 8;
 const MAX_RENDERED_CELLS = 800;
-const SEEK_JUMP_VIEWPORT_RATIO = 0.75;
-const SEEK_SETTLE_MS = 80;
 
 const StableHeaderRenderer = defineComponent({
   name: "StableHeaderRenderer",
@@ -131,6 +123,12 @@ const emit = defineEmits<{
 }>();
 
 const viewport = ref<HTMLElement>();
+const headerCanvas = ref<HTMLElement>();
+function syncHeaderScroll(): void {
+  // Native scrolling owns body movement. Updating only this transform avoids
+  // invalidating the entire Vue cell tree for every horizontal pixel.
+  if (headerCanvas.value) headerCanvas.value.style.transform = `translate3d(${- (viewport.value?.scrollLeft ?? 0)}px, 0, 0)`;
+}
 // Capture once: later saves update the parent's position prop while this grid is active.
 let pendingInitialPosition = props.initialScrollPosition ? { ...props.initialScrollPosition } : undefined;
 let unmounted = false;
@@ -150,9 +148,7 @@ const rowRange = ref<VirtualRange>({ start: 0, end: 0 });
 const columnRange = ref<VirtualRange>({ start: 0, end: 0 });
 const rowSlots = ref<RenderSlot[]>([]);
 const columnSlots = ref<RenderSlot[]>([]);
-const seeking = ref(false);
 const scrollbarDragging = ref(false);
-const scrollLeft = ref(0);
 const verticalScrollbarWidth = ref(0);
 const columnWidths = computed(() => props.columns.map((column) => column.width));
 const metrics = computed(() => columnMetrics(columnWidths.value));
@@ -163,10 +159,18 @@ const selectedColumnSet = computed(() => new Set(props.selectedColumnSources ?? 
 const normalizedSelection = computed(() => props.cellRange ? normalizeRange(props.cellRange) : undefined);
 const visibleRows = computed(() => rowSlots.value
   .filter((entry) => entry.index < props.rows.length)
-  .map((entry) => ({ ...entry, row: props.rows[entry.index] })));
+  .map((entry) => {
+    const row = props.rows[entry.index];
+    return { ...entry, row, cells: visibleColumns.value.map(column => {
+      const value = row.cells[column.column.sourceIndex] ?? null;
+      return { ...column, text: resultCellPreview(value ?? 'NULL'),
+        title: value !== null && value.length >= 40 ? resultCellPreview(value, 2048) : undefined,
+        isNull: value === null, isBinary: value?.startsWith('0x') ?? false };
+    }) };
+  }));
 const visibleColumns = computed(() => columnSlots.value
   .filter((entry) => entry.index < props.columns.length)
-  .map((entry) => ({ ...entry, column: props.columns[entry.index] })));
+  .map((entry) => ({ ...entry, column: props.columns[entry.index], style: cellStyle(entry.index) })));
 const canvasStyle = computed(() => ({
   width: `${GUTTER_WIDTH + metrics.value.totalWidth}px`,
   minWidth: "100%",
@@ -179,15 +183,12 @@ const headerStyle = computed(() => ({
 const headerViewportStyle = computed(() => ({ right: `${verticalScrollbarWidth.value}px` }));
 const headerCanvasStyle = computed(() => ({
   width: `${metrics.value.totalWidth}px`,
-  height: `${props.headerHeight}px`,
-  transform: `translate3d(${-scrollLeft.value}px, 0, 0)`
+  height: `${props.headerHeight}px`
 }));
 
 let refreshFrame = 0;
-let settleTimer = 0;
 let resizeObserver: ResizeObserver | undefined;
 let lastPointerKey = "";
-let lastObservedScrollLeft = 0;
 let editingCommitRequested = false;
 
 interface RenderSlot {
@@ -280,15 +281,21 @@ function commitEditingCellOutside(nextRows: VirtualRange, nextColumns: VirtualRa
   const editing = props.editingCell;
   if (!editing || editingCommitRequested
       || nextRows.end <= nextRows.start || nextColumns.end <= nextColumns.start) return;
-  const rowIndex = props.rows.findIndex((row) => row.sourceIndex === editing.rowIndex);
-  const columnIndex = props.columns.findIndex((column) => column.sourceIndex === editing.columnIndex);
-  if (rowIndex >= nextRows.start && rowIndex < nextRows.end
-      && columnIndex >= nextColumns.start && columnIndex < nextColumns.end) return;
+  // The edited row only needs to remain inside the rendered window. Scanning
+  // a lazy projection of the entire result here defeats virtualization.
+  let rowVisible = false, columnVisible = false;
+  for (let index = nextRows.start; index < nextRows.end; index++) {
+    if (props.rows[index]?.sourceIndex === editing.rowIndex) { rowVisible = true; break; }
+  }
+  for (let index = nextColumns.start; index < nextColumns.end; index++) {
+    if (props.columns[index]?.sourceIndex === editing.columnIndex) { columnVisible = true; break; }
+  }
+  if (rowVisible && columnVisible) return;
   editingCommitRequested = true;
   emit("commit-edit", "viewport");
 }
 
-function refreshWindow(bufferScreens = seeking.value ? 0 : props.bufferScreens): void {
+function refreshWindow(bufferScreens = props.bufferScreens): void {
   refreshFrame = 0;
   const element = viewport.value;
   if (!element) return;
@@ -300,44 +307,8 @@ function scheduleWindowRefresh(): void {
   if (!refreshFrame) refreshFrame = requestFrame(() => refreshWindow());
 }
 
-function startOrContinueSeeking(firstJump: boolean): void {
-  if (settleTimer) window.clearTimeout(settleTimer);
-  if (firstJump) {
-    seeking.value = true;
-    if (refreshFrame) {
-      cancelFrame(refreshFrame);
-      refreshFrame = 0;
-    }
-    refreshWindow(0);
-  } else {
-    scheduleWindowRefresh();
-  }
-  settleTimer = window.setTimeout(finishSeeking, SEEK_SETTLE_MS);
-}
-
-function finishSeeking(): void {
-  settleTimer = 0;
-  if (!seeking.value) return;
-  seeking.value = false;
-  const element = viewport.value;
-  if (element) lastObservedScrollLeft = element.scrollLeft;
-  if (refreshFrame) {
-    cancelFrame(refreshFrame);
-    refreshFrame = 0;
-  }
-  refreshWindow(props.bufferScreens);
-}
-
-function cancelSeeking(): void {
-  if (settleTimer) {
-    window.clearTimeout(settleTimer);
-    settleTimer = 0;
-  }
-  if (refreshFrame) {
-    cancelFrame(refreshFrame);
-    refreshFrame = 0;
-  }
-  seeking.value = false;
+function cancelWindowRefresh(): void {
+  if (refreshFrame) { cancelFrame(refreshFrame); refreshFrame = 0; }
 }
 
 function handleScroll(): void {
@@ -345,15 +316,7 @@ function handleScroll(): void {
   if (!element) return;
   if (pendingInitialPosition) { restoreInitialScrollPosition(); return; }
   publishScrollPosition();
-  scrollLeft.value = element.scrollLeft;
-  const horizontalJump = element.clientWidth > 0
-    && Math.abs(element.scrollLeft - lastObservedScrollLeft)
-      >= element.clientWidth * SEEK_JUMP_VIEWPORT_RATIO;
-  lastObservedScrollLeft = element.scrollLeft;
-  if (horizontalJump || seeking.value) {
-    startOrContinueSeeking(horizontalJump && !seeking.value);
-    return;
-  }
+  syncHeaderScroll();
   const visible = rangesFor(element, 0);
   if (!containsRange(rowRange.value, visible.rows)
       || !containsRange(columnRange.value, visible.columns)) {
@@ -398,22 +361,8 @@ function cellStyle(index: number): Record<string, string> {
   };
 }
 
-function cellValue(row: ViewRow, column: ResultVirtualColumn): string | null {
-  return row.cells[column.sourceIndex] ?? null;
-}
-
-function cellText(row: ViewRow, column: ResultVirtualColumn): string {
-  return cellValue(row, column) ?? "NULL";
-}
-
-function cellTitle(row: ViewRow, column: ResultVirtualColumn): string | undefined {
-  const value = cellValue(row, column);
-  return value !== null && value.length >= 40 ? value : undefined;
-}
-
-function cellClasses(rowIndex: number, column: ResultVirtualColumn): Array<string | false> {
-  const row = props.rows[rowIndex];
-  const value = row ? cellValue(row, column) : null;
+function cellClasses(row: ViewRow, rowIndex: number, column: ResultVirtualColumn,
+                     presentation: { isNull: boolean; isBinary: boolean }): Array<string | false> {
   const range = normalizedSelection.value;
   const selectedByIdentity = !!row && selectedCellSet.value.has(`${row.sourceIndex}:${column.sourceIndex}`);
   const selectedByRange = !!range
@@ -425,7 +374,7 @@ function cellClasses(rowIndex: number, column: ResultVirtualColumn): Array<strin
   const focused = props.selectionMode === "cells" && !!row
     && props.focusedCellKey === `${row.sourceIndex}:${column.sourceIndex}`;
   const state = row ? props.cellStates?.[`${row.sourceIndex}:${column.sourceIndex}`] : undefined;
-  return [value === null ? "null-value" : "", value?.startsWith("0x") ? "binary-value" : "",
+  return [presentation.isNull ? "null-value" : "", presentation.isBinary ? "binary-value" : "",
     !!column.readonly && "result-cell-readonly", column.cellClass ?? false,
     !selected && !selectedColumn && !selectedRow && !state
       && comparisonCellSet.value.has(`${row?.sourceIndex}:${column.sourceIndex}`) && "result-cell-compared",
@@ -479,7 +428,7 @@ function finishScrollbarDrag(): void {
 }
 
 function interactionsSuspended(): boolean {
-  return seeking.value || scrollbarDragging.value;
+  return scrollbarDragging.value;
 }
 
 function delegatePointerDown(event: PointerEvent): void {
@@ -566,11 +515,10 @@ function setScrollPosition(position: ResultGridScrollPosition): void {
   const element = viewport.value;
   if (!element || unmounted) return;
   pendingInitialPosition = undefined;
-  cancelSeeking();
+  cancelWindowRefresh();
   element.scrollLeft = clampScroll(position.left, GUTTER_WIDTH + metrics.value.totalWidth, element.clientWidth);
   element.scrollTop = clampScroll(position.top, props.rows.length * ROW_HEIGHT, element.clientHeight);
-  scrollLeft.value = element.scrollLeft;
-  lastObservedScrollLeft = element.scrollLeft;
+  syncHeaderScroll();
   updateViewportMeasurements();
   refreshWindow();
   publishScrollPosition();
@@ -619,12 +567,11 @@ function normalizeScrollPosition(): void {
   const element = viewport.value;
   if (!element || unmounted) return;
   if (pendingInitialPosition) { restoreInitialScrollPosition(); return; }
-  cancelSeeking();
+  cancelWindowRefresh();
   element.scrollLeft = clampScroll(element.scrollLeft,
     GUTTER_WIDTH + metrics.value.totalWidth, element.clientWidth);
   element.scrollTop = clampScroll(element.scrollTop, props.rows.length * ROW_HEIGHT, element.clientHeight);
-  scrollLeft.value = element.scrollLeft;
-  lastObservedScrollLeft = element.scrollLeft;
+  syncHeaderScroll();
   updateViewportMeasurements();
   refreshWindow();
   publishScrollPosition();
@@ -666,8 +613,7 @@ onMounted(() => {
     resizeObserver.observe(element);
   }
   updateViewportMeasurements();
-  scrollLeft.value = element?.scrollLeft ?? 0;
-  lastObservedScrollLeft = element?.scrollLeft ?? 0;
+  syncHeaderScroll();
   if (!restoreInitialScrollPosition()) refreshWindow();
   void nextTick(() => restoreInitialScrollPosition());
 });
@@ -678,7 +624,6 @@ onBeforeUnmount(() => {
   clearTimeout(highlightTimer);
   resizeObserver?.disconnect();
   if (refreshFrame) cancelFrame(refreshFrame);
-  if (settleTimer) window.clearTimeout(settleTimer);
   finishScrollbarDrag();
 });
 
@@ -743,20 +688,6 @@ defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollT
   top: 0;
   overflow: hidden;
 }
-.result-virtual-grid__seek-header {
-  box-sizing: border-box;
-  display: flex;
-  width: 100%;
-  height: 100%;
-  padding: 0 10px;
-  align-items: center;
-  overflow: hidden;
-  color: var(--db-text-secondary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.2;
-}
 .result-virtual-grid__row {
   position: absolute;
   left: 0;
@@ -764,7 +695,6 @@ defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollT
 }
 .result-virtual-grid__row.result-row-striped { background: var(--db-result-stripe-bg); }
 .result-virtual-grid__row:hover { background: var(--db-result-selection-bg); }
-.result-virtual-grid.is-seeking .result-virtual-grid__row:hover,
 .result-virtual-grid.is-scrollbar-dragging .result-virtual-grid__row:hover { background: transparent; }
 .result-virtual-grid__row.result-row-selected,
 .result-virtual-grid__row.result-row-selected:hover { background: var(--db-result-selection-bg); }
@@ -805,7 +735,6 @@ defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollT
 .result-virtual-grid__row.result-row-selected .result-virtual-grid__gutter {
   background: color-mix(in srgb, var(--db-result-bg) 90%, var(--db-result-selection-bg) 10%);
 }
-.result-virtual-grid.is-seeking .result-virtual-grid__row:hover .result-virtual-grid__gutter,
 .result-virtual-grid.is-scrollbar-dragging .result-virtual-grid__row:hover .result-virtual-grid__gutter {
   background: color-mix(in srgb, var(--db-result-bg) 97%, var(--db-result-row-number-color) 3%);
 }
@@ -822,31 +751,6 @@ defineExpose({ getScrollPosition, setScrollPosition, scrollCellIntoView, scrollT
 .result-virtual-grid__cell {
   position: absolute;
   top: 2px;
-}
-.result-virtual-grid__cell--seeking {
-  pointer-events: none;
-}
-.result-virtual-grid__seek-bar {
-  display: block;
-  width: min(68%, 92px);
-  height: 8px;
-  margin: 9px 7px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--db-muted) 16%, transparent);
-}
-.result-virtual-grid__seek-status {
-  position: absolute;
-  z-index: 9;
-  right: 14px;
-  bottom: 12px;
-  padding: 4px 9px;
-  border: 1px solid var(--db-border-soft);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--db-content) 92%, transparent);
-  color: var(--db-muted);
-  box-shadow: var(--db-shadow-sm);
-  font-size: 10px;
-  pointer-events: none;
 }
 .result-cell-editor {
   box-sizing: border-box;

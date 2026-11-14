@@ -504,7 +504,7 @@ describe("ResultVirtualGrid", () => {
     wrapper.unmount();
   });
 
-  it("shows a bounded target placeholder for 1000-column scrollbar jumps and settles once", async () => {
+  it("renders real values immediately for repeated 1000-column jumps", async () => {
     vi.useFakeTimers();
     let frameSequence = 0;
     const frames = new Map<number, FrameRequestCallback>();
@@ -540,11 +540,11 @@ describe("ResultVirtualGrid", () => {
     viewport.dispatchEvent(new Event("scroll"));
     await nextTick();
 
-    expect(wrapper.classes()).toContain("is-seeking");
-    expect(wrapper.find(".result-virtual-grid__seek-status").text()).toBe("快速定位中…");
+    expect(wrapper.classes()).not.toContain("is-seeking");
+    expect(wrapper.find(".result-virtual-grid__seek-status").exists()).toBe(false);
     expect(wrapper.findAll(".result-virtual-grid__cell").length).toBeLessThanOrEqual(800);
-    expect(wrapper.findAll(".result-virtual-grid__cell").every((cell) => cell.text() === "")).toBe(true);
-    expect(wrapper.findAll(".result-virtual-grid__seek-header").some((header) => header.text().includes("字段 99")))
+    expect(wrapper.findAll(".result-virtual-grid__cell").every((cell) => cell.text().startsWith("R"))).toBe(true);
+    expect(wrapper.findAll(".result-virtual-grid__header-cell").some((header) => header.text().includes("字段 99")))
       .toBe(true);
     expect(wrapper.emitted("commit-edit")).toHaveLength(1);
     expect(wrapper.emitted("commit-edit")?.[0]).toEqual(["viewport"]);
@@ -553,7 +553,7 @@ describe("ResultVirtualGrid", () => {
     viewport.dispatchEvent(new Event("scroll"));
     viewport.scrollLeft = 118_800;
     viewport.dispatchEvent(new Event("scroll"));
-    expect(frames.size).toBe(1);
+    expect(frames.size).toBe(0);
     for (const callback of frames.values()) callback(performance.now());
     frames.clear();
     await nextTick();
@@ -567,6 +567,78 @@ describe("ResultVirtualGrid", () => {
     expect(wrapper.emitted("commit-edit")).toHaveLength(1);
     wrapper.unmount();
     vi.useRealTimers();
+  });
+
+  it("bounds long text DOM without changing values delivered to editing and detail actions", async () => {
+    const value = 'x'.repeat(100_000) + 'TAIL';
+    const source = [{ sourceIndex: 0, cells: [value] }];
+    const wrapper = mount(ResultVirtualGrid, { props: { rows: source, columns: columns.slice(0, 1),
+      headerHeight: 32, bufferScreens: 1, selectionMode: 'cells', selectedRowSources: [] } });
+    const viewport = wrapper.get('.result-virtual-grid__viewport').element;
+    Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 288 } });
+    wrapper.vm.setScrollPosition({ left: 0, top: 0 }); await nextTick();
+    const cell = wrapper.get('[role="cell"]');
+    expect(cell.text()).toHaveLength(513);
+    expect(cell.attributes('title')).toHaveLength(2049);
+    await cell.trigger('dblclick');
+    expect((wrapper.emitted('cell-dblclick')![0][2] as typeof source[0]).cells[0]).toBe(value);
+    await wrapper.setProps({ editingCell: { rowIndex: 0, columnIndex: 0 }, editingValue: value });
+    expect(wrapper.get('input').element.value).toBe(value);
+    wrapper.unmount();
+  });
+
+  it("uses bounded work for editing and vertical jumps over a large lazy result", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    const source = new Proxy([] as typeof rows, { get(target, key, receiver) {
+      if (key === 'length') return 120000;
+      if (typeof key === 'string' && /^\d+$/.test(key)) { reads++; return { sourceIndex: Number(key), cells: ['row ' + key] }; }
+      return Reflect.get(target, key, receiver);
+    } });
+    const wrapper = mount(ResultVirtualGrid, { props: { rows: source, columns: columns.slice(0, 1),
+      headerHeight: 32, bufferScreens: 1, selectionMode: 'cells', selectedRowSources: [],
+      editingCell: { rowIndex: 119999, columnIndex: 0 }, editingValue: 'draft' } });
+    const viewport = wrapper.get('.result-virtual-grid__viewport').element as HTMLElement;
+    Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 288 } });
+    wrapper.vm.setScrollPosition({ left: 0, top: 119990 * 32 }); await nextTick();
+    expect(wrapper.emitted('commit-edit')).toBeUndefined();
+    reads = 0;
+    viewport.scrollTop = 50000 * 32;
+    viewport.dispatchEvent(new Event('scroll')); await nextTick();
+    expect(wrapper.classes()).not.toContain('is-seeking');
+    expect(wrapper.find('[data-grid-row="50000"]').exists()).toBe(true);
+    expect(wrapper.emitted('commit-edit')).toEqual([['viewport']]);
+    expect(reads).toBeLessThan(200);
+    vi.advanceTimersByTime(80); await nextTick();
+    expect(wrapper.classes()).not.toContain('is-seeking');
+    expect(wrapper.text()).toContain('row 50000');
+    expect(reads).toBeLessThan(400);
+    wrapper.unmount();
+  });
+
+  it("does not reread cell values or rerender the body while scrolling inside the buffered window", async () => {
+    let reads = 0;
+    const trackedRows = rows.map(row => ({ ...row, cells: new Proxy(row.cells, {
+      get(target, key, receiver) { if (typeof key === 'string' && /^\d+$/.test(key)) reads++; return Reflect.get(target, key, receiver); }
+    }) }));
+    const rowClass = vi.fn(() => '');
+    const wrapper = mount(ResultVirtualGrid, { props: { rows: trackedRows, columns, headerHeight: 32,
+      bufferScreens: 1, selectionMode: 'cells', selectedRowSources: [], rowClass } });
+    const viewport = wrapper.get('.result-virtual-grid__viewport').element as HTMLElement;
+    Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 288 } });
+    wrapper.vm.setScrollPosition({ left: 1200, top: 1600 }); await nextTick();
+    reads = 0; rowClass.mockClear();
+    for (let i = 1; i <= 10; i++) {
+      viewport.scrollLeft = 1200 + i;
+      viewport.dispatchEvent(new Event('scroll')); await nextTick();
+    }
+    expect(reads).toBe(0);
+    expect(rowClass).not.toHaveBeenCalled();
+    expect(wrapper.get('.result-virtual-grid__header-canvas').attributes('style')).toContain('-1210px');
+    await wrapper.setProps({ focusedCellKey: '50:10' });
+    expect(reads).toBe(0);
+    expect(wrapper.find('.result-cell.focused').exists()).toBe(true);
+    wrapper.unmount();
   });
 
   afterEach(() => {

@@ -791,10 +791,10 @@ test("uses the unified 200 by 30 virtual result grid with native wheel scrolling
   await page.mouse.wheel(480, 0);
   await page.waitForTimeout(50);
 
-  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await page.locator('button[aria-label="更多操作"]').click();
   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "设置", exact: true });
-  await expect(settings.getByText("预渲染缓冲", { exact: true })).toBeVisible();
+  await expect(settings.getByText("预渲染缓冲(屏宽)", { exact: true })).toBeVisible();
   await expect(settings.getByRole("spinbutton", { name: "预渲染缓冲", exact: true })).toHaveValue("1.0");
   await settings.getByRole("button", { name: "Close this dialog", exact: true }).click();
   await expect(settings).toBeHidden();
@@ -867,8 +867,8 @@ test("uses the unified 200 by 30 virtual result grid with native wheel scrolling
     element.dispatchEvent(new Event("scroll"));
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-  await expect(optimizedGrid).toHaveClass(/is-seeking/);
-  const seekState = await grid.evaluate((element) => {
+  await expect(optimizedGrid).not.toHaveClass(/is-seeking/);
+  const jumpState = await grid.evaluate((element) => {
     const viewport = element.getBoundingClientRect();
     const visibleCells = [...element.querySelectorAll<HTMLElement>(".result-virtual-grid__cell")]
       .filter((cell) => {
@@ -883,10 +883,10 @@ test("uses the unified 200 by 30 virtual result grid with native wheel scrolling
       targetColumnVisible: visibleCells.some((cell) => cell.dataset.gridColumn === "29")
     };
   });
-  expect(seekState.visibleCells).toBeGreaterThan(0);
-  expect(seekState.placeholders).toBe(seekState.visibleCells);
-  expect(seekState.populated).toBe(0);
-  expect(seekState.targetColumnVisible).toBe(true);
+  expect(jumpState.visibleCells).toBeGreaterThan(0);
+  expect(jumpState.placeholders).toBe(0);
+  expect(jumpState.populated).toBe(jumpState.visibleCells);
+  expect(jumpState.targetColumnVisible).toBe(true);
   await expect(optimizedGrid).not.toHaveClass(/is-seeking/);
   await expect.poll(() => grid.evaluate((element) => [...element.querySelectorAll<HTMLElement>(
     '.result-virtual-grid__cell[data-grid-column="29"]')]
@@ -907,6 +907,7 @@ test("uses the unified 200 by 30 virtual result grid with native wheel scrolling
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       const viewport = element.getBoundingClientRect();
       samples.push([...element.querySelectorAll(".result-virtual-grid__cell")]
+        .filter(cell => (cell.textContent ?? "").trim().length > 0)
         .map((cell) => cell.getBoundingClientRect())
         .filter((bounds) => bounds.bottom > viewport.top && bounds.top < viewport.bottom
           && bounds.right > viewport.left + 34 && bounds.left < viewport.right).length);
@@ -915,6 +916,7 @@ test("uses the unified 200 by 30 virtual result grid with native wheel scrolling
   });
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
   expect(jumpCoverage.every((visibleCells) => visibleCells > 0)).toBe(true);
+  await expect(optimizedGrid.locator(".result-virtual-grid__seek-bar")).toHaveCount(0);
   await expect(optimizedGrid).not.toHaveClass(/is-seeking/);
   const alignment = await grid.evaluate((element) => {
     const root = element.parentElement!;
@@ -1048,17 +1050,17 @@ test("uses the unified 200 by 30 virtual result grid with native wheel scrolling
     top: element.scrollTop, left: element.scrollLeft
   }));
 
-  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await page.locator('button[aria-label="更多操作"]').click();
   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
   const reopenedSettings = page.getByRole("dialog", { name: "设置", exact: true });
-  await expect(reopenedSettings.getByText("预渲染缓冲", { exact: true })).toBeVisible();
+  await expect(reopenedSettings.getByText("预渲染缓冲(屏宽)", { exact: true })).toBeVisible();
   await reopenedSettings.getByRole("button", { name: "Close this dialog", exact: true }).click();
   await expect(page.locator(".result-virtual-grid")).toBeVisible();
 
-  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await page.locator('button[aria-label="更多操作"]').click();
   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
   const finalSettings = page.getByRole("dialog", { name: "设置", exact: true });
-  await expect(finalSettings.getByText("预渲染缓冲", { exact: true })).toBeVisible();
+  await expect(finalSettings.getByText("预渲染缓冲(屏宽)", { exact: true })).toBeVisible();
   await finalSettings.getByRole("button", { name: "Close this dialog", exact: true }).click();
   await expect.poll(() => page.locator(".result-virtual-grid__viewport").evaluate((element) => ({
     top: Math.round(element.scrollTop), left: Math.round(element.scrollLeft)
@@ -3173,3 +3175,31 @@ for (const theme of ['light', 'dark'] as const) {
     await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0);
   });
 }
+
+test('result grid stays bounded with long values and rapid vertical scrolling under CPU throttling', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  const value = '低配置设备长文本🙂'.repeat(1_000) + '完整内容末尾';
+  await seedValuePreviews(page, Array.from({ length: 1000 }, (_, i) => `${i}:${value}`));
+  const session = await context.newCDPSession(page);
+  await session.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  try {
+    const grid = page.locator('.record-view--grid .result-virtual-grid');
+    const viewport = grid.locator('.result-virtual-grid__viewport');
+    for (const row of [850, 200, 700, 0]) {
+      await viewport.evaluate((element, row) => { element.scrollTop = row * 32; }, row);
+      await expect(grid.locator(`[data-grid-row="${row}"][data-grid-column="1"]`)).toContainText(`${row}:`);
+      const sizes = await grid.locator('[role="cell"]').evaluateAll(cells => ({ count: cells.length,
+        maxText: Math.max(...cells.map(cell => cell.textContent!.length)),
+        maxTitle: Math.max(...cells.map(cell => (cell.getAttribute('title') ?? '').length)) }));
+      expect(sizes.count).toBeLessThanOrEqual(800);
+      expect(sizes.maxText).toBeLessThanOrEqual(513);
+      expect(sizes.maxTitle).toBeLessThanOrEqual(2049);
+      await expect(grid).not.toHaveClass(/is-seeking/);
+    }
+    await grid.locator('[data-grid-row="0"][data-grid-column="1"]').dblclick();
+    await expect(page.locator('.result-value-dialog .result-value-content')).toHaveText(`0:${value}`);
+  } finally {
+    await session.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    await session.detach();
+  }
+});

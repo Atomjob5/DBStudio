@@ -1,3 +1,4 @@
+import { resultCellPreview } from "./resultVirtualGrid";
 import { describe, expect, it } from "vitest";
 import {
   clampScroll, columnMetrics, containsRange, visibleColumnRange, visibleRowRange
@@ -30,4 +31,11 @@ describe("result virtual grid calculations", () => {
     expect(clampScroll(-5, 1000, 300)).toBe(0);
     expect(clampScroll(900, 1000, 300)).toBe(700);
   });
+});
+
+it("keeps short previews exact and does not split a surrogate pair", () => {
+  expect(resultCellPreview('NULL')).toBe('NULL');
+  expect(resultCellPreview('')).toBe('');
+  expect(resultCellPreview('abc😀def', 4)).toBe('abc…');
+  expect(resultCellPreview('abc😀def', 5)).toBe('abc😀…');
 });

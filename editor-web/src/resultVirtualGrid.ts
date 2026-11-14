@@ -107,3 +107,11 @@ function firstColumnStartingAtOrAfter(offsets: number[], position: number): numb
 export function clampScroll(value: number, contentSize: number, viewportSize: number): number {
   return Math.max(0, Math.min(value, Math.max(0, contentSize - viewportSize)));
 }
+
+/** Bound text shaping/DOM cost; raw values remain in the result for copy/edit/export. */
+export function resultCellPreview(value: string, limit = 512): string {
+  if (value.length <= limit) return value;
+  // Avoid cutting a UTF-16 surrogate pair at the preview boundary.
+  const end = /[\uD800-\uDBFF]/.test(value.charAt(limit - 1)) ? limit - 1 : limit;
+  return `${value.slice(0, end)}…`;
+}
