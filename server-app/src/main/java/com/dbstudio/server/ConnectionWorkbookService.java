@@ -54,7 +54,7 @@ import org.apache.poi.ss.util.CellRangeAddressList;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 生成、解析和持久化数据库链接 Excel；任何工作簿都不包含数据库密码。 */
+/** Connection import validation and persistence; Excel export remains password-free. */
 public final class ConnectionWorkbookService {
     public static final String CONTENT_TYPE =
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -87,19 +87,54 @@ public final class ConnectionWorkbookService {
     }
 
     public Map<String, Object> preview(MultipartFile file) throws Exception {
-        validateUpload(file);
-        List<Draft> drafts;
-        try (InputStream input = file.getInputStream()) {
-            drafts = readWorkbook(input);
-        } catch (ApiException exception) {
-            throw exception;
-        } catch (Exception exception) {
-            throw new ApiException("INVALID_CONNECTION_WORKBOOK",
-                    "无法读取 Excel，请确认文件未损坏且来自 DBStudio 模板", exception);
+        return preview(file, null);
+    }
+
+    public Map<String, Object> preview(MultipartFile file, MultipartFile credentialsFile) throws Exception {
+        if (file == null || file.isEmpty()) throw new ApiException("EMPTY_CONNECTION_IMPORT", "请选择配置文件");
+        String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        String lower = filename.toLowerCase(Locale.ROOT);
+        boolean excel = lower.endsWith(".xlsx");
+        boolean navicat = lower.endsWith(".ncx");
+        boolean dbeaver = lower.endsWith(".json");
+        if (!excel && !navicat && !dbeaver) throw new ApiException("INVALID_CONNECTION_IMPORT_FILE", "仅支持 .xlsx、.ncx 和 DBeaver .json 配置");
+        if (credentialsFile != null && !dbeaver) throw new ApiException("INVALID_CONNECTION_IMPORT_FILE", "仅 DBeaver 配置可附加凭据文件");
+        if (file.getSize() + (credentialsFile == null ? 0 : credentialsFile.getSize()) > MAX_FILE_BYTES) {
+            throw new ApiException("CONNECTION_WORKBOOK_TOO_LARGE", "所选文件合计不能超过 10 MB");
+        }
+        byte[] bytes = uploadBytes(file);
+        byte[] credentials = null;
+        List<Draft> drafts = new ArrayList<Draft>();
+        try {
+            credentials = credentialsFile == null ? null : uploadBytes(credentialsFile);
+            if (bytes.length + (credentials == null ? 0 : credentials.length) > MAX_FILE_BYTES) {
+                throw new ApiException("CONNECTION_WORKBOOK_TOO_LARGE", "所选文件合计不能超过 10 MB");
+            }
+            if (excel) drafts = readWorkbook(new ByteArrayInputStream(bytes));
+            else {
+                ExternalConnectionParser parser = new ExternalConnectionParser();
+                List<Map<String, Object>> parsed = navicat ? parser.navicat(bytes) : parser.dbeaver(bytes, credentials);
+                for (Map<String, Object> row : parsed) drafts.add(draftFromPayload(row, drafts.size() + 1));
+            }
+        } catch (ApiException exception) { throw exception; }
+        catch (Exception exception) {
+            // Parser exceptions may contain input fragments, including credentials. Never propagate them.
+            throw new ApiException("INVALID_CONNECTION_IMPORT_FILE", "无法读取配置文件，请确认格式正确且文件未损坏");
+        } finally {
+            Arrays.fill(bytes, (byte) 0);
+            if (credentials != null) Arrays.fill(credentials, (byte) 0);
         }
         classify(drafts, catalogIndex());
         markFileDuplicates(drafts);
-        return previewMap(file.getOriginalFilename(), drafts);
+        return previewMap(filename, drafts);
+    }
+
+    private static byte[] uploadBytes(MultipartFile file) throws IOException {
+        try (InputStream input = file.getInputStream()) {
+            byte[] bytes = readLimited(input, MAX_FILE_BYTES + 1);
+            if (bytes.length > MAX_FILE_BYTES) throw new ApiException("CONNECTION_WORKBOOK_TOO_LARGE", "所选文件合计不能超过 10 MB");
+            return bytes;
+        }
     }
 
     public byte[] exportWorkbook(String scope, List<String> rawProfileIds) throws SQLException {
@@ -243,19 +278,6 @@ public final class ConnectionWorkbookService {
                 "createdProfiles", counts[2], "updatedProfiles", counts[3], "rows", results);
     }
 
-    private void validateUpload(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
-            throw new ApiException("EMPTY_CONNECTION_WORKBOOK", "请选择非空的 Excel 文件");
-        }
-        String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
-            throw new ApiException("INVALID_CONNECTION_WORKBOOK", "仅支持 .xlsx 格式的 Excel 文件");
-        }
-        if (file.getSize() > MAX_FILE_BYTES) {
-            throw new ApiException("CONNECTION_WORKBOOK_TOO_LARGE", "Excel 文件不能超过 10 MB");
-        }
-    }
-
     private List<Draft> readWorkbook(InputStream input) throws Exception {
         byte[] bytes = readLimited(input, MAX_FILE_BYTES + 1);
         if (bytes.length > MAX_FILE_BYTES) {
@@ -353,6 +375,26 @@ public final class ConnectionWorkbookService {
         draft.submittedMatchedRevision = text(value.get("matchedRevision"));
         draft.password = text(value.get("password"));
         draft.rememberPassword = bool(value.get("rememberPassword"), false);
+        draft.sourceFormat = text(value.get("sourceFormat"));
+        if (draft.sourceFormat.isEmpty()) draft.sourceFormat = "excel";
+        draft.sourceId = text(value.get("sourceId"));
+        draft.sourceFolder = text(value.get("sourceFolder"));
+        draft.sourceType = text(value.get("sourceType"));
+        draft.credentialStatus = text(value.get("credentialStatus"));
+        if (value.get("issues") instanceof List) {
+            for (Object rawIssue : (List<?>) value.get("issues")) {
+                Map<String, Object> issue = object(rawIssue);
+                String message = text(issue.get("message"));
+                String field = text(issue.get("field"));
+                String severity = text(issue.get("severity"));
+                draft.issues.add(ApiPayloads.map("code", text(issue.get("code")), "severity", severity,
+                        "message", message, "field", field));
+                // Missing imported identity can be repaired by explicit editing, never by defaults.
+                boolean repaired = !field.isEmpty() && !text(object(value.get("settings")).get(field)).trim().isEmpty();
+                if (!repaired && "error".equals(severity)) draft.errors.add(message);
+                else if ("warning".equals(severity)) draft.warnings.add(message);
+            }
+        }
         draft.credentialsSubmitted = true;
         DatabaseProvider provider = providerById(draft.providerId);
         Map<String, Object> rawSettings = object(value.get("settings"));
@@ -363,8 +405,11 @@ public final class ConnectionWorkbookService {
             Map<String, String> settings = new LinkedHashMap<String, String>();
             for (ConnectionField field : provider.connectionFields()) {
                 if (field.type() == FieldType.PASSWORD) continue;
-                settings.put(field.key(), normalizeFieldValue(field,
-                        text(rawSettings.get(field.key())).trim(), draft.errors));
+                String raw = text(rawSettings.get(field.key())).trim();
+                boolean missingIdentity = !"excel".equals(draft.sourceFormat)
+                        && Arrays.asList("host", "username", "service", "database").contains(field.key()) && raw.isEmpty();
+                settings.put(field.key(), missingIdentity ? raw : normalizeFieldValue(field, raw, draft.errors));
+                if (missingIdentity && field.required()) draft.errors.add(field.label() + "不能为空");
             }
             draft.settings = settings;
         }
@@ -421,8 +466,8 @@ public final class ConnectionWorkbookService {
             boolean existingSystem = index.systemByName.containsKey(normalize(draft.systemName));
             boolean existingEnvironment = index.environmentByPath.containsKey(
                     pathKey(draft.systemName, draft.environmentName));
-            draft.createsSystem = !existingSystem;
-            draft.createsEnvironment = !existingEnvironment;
+            draft.createsSystem = !draft.systemName.isEmpty() && !existingSystem;
+            draft.createsEnvironment = !draft.systemName.isEmpty() && !draft.environmentName.isEmpty() && !existingEnvironment;
             List<SavedProfile> matches = index.profilesByPath.get(
                     profileKey(draft.systemName, draft.environmentName, draft.name));
             if (matches == null || matches.isEmpty()) {
@@ -453,8 +498,8 @@ public final class ConnectionWorkbookService {
         for (List<Draft> values : grouped.values()) {
             if (values.size() < 2) continue;
             for (Draft draft : values) {
-                if (!draft.errors.contains("Excel 中存在重复的系统、环境和链接名称")) {
-                    draft.errors.add("Excel 中存在重复的系统、环境和链接名称");
+                if (!draft.errors.contains("导入列表中存在重复的系统、环境和链接名称")) {
+                    draft.errors.add("导入列表中存在重复的系统、环境和链接名称");
                 }
             }
         }
@@ -561,7 +606,7 @@ public final class ConnectionWorkbookService {
 
     private static ApiException stale() {
         return new ApiException("CONNECTION_IMPORT_STALE",
-                "连接目录在确认期间已发生变化，请重新选择 Excel 并预览");
+                "连接目录在确认期间已发生变化，请刷新目录后重新确认导入");
     }
 
     private CatalogIndex catalogIndex() throws SQLException {
@@ -617,7 +662,10 @@ public final class ConnectionWorkbookService {
                 "createsSystem", draft.createsSystem, "createsEnvironment", draft.createsEnvironment,
                 "operation", draft.operation, "matchedProfileId", draft.matchedProfileId,
                 "matchedRevision", draft.matchedRevision, "errors", draft.errors,
-                "warnings", draft.warnings, "rememberPassword", draft.rememberPassword);
+                "warnings", draft.warnings, "rememberPassword", draft.rememberPassword,
+                "password", draft.password, "sourceFormat", draft.sourceFormat, "sourceId", draft.sourceId,
+                "sourceFolder", draft.sourceFolder, "sourceType", draft.sourceType,
+                "credentialStatus", draft.credentialStatus, "issues", draft.issues);
     }
 
     private byte[] workbookBytes(List<ExportRow> rows) {
@@ -917,6 +965,12 @@ public final class ConnectionWorkbookService {
         private String password = "";
         private boolean rememberPassword;
         private boolean credentialsSubmitted;
+        private String sourceFormat = "excel";
+        private String sourceId = "";
+        private String sourceFolder = "";
+        private String sourceType = "";
+        private String credentialStatus = "missing";
+        private final List<Map<String, Object>> issues = new ArrayList<Map<String, Object>>();
         private final List<String> errors = new ArrayList<String>();
         private final List<String> warnings = new ArrayList<String>();
     }

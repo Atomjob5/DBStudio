@@ -295,7 +295,20 @@ export interface ConnectionCloneResult {
 export type ConnectionImportOperation = "create" | "update";
 export type ConnectionImportTestStatus = "untested" | "testing" | "success" | "failed";
 
+export interface ConnectionImportIssue {
+  code: string;
+  severity: "error" | "warning";
+  message: string;
+  field?: string;
+}
+
 export interface ConnectionImportRow {
+  sourceFormat?: "excel" | "navicat" | "dbeaver";
+  sourceId?: string;
+  sourceFolder?: string;
+  sourceType?: string;
+  credentialStatus?: "recovered" | "missing" | "unsupported" | "failed";
+  issues?: ConnectionImportIssue[];
   rowId: string;
   sourceRow: number;
   profileId: string;

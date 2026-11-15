@@ -30,7 +30,7 @@ DBStudio is developed through a **Vibe Coding** workflow, with **GPT-5.6 Sol** a
 - Database object explorer for tables, views, indexes, constraints, triggers, procedures, functions, packages, sequences, synonyms, and types where supported
 - Streaming query execution with cancellation, execution history, elapsed-time feedback, and transaction controls
 - Virtualized result grid with paging, filtering, copying, comparison, large-value viewing, and editable result sets
-- CSV import and result export workflows, plus Excel-based connection import and export
+- CSV import and result export workflows, plus Excel / Navicat / DBeaver connection import with batch classification and Excel connection export ([import guide](docs/connection-import.md))
 - Multiple workspaces, editor recovery, connection grouping, appearance settings, and light/dark themes
 - Local credential protection through macOS Keychain or Windows Credential Manager
 - Extensible database provider architecture for connection, metadata, SQL dialect, and capability differences

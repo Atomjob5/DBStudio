@@ -308,9 +308,10 @@ public final class DbStudioApiController {
     @PostMapping(value = "/workspaces/{workspaceId}/connection-imports/preview",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Map<String, Object> previewConnectionImport(@PathVariable String workspaceId,
-                                                       @RequestPart("file") MultipartFile file) throws Exception {
+                                                       @RequestPart("file") MultipartFile file,
+                                                       @RequestPart(value = "credentialsFile", required = false) MultipartFile credentialsFile) throws Exception {
         workspaces.require(workspaceId);
-        return connectionWorkbooks.preview(file);
+        return connectionWorkbooks.preview(file, credentialsFile);
     }
 
     @PostMapping("/workspaces/{workspaceId}/connection-imports")

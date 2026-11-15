@@ -242,12 +242,13 @@ export class RpcClient {
       + `/results/${resultIndex}/large-value-drafts/${encodeURIComponent(token)}?${query}`, "DELETE");
   }
 
-  async previewConnectionWorkbook(file: File): Promise<ConnectionImportPreview> {
+  async previewConnectionWorkbook(file: File, credentialsFile?: File): Promise<ConnectionImportPreview> {
     await this.ensureOperational();
     if (this.mock) {
-      return await this.mock("connection.import.preview", { file }, this.emitBound) as ConnectionImportPreview;
+      return await this.mock("connection.import.preview", { file, credentialsFile }, this.emitBound) as ConnectionImportPreview;
     }
     const data = new FormData(); data.append("file", file, file.name);
+    if (credentialsFile) data.append("credentialsFile", credentialsFile, credentialsFile.name);
     return this.fetchJson(`/api/v1/workspaces/${this.workspaceId}/connection-imports/preview`,
       "POST", data, 120_000);
   }

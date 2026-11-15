@@ -1,155 +1,75 @@
 <template>
-  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" title="批量导入数据库链接" width="min(1320px, 96vw)"
-             class="connection-import-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy"
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" title="批量导入数据库链接" width="min(1080px, 96vw)"
+             class="connection-import-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :before-close="beforeClose"
              @update:model-value="$emit('update:modelValue', $event)" @closed="reset">
-    <el-steps :active="step" finish-status="success" align-center class="import-steps">
-      <el-step title="选择 Excel" description="下载模板并填写" />
-      <el-step title="确认导入" description="校验、编辑和测试" />
-      <el-step title="导入完成" description="查看处理结果" />
-    </el-steps>
-
+    <div v-if="!detailsOpen" class="import-progress" aria-label="导入进度">
+      <span :class="{ active: step === 0 }">1 选择文件</span><span aria-hidden="true">›</span><span :class="{ active: step === 1 }">2 整理并导入</span>
+    </div>
     <section v-if="step === 0" class="import-card upload-step">
       <div class="upload-heading">
         <span class="heading-icon"><el-icon><Document /></el-icon></span>
-        <div><strong>使用 DBStudio Excel 模板</strong>
-          <span>文件只在本机处理，不包含或保存数据库密码</span></div>
-        <el-button :icon="DownloadTemplateIcon" round :loading="templateDownloading" @click="downloadTemplate">下载导入模板</el-button>
+        <div><strong>导入数据库连接配置</strong>
+          <span>支持 Excel、Navicat 和 DBeaver，自动识别文件格式</span></div>
       </div>
-      <el-upload v-if="!selectedFile" class="workbook-drop" drag action="#" accept=".xlsx"
+      <el-upload v-if="!selectedFile" class="workbook-drop" drag action="#" accept=".xlsx,.ncx,.json"
                  :auto-upload="false" :show-file-list="false" :on-change="selectFile">
         <el-icon class="upload-icon"><UploadFilled /></el-icon>
         <div class="el-upload__text">
-          <strong>拖拽 Excel 到这里</strong>
-          <span>或者点击从文件管理器选择，仅支持 .xlsx，最大 10 MB</span>
+          <strong>拖拽配置文件到这里</strong>
+          <span>或者点击选择 .xlsx、.ncx 或 DBeaver .json，文件合计最大 10 MB</span>
         </div>
       </el-upload>
-      <div v-else class="upload-success" role="status" aria-label="文件上传成功">
+      <div v-else class="upload-success" role="status" aria-label="已选择文件">
         <span class="upload-success-icon"><el-icon><CircleCheckFilled /></el-icon></span>
-        <div><strong>文件上传成功</strong><span>{{ selectedFile.name }} · {{ formatFileSize(selectedFile.size) }}</span>
-          <small>文件已通过格式检查，等待导入预览</small></div>
-        <el-upload action="#" accept=".xlsx" :auto-upload="false" :show-file-list="false" :on-change="selectFile">
+        <div><strong>已选择文件</strong><span>{{ selectedFile.name }} · {{ formatFileSize(selectedFile.size) }}</span>
+          <small>最多 5000 个连接，下一步检查内容</small></div>
+        <el-upload action="#" accept=".xlsx,.ncx,.json" :auto-upload="false" :show-file-list="false" :on-change="selectFile">
           <el-button size="small">重新选择</el-button>
         </el-upload>
         <el-button text type="danger" size="small" @click="removeSelectedFile">移除</el-button>
       </div>
+      <div v-if="selectedFile?.name.toLowerCase().endsWith('.json')" class="credentials-upload">
+        <el-upload action="#" accept=".json" :auto-upload="false" :show-file-list="false" :on-change="selectCredentials">
+          <el-button>附加密码文件（可选）</el-button>
+        </el-upload>
+        <span>{{ credentialsFile?.name || 'credentials-config.json，用于恢复用户名和密码' }}</span>
+        <el-button v-if="credentialsFile" text @click="credentialsFile = undefined; uploadError = ''; invalidatePreview()">移除凭据文件</el-button>
+      </div>
       <el-alert v-if="uploadError" class="upload-error" :title="uploadError"
                 type="error" :closable="false" show-icon />
-      <el-alert title="导入按“系统 + 环境 + 链接名称”判断新增或修改；修改三级名称会视为新增链接。"
-                type="info" :closable="false" show-icon />
+      <details class="import-format-help">
+        <summary>如何获取配置文件</summary>
+        <p>Navicat：使用“文件 → 导出连接”生成 NCX，需要迁移密码时勾选导出密码。</p>
+        <p>DBeaver：选择项目 .dbeaver 目录中的 data-sources.json，可附加同目录的 credentials-config.json。</p>
+        <p>Excel：填写 DBStudio 导入模板，系统和环境完整时可直接确认导入。</p>
+        <el-button :icon="DownloadTemplateIcon" :loading="templateDownloading" @click="downloadTemplate">下载导入模板</el-button>
+      </details>
     </section>
 
-    <template v-else-if="step === 1">
-      <div class="summary-grid" aria-label="导入摘要">
-        <div><span>待处理</span><strong>{{ summary.total }}</strong></div>
-        <div class="create"><span>新增链接</span><strong>{{ summary.created }}</strong></div>
-        <div class="update"><span>修改链接</span><strong>{{ summary.updated }}</strong></div>
-        <div><span>新建系统 / 环境</span><strong>{{ summary.newSystems }} / {{ summary.newEnvironments }}</strong></div>
-        <div :class="{ invalid: summary.invalid }"><span>需要修正</span><strong>{{ summary.invalid }}</strong></div>
-      </div>
-      <section class="import-card confirm-step">
-        <header class="confirm-toolbar">
-          <el-input :clear-icon="ClearIcon" v-model="filterText" :prefix-icon="Search" clearable placeholder="筛选系统、环境、链接或错误"
-                    aria-label="筛选待导入链接" />
-          <span class="toolbar-spacer" />
-          <span v-if="batchTesting" class="test-progress">正在测试 {{ testedCount }} / {{ testableCount }}</span>
-          <el-button :icon="TestConnectionIcon" :loading="batchTesting" :disabled="!testableCount || committing"
-                     @click="testAll">批量测试连通性</el-button>
-        </header>
-        <el-table :data="filteredRows" height="440" size="small" row-key="rowId" class="compact-import-table"
-                  scrollbar-always-on
-                  :row-class-name="rowClassName" empty-text="没有符合条件的待导入链接">
-          <el-table-column prop="sourceRow" label="行" width="46" align="center" />
-          <el-table-column label="系统 / 环境" width="132" show-overflow-tooltip>
-            <template #default="{ row }"><div class="primary-cell"><strong>{{ row.systemName }}</strong>
-              <span>{{ row.environmentName }}</span></div></template>
-          </el-table-column>
-          <el-table-column label="链接信息" width="196" show-overflow-tooltip>
-            <template #default="{ row }"><div class="primary-cell"><strong>{{ row.name }}</strong>
-              <span>{{ providerName(row.providerId) }} · {{ endpoint(row) }}</span>
-              <small v-if="row.settings.username">{{ row.settings.username }}</small></div></template>
-          </el-table-column>
-          <el-table-column label="密码" width="214">
-            <template #default="{ row }"><div class="password-cell">
-              <el-input v-model="row.password" type="password" show-password size="small"
-                autocomplete="new-password"
-                :placeholder="passwordPlaceholder(row)" aria-label="导入链接密码"
-                @input="credentialChanged(row)">
-                <template #password-icon="{ visible }"><HidePasswordIcon v-if="visible" /><ShowPasswordIcon v-else /></template>
-              </el-input>
-              <el-checkbox v-model="row.rememberPassword" size="small"
-                           @change="credentialChanged(row)">记住</el-checkbox>
-            </div></template>
-          </el-table-column>
-          <el-table-column label="导入" width="112" align="center">
-            <template #default="{ row }"><div class="tag-stack compact-tags">
-              <el-tag :type="row.operation === 'create' ? 'success' : 'primary'"
-                size="small">{{ row.operation === "create" ? "新增" : "修改" }}</el-tag>
-              <small v-if="row.createsSystem || row.createsEnvironment">
-                {{ [row.createsSystem ? "新建系统" : "", row.createsEnvironment ? "新建环境" : ""].filter(Boolean).join(" · ") }}
-              </small>
-            </div></template>
-          </el-table-column>
-          <el-table-column label="校验" width="142">
-            <template #default="{ row }">
-              <el-tooltip v-if="row.errors.length" :content="row.errors.join('；')" placement="top">
-                <span class="status error"><el-icon><WarningFilled /></el-icon>{{ row.errors[0] }}</span>
-              </el-tooltip>
-              <span v-else class="status success"><el-icon><CircleCheck /></el-icon>校验通过</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="连通性" width="132">
-            <template #default="{ row }">
-              <span class="status" :class="testClass(row)">
-                <el-icon v-if="row.testStatus === 'success'"><CircleCheck /></el-icon>
-                <el-icon v-else-if="row.testStatus === 'failed'"><WarningFilled /></el-icon>
-                {{ testLabel(row) }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="108" fixed="right" align="center">
-            <template #default="{ row }">
-              <div class="row-actions">
-                <IconTooltip content="编辑导入信息"><el-button text :icon="EditConnectionIcon" aria-label="编辑导入信息"
-                  :disabled="busy" @click="editRow(row)" /></IconTooltip>
-                <IconTooltip content="测试连通性"><el-button text :icon="TestConnectionIcon" aria-label="测试单个链接"
-                  :loading="row.testStatus === 'testing'" :disabled="busy || row.errors.length > 0"
-                  @click="testRow(row)" /></IconTooltip>
-                <IconTooltip content="从导入列表移除"><el-button text type="danger" :icon="DeleteItemIcon"
-                  aria-label="删除待导入链接" :disabled="busy" @click="removeRow(row)" /></IconTooltip>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-      </section>
-    </template>
-
-    <section v-else class="import-card result-step">
-      <span class="result-icon"><el-icon><CircleCheck /></el-icon></span>
-      <strong>数据库链接导入完成</strong>
-      <p>本次新增 {{ result?.createdProfiles ?? 0 }} 个链接，修改 {{ result?.updatedProfiles ?? 0 }} 个链接，
-        新建 {{ result?.createdSystems ?? 0 }} 个系统和 {{ result?.createdEnvironments ?? 0 }} 个环境。</p>
-      <div class="result-tags">
-        <el-tag type="success" effect="light">新增 {{ result?.createdProfiles ?? 0 }}</el-tag>
-        <el-tag type="primary" effect="light">修改 {{ result?.updatedProfiles ?? 0 }}</el-tag>
-      </div>
-      <el-alert title="Excel 和普通配置均不保存密码；勾选记住的密码已写入系统密钥库，其余仅在本次运行内存中可用。"
-                type="info" :closable="false" show-icon />
-    </section>
+    <ConnectionImportClassification v-if="step === 1" v-show="!detailsOpen" :rows="rows" :systems="catalog.systems" :environments="catalog.environments"
+      :providers="providers" :busy="busy" :credential-label="credentialLabel" @apply="applyClassification" @remove="removeRows" @edit="editRow"
+      @refresh="refreshCatalog" @test="testAll" />
 
     <template #footer>
-      <div class="dialog-footer"><span>{{ footerHint }}</span><div>
-        <el-button v-if="step < 2" :disabled="busy" @click="$emit('update:modelValue', false)">取消</el-button>
-        <el-button v-if="step === 1" :disabled="busy" @click="step = 0">重新选择</el-button>
-        <el-button v-if="step === 0" type="primary" :loading="previewing" :disabled="!selectedFile"
+      <div v-if="detailsOpen" class="dialog-footer">
+        <el-button text type="danger" :disabled="busy" @click="removeRow(editForm); closeDetails()">从导入列表移除</el-button>
+        <div><el-button :disabled="busy" @click="closeDetails">取消修改</el-button><el-button type="primary" :disabled="busy" @click="saveEdit">保存修改</el-button></div>
+      </div>
+      <div v-else class="dialog-footer"><span>{{ footerHint }}</span><div>
+        <el-button :disabled="busy" @click="$emit('update:modelValue', false)">取消</el-button>
+        <el-button v-if="step === 1" :disabled="busy" @click="step = 0">上一步</el-button>
+        <el-button v-if="step === 0" type="primary" :loading="previewing" :disabled="busy || !selectedFile || !!uploadError"
                    @click="previewFile">导入并预览</el-button>
-        <el-button v-else-if="step === 1" type="primary" :loading="committing"
-                   :disabled="!rows.length || summary.invalid > 0 || batchTesting" @click="commitImport">确认导入</el-button>
-        <el-button v-else type="primary" @click="$emit('update:modelValue', false)">完成</el-button>
+        <el-button v-else type="primary" :loading="committing"
+                   :disabled="!rows.length || summary.invalid > 0 || busy" @click="commitImport">确认导入</el-button>
       </div></div>
     </template>
 
-    <el-drawer v-model="editDrawer" title="修改待导入链接" size="520px" append-to-body
-               :close-on-click-modal="false">
+    <section v-if="detailsOpen && editForm" ref="detailsSection" tabindex="-1" class="connection-details" aria-label="连接详情">
+      <div class="details-heading"><el-button :disabled="busy" @click="closeDetails">返回列表</el-button><strong>{{ editForm.name }}</strong></div>
+      <p class="detail-source">来源：{{ editForm.sourceFolder || '无文件夹' }} · {{ editForm.sourceType || providerName(editForm.providerId) }}</p>
+      <el-alert v-for="error in editForm.errors" :key="error" :title="error" type="error" :closable="false" />
+      <el-alert v-for="warning in editForm.warnings" :key="warning" :title="warning" type="warning" :closable="false" />
       <el-form v-if="editForm" label-position="top" class="edit-form">
         <div class="edit-grid">
           <el-form-item label="系统"><el-input v-model="editForm.systemName" maxlength="64" /></el-form-item>
@@ -169,88 +89,110 @@
             <el-input v-else v-model="editForm.settings[field.key]" :type="field.type === 'NUMBER' ? 'number' : 'text'"
                       :placeholder="field.description" />
           </el-form-item>
-          <el-form-item class="span-two" label="密码">
-            <el-input v-model="editForm.password" type="password" show-password
-              autocomplete="new-password"
-              :placeholder="passwordPlaceholder(editForm)">
-              <template #password-icon="{ visible }"><HidePasswordIcon v-if="visible" /><ShowPasswordIcon v-else /></template>
-            </el-input>
-          </el-form-item>
-          <el-form-item class="span-two">
-            <el-checkbox v-model="editForm.rememberPassword">使用系统密钥库记住密码</el-checkbox>
-          </el-form-item>
+          <div class="span-two password-details">
+            <div class="password-summary"><span>{{ credentialLabel(editForm) }}{{ editForm.rememberPassword ? ' · 记住密码' : '' }}</span>
+              <el-button text :aria-expanded="editingPassword" @click="editingPassword = !editingPassword">{{ editingPassword ? '收起密码设置' : '修改密码' }}</el-button></div>
+            <template v-if="editingPassword">
+              <el-form-item label="密码"><el-input v-model="editForm.password" type="password" show-password autocomplete="new-password" aria-label="导入链接密码" :placeholder="passwordPlaceholder(editForm)">
+                <template #password-icon="{ visible }"><HidePasswordIcon v-if="visible" /><ShowPasswordIcon v-else /></template>
+              </el-input></el-form-item>
+              <el-checkbox v-model="editForm.rememberPassword">使用系统密钥库记住密码</el-checkbox>
+            </template>
+          </div>
         </div>
       </el-form>
-      <template #footer><el-button @click="editDrawer = false">取消</el-button>
-        <el-button type="primary" @click="saveEdit">保存修改</el-button></template>
-    </el-drawer>
+      <div class="detail-test"><el-button :disabled="busy || editForm.errors.length > 0" :loading="editForm.testStatus === 'testing'" @click="testEdit">测试连通性（可选）</el-button>
+        <span v-if="editForm.testStatus !== 'untested'" :class="testClass(editForm)">{{ testLabel(editForm) }}</span></div>
+    </section>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
 import {
-  ChevronDownIcon, ClearIcon, CloseIcon, DeleteItemIcon, DownloadTemplateIcon, EditConnectionIcon,
-  HidePasswordIcon, ShowPasswordIcon, TestConnectionIcon
+  ChevronDownIcon, ClearIcon, CloseIcon, DownloadTemplateIcon,
+  HidePasswordIcon, ShowPasswordIcon
 } from "../icons";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import type { UploadFile } from "element-plus";
-import { CircleCheck, CircleCheckFilled, Document, Search, UploadFilled, WarningFilled } from "@element-plus/icons-vue";
+import { CircleCheckFilled, Document, UploadFilled } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
-import IconTooltip from "./IconTooltip.vue";
+import ConnectionImportClassification from "./ConnectionImportClassification.vue";
 import type {
   ConnectionField, ConnectionImportPreview, ConnectionImportResult, ConnectionImportRow,
-  ConnectionSystem, ConnectionEnvironment, ProviderInfo, SavedProfile
+  ConnectionCatalog, ConnectionSystem, ConnectionEnvironment, ProviderInfo, SavedProfile
 } from "../types";
 
 const props = defineProps<{ modelValue: boolean; providers: ProviderInfo[]; systems: ConnectionSystem[];
   environments: ConnectionEnvironment[]; profiles: SavedProfile[] }>();
 const emit = defineEmits<{ "update:modelValue": [value: boolean]; imported: [result: ConnectionImportResult] }>();
 const step = ref(0); const selectedFile = ref<File>(); const rows = ref<ConnectionImportRow[]>([]);
-const result = ref<ConnectionImportResult>(); const filterText = ref("");
+let session = 0;
+const refreshedCatalog = ref<ConnectionCatalog>(); const refreshingCatalog = ref(false);
+const catalog = computed(() => refreshedCatalog.value ?? { systems: props.systems, environments: props.environments, profiles: props.profiles });
+const credentialsFile = ref<File>(); const previewReady = ref(false);
+const editingPassword = ref(false); const detailsSection = ref<HTMLElement>();
+let detailsReturnFocus: HTMLElement | undefined;
 const previewing = ref(false); const committing = ref(false); const batchTesting = ref(false);
-const templateDownloading = ref(false); const editDrawer = ref(false);
+const templateDownloading = ref(false); const detailsOpen = ref(false);
 const editForm = ref<ConnectionImportRow>(); const editingRowId = ref("");
 const testedCount = ref(0); const uploadError = ref("");
-const busy = computed(() => previewing.value || committing.value || batchTesting.value);
+const busy = computed(() => previewing.value || committing.value || batchTesting.value || refreshingCatalog.value || editForm.value?.testStatus === "testing");
 const activeEditProvider = computed(() => props.providers.find((item) => item.id === editForm.value?.providerId));
 const editableFields = computed<ConnectionField[]>(() => (activeEditProvider.value?.fields ?? [])
   .filter((field) => field.type !== "PASSWORD"));
-const filteredRows = computed(() => {
-  const search = normalize(filterText.value);
-  if (!search) return rows.value;
-  return rows.value.filter((row) => normalize([
-    row.systemName, row.environmentName, row.name, providerName(row.providerId),
-    endpoint(row), row.settings.username, ...row.errors
-  ].join(" ")).includes(search));
-});
-const summary = computed(() => {
-  const newSystems = new Set(rows.value.filter((row) => row.createsSystem).map((row) => normalize(row.systemName)));
-  const newEnvironments = new Set(rows.value.filter((row) => row.createsEnvironment)
-    .map((row) => `${normalize(row.systemName)}\u0000${normalize(row.environmentName)}`));
-  return { total: rows.value.length, created: rows.value.filter((row) => row.operation === "create").length,
-    updated: rows.value.filter((row) => row.operation === "update").length,
-    invalid: rows.value.filter((row) => row.errors.length).length,
-    newSystems: newSystems.size, newEnvironments: newEnvironments.size };
-});
+const unassignedCount = computed(() => rows.value.filter((row) => !row.systemName.trim() || !row.environmentName.trim()).length);
+const summary = computed(() => ({ invalid: rows.value.filter(row => row.errors.length).length }));
 const testableCount = computed(() => rows.value.filter((row) => !row.errors.length).length);
-const footerHint = computed(() => step.value === 0 ? "第 1 步，共 3 步" :
-  step.value === 1 ? `${rows.value.length} 条待确认 · ${summary.value.invalid} 条需要修正` : "连接目录已刷新");
+const footerHint = computed(() => step.value === 0 ? "文件合计不超过 10 MB" : batchTesting.value ? `正在测试 ${testedCount.value} / ${testableCount.value}` :
+  unassignedCount.value ? `未归类 ${unassignedCount.value} 个连接` : summary.value.invalid ? `${summary.value.invalid} 个连接需要修正` :
+  "按系统、环境和名称匹配已有连接，测试可选");
 
-watch(() => props.modelValue, (open) => { if (open) reset(); });
+watch(() => props.modelValue, () => reset());
+onBeforeUnmount(reset);
+function beforeClose(done: () => void): void { if (!busy.value) done(); }
+async function refreshCatalog(): Promise<void> {
+  refreshingCatalog.value = true;
+  const currentSession = session;
+  try {
+    const fresh = await rpc.request<ConnectionCatalog>("connection.catalog");
+    if (currentSession !== session) return;
+    refreshedCatalog.value = fresh;
+    reclassifyRows();
+    rows.value.forEach((row) => { row.testStatus = "untested"; row.testMessage = ""; });
+    ElMessage.success("目录已刷新，请重新检查新增和修改结果");
+  } catch (error) { if (currentSession === session) ElMessage.error(errorMessage(error)); }
+  finally { if (currentSession === session) refreshingCatalog.value = false; }
+}
 
 function selectFile(upload: UploadFile): void {
   const file = upload.raw;
   if (!file) return;
-  if (!file.name.toLowerCase().endsWith(".xlsx")) {
-    selectedFile.value = undefined; uploadError.value = "仅支持 .xlsx 格式的 Excel 文件"; return;
+  invalidatePreview(); credentialsFile.value = undefined;
+  if (!/\.(xlsx|ncx|json)$/i.test(file.name)) {
+    selectedFile.value = undefined; uploadError.value = "仅支持 .xlsx、.ncx 和 DBeaver .json 配置"; return;
   }
   if (file.size > 10 * 1024 * 1024) {
-    selectedFile.value = undefined; uploadError.value = "Excel 文件不能超过 10 MB"; return;
+    selectedFile.value = undefined; uploadError.value = "所选文件合计不能超过 10 MB"; return;
   }
   selectedFile.value = file; uploadError.value = "";
 }
-function removeSelectedFile(): void { selectedFile.value = undefined; uploadError.value = ""; }
+function invalidatePreview(): void {
+  rows.value.forEach((row) => { row.password = ""; });
+  if (editForm.value) editForm.value.password = "";
+  rows.value = []; editForm.value = undefined; previewReady.value = false;
+}
+function removeSelectedFile(): void {
+  invalidatePreview(); selectedFile.value = undefined; credentialsFile.value = undefined; uploadError.value = "";
+}
+function selectCredentials(upload: UploadFile): void {
+  const file = upload.raw;
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith('.json') || file.size + (selectedFile.value?.size ?? 0) > 10 * 1024 * 1024) {
+    uploadError.value = '请选择 JSON 凭据文件，所选文件合计不能超过 10 MB'; return;
+  }
+  invalidatePreview(); credentialsFile.value = file; uploadError.value = '';
+}
 function formatFileSize(size: number): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
@@ -264,30 +206,46 @@ async function downloadTemplate(): Promise<void> {
 }
 async function previewFile(): Promise<void> {
   if (!selectedFile.value) return;
+  if (previewReady.value) { step.value = 1; return; }
   previewing.value = true;
+  const currentSession = session;
   try {
-    const preview = await rpc.previewConnectionWorkbook(selectedFile.value) as ConnectionImportPreview;
+    const preview = await (credentialsFile.value ? rpc.previewConnectionWorkbook(selectedFile.value, credentialsFile.value) : rpc.previewConnectionWorkbook(selectedFile.value)) as ConnectionImportPreview;
+    if (currentSession !== session) return;
     rows.value = preview.rows.map((row) => ({ ...row, settings: { ...row.settings },
       errors: [...row.errors], warnings: [...row.warnings], testStatus: "untested", testMessage: "",
-      password: "", rememberPassword: Boolean(row.rememberPassword) }));
+      password: row.password ?? "", rememberPassword: Boolean(row.rememberPassword) }));
+    previewReady.value = true;
     step.value = 1;
   } catch (error) {
+    if (currentSession !== session) return;
     uploadError.value = errorMessage(error);
     ElMessage.error(uploadError.value);
   }
-  finally { previewing.value = false; }
+  finally { if (currentSession === session) previewing.value = false; }
+}
+function applyClassification(ids: string[], system: string, environment: string): void {
+  const selected = new Set(ids);
+  for (const row of rows.value) if (selected.has(row.rowId)) {
+    row.systemName = system; row.environmentName = environment;
+    row.testStatus = "untested"; row.testMessage = "";
+  }
+  reclassifyRows();
+}
+function removeRows(ids: string[]): void {
+  const selected = new Set(ids);
+  rows.value.forEach((row) => { if (selected.has(row.rowId)) row.password = ""; });
+  if (editForm.value && selected.has(editForm.value.rowId)) editForm.value = undefined;
+  rows.value = rows.value.filter((row) => !selected.has(row.rowId)); reclassifyRows();
+}
+function credentialLabel(row: ConnectionImportRow): string {
+  if (!row.password && row.rememberPassword && hasRememberedPassword(row)) return "沿用已有密码";
+  if (row.password && row.credentialStatus !== "recovered") return "已手动填写密码";
+  if (!row.password && row.credentialStatus === "recovered") return "密码已清空";
+  return ({ recovered: "已恢复密码", missing: "未提供密码，可手动填写", unsupported: "密码格式不支持，可手动填写", failed: "密码恢复失败，可手动填写" })[row.credentialStatus ?? "missing"];
 }
 function providerName(providerId: string): string {
   return props.providers.find((item) => item.id === providerId)?.displayName ?? providerId;
-}
-function endpoint(row: any): string {
-  const host = row.settings.host ?? "";
-  const port = row.settings.port ? `:${row.settings.port}` : "";
-  const target = row.settings.database || row.settings.service;
-  return `${host}${port}${target ? ` / ${target}` : ""}` || "未填写地址";
-}
-function rowClassName({ row }: { row: ConnectionImportRow }): string {
-  return row.errors.length ? "connection-import-row-invalid" : "";
 }
 function testClass(row: any): string {
   return row.testStatus === "success" ? "success" : row.testStatus === "failed" ? "error" :
@@ -299,12 +257,33 @@ function testLabel(row: any): string {
   if (row.testStatus === "failed") return row.testMessage || "连接失败";
   return "未测试";
 }
-function editRow(row: any): void {
+function editRow(row: ConnectionImportRow): void {
+  detailsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   editingRowId.value = row.rowId;
   editForm.value = { ...row, settings: { ...row.settings }, errors: [...row.errors],
     warnings: [...row.warnings] };
-  editDrawer.value = true;
+  editingPassword.value = false; detailsOpen.value = true;
+  void nextTick(() => detailsSection.value?.focus());
 }
+function closeDetails(): void {
+  if (editForm.value) editForm.value.password = "";
+  editForm.value = undefined; detailsOpen.value = false; editingPassword.value = false;
+  void nextTick(() => { if (detailsReturnFocus?.isConnected) detailsReturnFocus.focus(); detailsReturnFocus = undefined; });
+}
+function connectionFingerprint(row: ConnectionImportRow): string {
+  return JSON.stringify([row.systemName, row.environmentName, row.name, row.providerId, row.settings, row.password, row.rememberPassword]);
+}
+watch(() => editForm.value && connectionFingerprint(editForm.value), (value, previous) => {
+  if (!editForm.value || !previous || value === previous) return;
+  editForm.value.testStatus = "untested"; editForm.value.testMessage = "";
+  const row = editForm.value;
+  // Matching is finalized on save; do not reuse a saved password for a different target.
+  if (triple(row.systemName, row.environmentName, row.name) !== triple(rows.value.find(item => item.rowId === row.rowId)?.systemName,
+    rows.value.find(item => item.rowId === row.rowId)?.environmentName, rows.value.find(item => item.rowId === row.rowId)?.name)) {
+    row.matchedProfileId = ""; row.matchedRevision = "";
+  }
+  row.errors = [...(row.issues ?? []).filter(issue => issue.severity === "error" && (!issue.field || !row.settings[issue.field]?.trim())).map(issue => issue.message), ...validateRow(row)];
+});
 function editProviderChanged(): void {
   if (!editForm.value) return;
   editForm.value.settings = defaults(activeEditProvider.value);
@@ -316,28 +295,36 @@ function saveEdit(): void {
   const index = rows.value.findIndex((row) => row.rowId === editingRowId.value);
   if (index < 0) return;
   rows.value[index] = { ...editForm.value, settings: { ...editForm.value.settings },
-    testStatus: "untested", testMessage: "" };
+    testStatus: editForm.value.testStatus, testMessage: editForm.value.testMessage };
   reclassifyRows(editingRowId.value);
-  editDrawer.value = false;
+  closeDetails();
 }
-function removeRow(row: any): void {
-  row.password = "";
-  rows.value = rows.value.filter((item) => item.rowId !== row.rowId);
-  reclassifyRows();
-}
-function credentialChanged(row: any): void {
-  row.testStatus = "untested"; row.testMessage = "";
-  reclassifyRows();
+function removeRow(row?: ConnectionImportRow): void {
+  if (row) removeRows([row.rowId]);
 }
 function hasRememberedPassword(row: ConnectionImportRow): boolean {
   return row.operation === "update"
-    && Boolean(props.profiles.find((profile) => profile.id === row.matchedProfileId)?.rememberPassword);
+    && Boolean(catalog.value.profiles.find((profile) => profile.id === row.matchedProfileId)?.rememberPassword);
 }
 function passwordPlaceholder(row: any): string {
   return hasRememberedPassword(row) && row.rememberPassword ? "留空沿用已保存密码" : "输入密码";
 }
+async function testEdit(): Promise<void> {
+  if (!editForm.value) return;
+  const id = editForm.value.rowId;
+  // Resolve matching and duplicates on a copy; testing must not save cancelled edits.
+  const draft = rows.value.map(row => {
+    const source = row.rowId === id ? editForm.value! : row;
+    return { ...source, settings: { ...source.settings }, errors: [...source.errors] };
+  });
+  reclassifyRows(id, draft);
+  editForm.value = draft.find(row => row.rowId === id);
+  await nextTick();
+  if (editForm.value) await testRow(editForm.value);
+}
 async function testRow(row: any): Promise<void> {
   if (row.errors.length) return;
+  const currentSession = session; const fingerprint = connectionFingerprint(row);
   row.testStatus = "testing"; row.testMessage = "";
   try {
     const payload: Record<string, unknown> = { id: row.matchedProfileId || row.profileId,
@@ -345,26 +332,29 @@ async function testRow(row: any): Promise<void> {
     if (row.password) payload.password = row.password;
     const response = await rpc.request<{ success: boolean; message: string; serverVersion?: string }>(
       "connection.test", payload, 60_000);
+    if (currentSession !== session || fingerprint !== connectionFingerprint(row)) return;
     row.testStatus = response.success ? "success" : "failed";
     row.testMessage = [response.message, response.serverVersion].filter(Boolean).join(" · ");
   } catch (error) {
+    if (currentSession !== session || fingerprint !== connectionFingerprint(row)) return;
     row.testStatus = "failed"; row.testMessage = errorMessage(error);
   }
 }
 async function testAll(): Promise<void> {
   const queue = rows.value.filter((row) => !row.errors.length);
   if (!queue.length) return;
+  const currentSession = session;
   batchTesting.value = true; testedCount.value = 0;
   let cursor = 0;
   const worker = async (): Promise<void> => {
-    while (cursor < queue.length) {
+    while (currentSession === session && cursor < queue.length) {
       const row = queue[cursor++];
       await testRow(row);
-      testedCount.value++;
+      if (currentSession === session) testedCount.value++;
     }
   };
   try { await Promise.all(Array.from({ length: Math.min(4, queue.length) }, () => worker())); }
-  finally { batchTesting.value = false; }
+  finally { if (currentSession === session) batchTesting.value = false; }
 }
 async function commitImport(): Promise<void> {
   if (!rows.value.length || summary.value.invalid) return;
@@ -379,49 +369,56 @@ async function commitImport(): Promise<void> {
   try {
     const payloadRows = rows.value.map((row) => ({
       rowId: row.rowId, sourceRow: row.sourceRow, profileId: row.profileId,
+      sourceFormat: row.sourceFormat, sourceId: row.sourceId, sourceFolder: row.sourceFolder,
+      sourceType: row.sourceType, credentialStatus: row.credentialStatus, issues: row.issues,
       systemName: row.systemName, environmentName: row.environmentName, name: row.name,
       providerId: row.providerId, settings: { ...row.settings }, createsSystem: row.createsSystem,
       createsEnvironment: row.createsEnvironment, operation: row.operation,
       matchedProfileId: row.matchedProfileId, matchedRevision: row.matchedRevision,
       ...(row.password ? { password: row.password } : {}), rememberPassword: row.rememberPassword
     }));
-    result.value = await rpc.request<ConnectionImportResult>("connection.import.commit", { rows: payloadRows }, 120_000);
+    const result = await rpc.request<ConnectionImportResult>("connection.import.commit", { rows: payloadRows }, 120_000);
     rows.value.forEach((row) => { row.password = ""; });
-    step.value = 2; emit("imported", result.value);
-    ElMessage.success(`成功导入 ${result.value.createdProfiles + result.value.updatedProfiles} 个数据库链接`);
+    if (editForm.value) editForm.value.password = "";
+    selectedFile.value = undefined; credentialsFile.value = undefined;
+    emit("imported", result); emit("update:modelValue", false);
+    ElMessage.success(`导入完成：新增 ${result.createdProfiles} 个，更新 ${result.updatedProfiles} 个连接`);
+    reset();
   } catch (error) { ElMessage.error(errorMessage(error)); }
   finally { committing.value = false; }
 }
-function reclassifyRows(editedRowId = ""): void {
-  const systems = new Map(props.systems.map((system) => [normalize(system.name), system]));
-  const environments = new Map(props.environments.map((environment) => {
-    const system = props.systems.find((item) => item.id === environment.systemId);
+function reclassifyRows(editedRowId = "", draft = rows.value): void {
+  const systems = new Map(catalog.value.systems.map((system) => [normalize(system.name), system]));
+  const environments = new Map(catalog.value.environments.map((environment) => {
+    const system = catalog.value.systems.find((item) => item.id === environment.systemId);
     return [`${normalize(system?.name)}\u0000${normalize(environment.name)}`, environment] as const;
   }));
   const profiles = new Map<string, SavedProfile[]>();
-  for (const profile of props.profiles) {
-    const environment = props.environments.find((item) => item.id === profile.environmentId);
-    const system = props.systems.find((item) => item.id === environment?.systemId);
+  for (const profile of catalog.value.profiles) {
+    const environment = catalog.value.environments.find((item) => item.id === profile.environmentId);
+    const system = catalog.value.systems.find((item) => item.id === environment?.systemId);
     const key = triple(system?.name, environment?.name, profile.name);
     profiles.set(key, [...(profiles.get(key) ?? []), profile]);
   }
-  for (const row of rows.value) {
+  for (const row of draft) {
     const previousOperation = row.operation;
     const previousMatchedProfileId = row.matchedProfileId;
     const structuralErrors = row.rowId === editedRowId ? [] :
       row.errors.filter((error) => error.startsWith("不支持公式单元格"));
-    row.createsSystem = !systems.has(normalize(row.systemName));
-    row.createsEnvironment = !environments.has(`${normalize(row.systemName)}\u0000${normalize(row.environmentName)}`);
+    structuralErrors.push(...(row.issues ?? []).filter((issue) => issue.severity === "error"
+      && (!issue.field || !row.settings[issue.field]?.trim())).map((issue) => issue.message));
+    row.createsSystem = !!row.systemName.trim() && !systems.has(normalize(row.systemName));
+    row.createsEnvironment = !!row.systemName.trim() && !!row.environmentName.trim() && !environments.has(`${normalize(row.systemName)}\u0000${normalize(row.environmentName)}`);
     const matches = profiles.get(triple(row.systemName, row.environmentName, row.name)) ?? [];
     if (matches.length === 1) {
       if (previousMatchedProfileId !== matches[0].id) {
-        row.password = ""; row.rememberPassword = matches[0].rememberPassword;
+        if (!row.password) row.rememberPassword = matches[0].rememberPassword;
       }
       row.operation = "update"; row.profileId = matches[0].id;
       row.matchedProfileId = matches[0].id; row.matchedRevision = matches[0].revision;
     } else {
       if (previousMatchedProfileId) {
-        row.password = ""; row.rememberPassword = false;
+        if (!row.password) row.rememberPassword = false;
       }
       row.operation = matches.length > 1 ? "update" : "create";
       row.matchedProfileId = ""; row.matchedRevision = "";
@@ -431,7 +428,7 @@ function reclassifyRows(editedRowId = ""): void {
     if (matches.length > 1) row.errors.push("现有目录中存在多个同名链接，无法判定修改记录");
   }
   const duplicates = new Map<string, ConnectionImportRow[]>();
-  for (const row of rows.value) {
+  for (const row of draft) {
     const key = triple(row.systemName, row.environmentName, row.name);
     duplicates.set(key, [...(duplicates.get(key) ?? []), row]);
   }
@@ -454,7 +451,8 @@ function validateRow(row: ConnectionImportRow): string[] {
   }
   for (const field of provider.fields.filter((item) => item.type !== "PASSWORD")) {
     let value = (row.settings[field.key] ?? "").trim();
-    if (!value && field.required) {
+    if (!value && field.required && (!row.sourceFormat || row.sourceFormat === "excel"
+      || !["host", "username", "service", "database"].includes(field.key))) {
       value = field.defaultValue; row.settings[field.key] = value;
     }
     if (field.required && !value) errors.push(`${field.label}不能为空`);
@@ -477,25 +475,27 @@ function triple(system?: string, environment?: string, name?: string): string {
 function normalize(value?: string): string { return (value ?? "").trim().toLocaleLowerCase(); }
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 function reset(): void {
+  session++; detailsReturnFocus = undefined; refreshedCatalog.value = undefined; refreshingCatalog.value = false;
   rows.value.forEach((row) => { row.password = ""; });
   if (editForm.value) editForm.value.password = "";
-  step.value = 0; selectedFile.value = undefined; rows.value = []; result.value = undefined;
-  filterText.value = ""; previewing.value = false; committing.value = false; batchTesting.value = false;
-  editDrawer.value = false; editForm.value = undefined; testedCount.value = 0; uploadError.value = "";
+  step.value = 0; credentialsFile.value = undefined; previewReady.value = false; selectedFile.value = undefined; rows.value = [];
+  previewing.value = false; committing.value = false; batchTesting.value = false;
+  detailsOpen.value = false; editingPassword.value = false; editForm.value = undefined; testedCount.value = 0; uploadError.value = "";
 }
 </script>
 
 <style scoped>
-.import-steps{margin:2px 0 18px;padding:0 90px}.import-card{border:1px solid var(--db-border-soft);border-radius:16px;background:color-mix(in srgb,var(--db-content) 92%,transparent);box-shadow:var(--db-shadow-sm)}
-.upload-step{padding:22px}.upload-heading{display:flex;align-items:center;gap:14px;margin-bottom:18px}.upload-heading>div{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}.upload-heading strong{font-size:14px}.upload-heading span{color:var(--db-muted);font-size:11px}
-.heading-icon{width:46px;height:46px;display:grid;place-items:center;border-radius:14px;background:var(--db-accent-soft);color:var(--db-accent);font-size:23px}.workbook-drop{margin-bottom:16px}.workbook-drop :deep(.el-upload-dragger){height:205px;display:flex;flex-direction:column;justify-content:center;border-radius:14px;background:var(--db-panel-soft)}
-.upload-icon{font-size:44px;color:var(--db-accent)}.el-upload__text{display:flex;flex-direction:column;gap:6px}.el-upload__text strong{font-size:14px;color:var(--db-text)}.el-upload__text span{font-size:11px;color:var(--db-muted)}
-.upload-success{min-height:116px;margin-bottom:16px;padding:18px;display:flex;align-items:center;gap:14px;border:1px solid color-mix(in srgb,var(--el-color-success) 42%,var(--db-border-soft));border-radius:14px;background:color-mix(in srgb,var(--el-color-success) 8%,var(--db-panel-soft))}.upload-success-icon{width:48px;height:48px;flex:0 0 auto;display:grid;place-items:center;border-radius:50%;background:color-mix(in srgb,var(--el-color-success) 16%,transparent);color:var(--el-color-success);font-size:28px}.upload-success>div{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}.upload-success strong{color:var(--el-color-success);font-size:14px}.upload-success span,.upload-success small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.upload-success span{color:var(--db-text-secondary);font-size:12px}.upload-success small{color:var(--db-muted);font-size:10px}.upload-error{margin-bottom:12px}
-.summary-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:12px}.summary-grid>div{min-height:66px;padding:10px 13px;display:flex;flex-direction:column;justify-content:center;border:1px solid var(--db-border-soft);border-radius:12px;background:var(--db-panel-soft)}.summary-grid span{color:var(--db-muted);font-size:10px}.summary-grid strong{margin-top:3px;font-size:20px}.summary-grid .create strong{color:var(--el-color-success)}.summary-grid .update strong{color:var(--db-accent)}.summary-grid .invalid strong{color:var(--el-color-danger)}
-.confirm-step{overflow:hidden}.confirm-toolbar{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--db-border-soft)}.confirm-toolbar .el-input{width:300px}.toolbar-spacer{flex:1}.test-progress{color:var(--db-muted);font-size:11px}
-.primary-cell{min-width:0;display:flex;flex-direction:column;gap:1px}.primary-cell strong,.primary-cell span,.primary-cell small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.primary-cell strong{font-weight:600}.primary-cell span,.primary-cell small{color:var(--db-muted);font-size:10px}.tag-stack{display:flex;align-items:center;justify-content:center;gap:3px;flex-wrap:wrap}.compact-tags{flex-direction:column;flex-wrap:nowrap}.compact-tags small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--el-color-warning);font-size:9px}.password-cell{display:flex;align-items:center;gap:6px;white-space:nowrap}.password-cell .el-input{width:142px}.password-cell .el-checkbox{height:24px;margin-right:0}.password-cell :deep(.el-checkbox__label){padding-left:3px;font-size:10px}.row-actions{display:flex;align-items:center;justify-content:center;flex-wrap:nowrap;white-space:nowrap}.row-actions :deep(.el-button){width:28px;height:28px;padding:0;margin:0}.muted{color:var(--db-muted);font-size:10px}.status{display:inline-flex;align-items:center;gap:4px;max-width:100%;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.status.success{color:var(--el-color-success)}.status.error{color:var(--el-color-danger)}.status.testing{color:var(--db-accent)}
-:deep(.compact-import-table .el-table__cell){padding:5px 0}:deep(.compact-import-table .cell){padding:0 7px;line-height:17px}
-:deep(.connection-import-row-invalid td){background:color-mix(in srgb,var(--el-color-danger) 5%,transparent)}.result-step{min-height:360px;padding:50px;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center}.result-icon{width:72px;height:72px;display:grid;place-items:center;border-radius:50%;background:color-mix(in srgb,var(--el-color-success) 14%,transparent);color:var(--el-color-success);font-size:38px}.result-step>strong{margin-top:16px;font-size:20px}.result-step p{max-width:620px;color:var(--db-muted)}.result-tags{display:flex;gap:8px;margin-bottom:24px}.result-step .el-alert{max-width:680px}
-.dialog-footer{width:100%;display:flex;align-items:center;justify-content:space-between}.dialog-footer>span{color:var(--db-muted);font-size:11px}.edit-form{padding:0 4px}.edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}.span-two{grid-column:1/-1}
-@media(max-width:850px){.import-steps{padding:0 15px}.summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.confirm-toolbar .el-input{width:220px}.edit-grid{grid-template-columns:1fr}.span-two{grid-column:auto}}
+:global(.connection-import-dialog){margin-top:4vh!important;max-height:92vh;display:flex;flex-direction:column}
+:global(.connection-import-dialog>.el-dialog__body){min-height:0;overflow:auto}
+:global(.connection-import-dialog>.el-dialog__header),:global(.connection-import-dialog>.el-dialog__footer){flex-shrink:0}
+.import-progress{display:flex;gap:12px;color:var(--db-muted);font-size:13px;margin:0 0 20px}.import-progress .active{color:var(--db-text);font-weight:600}
+.import-card{border:1px solid var(--db-border-soft);border-radius:12px;background:var(--db-content);padding:24px}
+.upload-heading{display:flex;align-items:center;gap:14px;margin-bottom:22px}.upload-heading>div{display:flex;flex-direction:column;gap:6px}.upload-heading strong{font-size:15px}.upload-heading span{font-size:13px;color:var(--db-muted)}.heading-icon{font-size:26px}
+.workbook-drop{margin-bottom:16px}.workbook-drop :deep(.el-upload-dragger){height:190px;display:flex;flex-direction:column;justify-content:center;background:var(--db-panel-soft)}.upload-icon{font-size:40px;color:var(--db-accent)}.el-upload__text{display:flex;flex-direction:column;gap:8px}.el-upload__text span{font-size:12px;color:var(--db-muted)}
+.upload-success{padding:20px;display:flex;align-items:center;gap:14px;margin-bottom:16px;background:var(--db-panel-soft);border-radius:8px}.upload-success>div{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}.upload-success span,.upload-success small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.upload-success-icon{font-size:28px;color:var(--el-color-success)}.upload-success small{font-size:12px;color:var(--db-muted)}
+.import-format-help{font-size:13px;color:var(--db-muted);margin-top:20px}.import-format-help summary{cursor:pointer;color:var(--db-text)}.import-format-help p{line-height:1.6}
+.credentials-upload{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.credentials-upload>span{font-size:12px;color:var(--db-muted)}
+.dialog-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}.dialog-footer>span{font-size:12px;color:var(--db-muted)}.dialog-footer>div{flex-shrink:0}
+.connection-details:focus{outline:none}.details-heading{display:flex;align-items:center;gap:16px}.detail-source{font-size:12px;color:var(--db-muted)}.connection-details>.el-alert{margin-bottom:8px}.edit-form{max-width:800px;margin:20px auto}.edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.span-two{grid-column:1/-1}.password-details{padding:12px 0;border-top:1px solid var(--db-border-soft)}.password-summary,.detail-test{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}.detail-test{margin-top:16px}.success{color:var(--el-color-success)}.error{color:var(--el-color-danger)}
+@media(max-width:650px){.dialog-footer{align-items:flex-end}.dialog-footer>span{max-width:40%}.edit-grid{grid-template-columns:1fr}.span-two{grid-column:auto}.upload-success{flex-wrap:wrap}}
 </style>
