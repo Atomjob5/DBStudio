@@ -2,6 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
+  testIgnore: "**/real-backend/**",
   timeout: 30_000,
   expect: { toHaveScreenshot: { animations: "disabled", maxDiffPixelRatio: 0.02 } },
   use: {

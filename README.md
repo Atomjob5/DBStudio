@@ -143,6 +143,15 @@ Run the full test suite:
 
 Unit tests and server security tests do not require Docker. MySQL integration tests use Testcontainers with pinned MySQL 8.0 and 8.4 images and cover connections, metadata, DDL/DML, transactions, routines, editable results, and CSV workflows.
 
+Shortcut persistence and frontend/backend contract tests run against the packaged server:
+
+```shell
+./mvnw -pl server-app -am package -DskipTests
+npm --prefix editor-web run test:e2e:backend
+```
+
+This browser suite starts its own loopback server on port 4174 with a temporary database and log directory, then removes that data when the server stops. It requires no database connection and runs separately from the mock browser suite.
+
 ## Architecture
 
 | Module | Responsibility |

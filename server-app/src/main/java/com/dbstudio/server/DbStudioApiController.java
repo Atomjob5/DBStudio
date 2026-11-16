@@ -137,7 +137,7 @@ public final class DbStudioApiController {
             "settings.open", "ui.toggleTheme", "app.exit",
             "workspace.objects", "workspace.connections", "workspace.refreshObjects",
             "editor.toggleMinimap", "editor.toggleWordWrap", "editor.format", "editor.compact",
-            "editor.uppercase", "editor.lowercase", "editor.toggleLineComment", "editor.toggleBlockComment",
+            "editor.uppercase", "editor.lowercase", "editor.toInClause", "editor.toggleLineComment", "editor.toggleBlockComment",
             "editor.complete",
             "result.toggleEditMode", "result.toggleSingleRecord", "result.toggleRecordComparison", "result.restoreLayout",
             "result.copySelection",
@@ -159,7 +159,7 @@ public final class DbStudioApiController {
             + "\"workspace.objects\":null,\"workspace.connections\":null,\"workspace.refreshObjects\":null,"
             + "\"editor.toggleMinimap\":null,\"editor.toggleWordWrap\":null,"
             + "\"editor.format\":null,\"editor.compact\":null,\"editor.uppercase\":null,"
-            + "\"editor.lowercase\":null,\"editor.toggleLineComment\":null,\"editor.toggleBlockComment\":null,"
+            + "\"editor.lowercase\":null,\"editor.toInClause\":null,\"editor.toggleLineComment\":null,\"editor.toggleBlockComment\":null,"
             + "\"editor.complete\":null,"
             + "\"result.toggleEditMode\":null,\"result.toggleSingleRecord\":null,"
             + "\"result.toggleRecordComparison\":null,"
@@ -2241,10 +2241,17 @@ public final class DbStudioApiController {
             }
         }
         try {
-            return objectMapper.writeValueAsString(sanitized);
+            return serializeShortcutBindings(sanitized);
         } catch (Exception exception) {
             throw new ApiException("INVALID_SETTING", "快捷键设置格式无效", exception);
         }
+    }
+
+    private String serializeShortcutBindings(Map<String, Object> bindings) throws com.fasterxml.jackson.core.JsonProcessingException {
+        // null explicitly disables a shortcut, including an action with a non-null default.
+        // The application's NON_NULL response policy must not discard this persisted state.
+        return objectMapper.copy().setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+                .writeValueAsString(bindings);
     }
 
     private static boolean isValidShortcutBinding(String binding) {
@@ -3016,7 +3023,7 @@ public final class DbStudioApiController {
             if (!(parsed instanceof Map)) return value;
             Map<String, Object> bindings = new LinkedHashMap<String, Object>((Map<String, Object>) parsed);
             for (String legacy : LEGACY_SHORTCUT_ACTION_IDS) bindings.remove(legacy);
-            return objectMapper.writeValueAsString(bindings);
+            return serializeShortcutBindings(bindings);
         } catch (Exception ignored) {
             return value;
         }
