@@ -179,7 +179,8 @@
       <template v-else-if="isPlan" />
       <div v-else-if="activeResult?.columns.length" class="result-content">
       <div ref="tableHost" class="table-host" tabindex="0"
-           @keydown="tableKeydown" @paste="tablePaste" @copy="tableCopy" @scroll.capture="updatePasteAnchor" @pointermove="autoScrollSelection">
+           @keydown="tableKeydown" @paste="tablePaste" @copy="tableCopy" @scroll.capture="updatePasteAnchor" @pointermove="autoScrollSelection"
+           @dragenter="trackColumnDrag" @dragover="trackColumnDrag" @dragleave="leaveColumnDrag" @drop="dropAtHeaderEdge">
         <Transition name="record-view" @before-leave="deactivateRecordView">
           <div v-if="singleRecordMode && selectedRecordRow" key="detail" class="record-view record-view--detail">
             <ResultSingleRecordView ref="singleRecordView"
@@ -210,7 +211,7 @@
             <ResultVirtualGrid :key="scrollKey" ref="virtualGrid"
                                :scroll-identity="scrollIdentity" :initial-scroll-position="initialScrollPosition()"
                                @scroll-position-change="queries.rememberResultScrollPosition"
-                               :rows="displayRows" :columns="virtualColumns" :header-height="headerHeight"
+                               :rows="displayRows" :columns="virtualColumns" :header-height="headerHeight" :dragged-header-slot="draggedHeaderSlot"
                                :buffer-screens="settings.scrollOptimizationBufferScreens"
                                :selection-mode="selectionMode" :cell-range="cellRange"
                                :selected-cell-keys="selectedCellKeys"
@@ -475,6 +476,10 @@ function resetStoredSingleRecordLayout(): void {
   });
   columnLayouts.reset(state.layoutKey, state.viewKey, state.identities, [180, 300, 220, 160]);
 }
+const SCROLL_EDGE = 26;
+const draggedHeaderSlot = ref<{ slot: number; index: number }>();
+let columnScrollFrame: number | undefined;
+let columnDragPoint: { x: number; y: number } | undefined;
 let dragPreview: HTMLElement | undefined;
 let measureContext: CanvasRenderingContext2D | null | undefined;
 let singleRecordReturnPosition: ResultGridScrollPosition | undefined;
@@ -1051,6 +1056,7 @@ function renderHeader(column: ColumnOption, identity: string) {
   return h("div", {
     class: ["result-column-header", selected ? "selected" : "", drop ? `drop-${drop}` : ""],
     style: { flex: "1 1 auto", alignSelf: "stretch", width: "100%", minWidth: 0 },
+    "data-column-identity": identity,
     role: "button", tabindex: 0, draggable: !resizing.value,
     "aria-selected": String(selected), "aria-label": `列 ${column.label}`,
     title: settings.copyHeaderOnDoubleClick
@@ -1338,6 +1344,8 @@ function startColumnDrag(event: DragEvent, identity: string): void {
     activateColumnSelection();
     columnLayouts.selectOnly(active.viewKey, identity);
   }
+  const source = (event.currentTarget as HTMLElement | null)?.closest<HTMLElement>("[data-header-slot]");
+  if (source) draggedHeaderSlot.value = { slot: Number(source.dataset.headerSlot), index: Number(source.dataset.gridColumn) };
   const count = columnLayouts.view(active.viewKey).selected.length;
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/plain", identity);
@@ -1348,18 +1356,99 @@ function startColumnDrag(event: DragEvent, identity: string): void {
   event.dataTransfer.setDragImage(dragPreview, 12, 12);
 }
 
-function overColumn(event: DragEvent, identity: string): void {
-  if (!activeLayout.value || !event.dataTransfer) return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = "move";
-  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  dropTarget.value = { identity, side: event.clientX < bounds.left + bounds.width / 2 ? "before" : "after" };
+function columnDropSide(header: HTMLElement, x: number): DropSide {
+  const bounds = header.getBoundingClientRect();
+  return x < bounds.left + bounds.width / 2 ? "before" : "after";
 }
 
-function dropColumn(event: DragEvent, identity: string): void {
+function overColumn(event: DragEvent, identity: string): void {
+  if (!dragPreview || !event.dataTransfer) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  dropTarget.value = { identity, side: columnDropSide(event.currentTarget as HTMLElement, event.clientX) };
+}
+
+function stopColumnScroll(): void {
+  if (columnScrollFrame !== undefined) cancelAnimationFrame(columnScrollFrame);
+  columnScrollFrame = undefined;
+  columnDragPoint = undefined;
+}
+
+function leaveColumnDrag(event: DragEvent): void {
+  if (event.relatedTarget instanceof Node && tableHost.value?.contains(event.relatedTarget)) return;
+  stopColumnScroll();
+  dropTarget.value = undefined;
+}
+
+function trackColumnDrag(event: DragEvent): void {
+  if (!dragPreview) return;
+  const header = event.target instanceof Element && event.target.closest(".result-virtual-grid__header");
+  if (!header) {
+    stopColumnScroll();
+    dropTarget.value = undefined;
+    return;
+  }
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+  if (event.target instanceof Element && !event.target.closest(".result-column-header")) {
+    const viewport = header.querySelector(".result-virtual-grid__header-viewport");
+    const target = viewport && headerAtPoint(viewport, event.clientX, event.clientY);
+    dropTarget.value = target?.dataset.columnIdentity
+      ? { identity: target.dataset.columnIdentity, side: columnDropSide(target, event.clientX) } : undefined;
+  }
+  columnDragPoint = { x: event.clientX, y: event.clientY };
+  if (columnScrollFrame === undefined) columnScrollFrame = requestAnimationFrame(scrollDraggedColumn);
+}
+
+function scrollDraggedColumn(): void {
+  columnScrollFrame = undefined;
+  const point = columnDragPoint;
+  const scroller = tableHost.value?.querySelector<HTMLElement>(".result-virtual-grid__viewport");
+  const header = tableHost.value?.querySelector(".result-virtual-grid__header-viewport");
+  if (!point || !scroller || !header) return;
+  const bounds = header.getBoundingClientRect();
+  const direction = point.x < bounds.left + SCROLL_EDGE ? -1 : point.x > bounds.right - SCROLL_EDGE ? 1 : 0;
+  if (!direction) return;
+  const left = Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, scroller.scrollLeft + direction * 12));
+  if (left === scroller.scrollLeft) return;
+  virtualGrid.value?.setScrollPosition({ left, top: scroller.scrollTop });
+  void nextTick(() => {
+    if (columnDragPoint !== point) return;
+    const target = headerAtPoint(header, point.x, point.y);
+    const identity = target?.dataset.columnIdentity;
+    dropTarget.value = target && identity
+      ? { identity, side: columnDropSide(target, point.x) } : undefined;
+  });
+  columnScrollFrame = requestAnimationFrame(scrollDraggedColumn);
+}
+
+function headerAtPoint(viewport: Element, x: number, y: number): HTMLElement | undefined {
+  const bounds = viewport.getBoundingClientRect();
+  if (y < bounds.top || y >= bounds.bottom || !bounds.width) return;
+  // Over the fixed row-number gutter, use the first exposed pixel of the data header.
+  const hitX = Math.max(bounds.left + 1, Math.min(x, bounds.right - 1));
+  const target = document.elementFromPoint(hitX, y)?.closest<HTMLElement>(".result-column-header");
+  return target && viewport.contains(target) ? target : undefined;
+}
+
+function dropAtHeaderEdge(event: DragEvent): void {
+  if (!dragPreview || !(event.target instanceof Element) || !event.target.closest(".result-virtual-grid__header")) return;
+  const viewport = tableHost.value?.querySelector(".result-virtual-grid__header-viewport");
+  const target = viewport && headerAtPoint(viewport, event.clientX, event.clientY);
+  if (target?.dataset.columnIdentity) dropColumn(event, target.dataset.columnIdentity, target);
+}
+
+function dropColumn(event: DragEvent, identity: string, header = event.currentTarget as HTMLElement): void {
+  if (!dragPreview) return;
   event.preventDefault();
   const active = activeLayout.value;
-  const side = dropTarget.value?.identity === identity ? dropTarget.value.side : "before";
+  const viewport = header instanceof Element ? header.closest(".result-virtual-grid__header-viewport") : null;
+  const hit = viewport && headerAtPoint(viewport, event.clientX, event.clientY);
+  if (hit?.dataset.columnIdentity) {
+    header = hit;
+    identity = hit.dataset.columnIdentity;
+  }
+  const side = columnDropSide(header, event.clientX);
   if (active) {
     const order = visibleColumnOptions.value.map((column) => currentIdentities.value[column.index]);
     columnLayouts.reorder(active.layoutKey, active.viewKey, order, identity, side, selectedColumnIndices.value.length > 0);
@@ -1368,6 +1457,8 @@ function dropColumn(event: DragEvent, identity: string): void {
 }
 
 function endColumnDrag(): void {
+  draggedHeaderSlot.value = undefined;
+  stopColumnScroll();
   dropTarget.value = undefined;
   columnPointerState.value = undefined;
   dragPreview?.remove();
@@ -2754,7 +2845,7 @@ function scrollCellIntoView(point: CellPoint): void {
 function autoScrollSelection(event: PointerEvent): void {
   if ((!selectingCells.value && !selectingRows.value) || !tableHost.value) return;
   const bounds = tableHost.value.getBoundingClientRect();
-  const edge = 26;
+  const edge = SCROLL_EDGE;
   const delta = { left: 0, top: 0 };
   if (event.clientY < bounds.top + edge) delta.top -= 18;
   else if (event.clientY > bounds.bottom - edge) delta.top += 18;

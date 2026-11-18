@@ -1844,6 +1844,47 @@ test("selects result headers, reorders columns and resizes with the header handl
   expect(fitted?.width ?? 1000).toBeLessThanOrEqual(600);
 });
 
+test("scrolls a stationary column drag to either edge and drops at the indicated position", async ({ page }) => {
+  await connectMock(page);
+  await replaceSql(page, "select wide_result");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  const headers = page.locator(".result-column-header");
+  const viewport = page.locator(".result-virtual-grid__viewport");
+  const visible = page.locator(".result-virtual-grid__header-viewport");
+  await headers.first().click();
+  await headers.nth(1).click({ modifiers: ["ControlOrMeta"] });
+  const names = await headers.locator(".result-column-title").allTextContents();
+  const bounds = (await visible.boundingBox())!;
+  const y = bounds.y + bounds.height / 2;
+  const start = async () => {
+    const source = (await headers.first().boundingBox())!;
+    await page.mouse.move(source.x + 12, y);
+    await page.mouse.down();
+    await page.mouse.move(source.x + 26, y, { steps: 4 });
+    await page.mouse.move(bounds.x + bounds.width - 6, y, { steps: 4 });
+  };
+  const offset = () => viewport.evaluate(el => el.scrollLeft);
+  await start();
+  await expect.poll(offset).toBeGreaterThan(bounds.width);
+  await page.mouse.move(bounds.x - 10, y);
+  await expect.poll(offset).toBe(0);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(headers.first().locator(".result-column-title")).toHaveText(names[0]);
+
+  await start();
+  await expect.poll(offset).toBeGreaterThan(bounds.width);
+  await page.mouse.move(bounds.x + bounds.width / 2, y);
+  await page.mouse.move(bounds.x + bounds.width / 2 + 1, y);
+  const marker = page.locator(".result-column-header:is(.drop-before,.drop-after)");
+  const target = await marker.locator(".result-column-title").innerText();
+  const before = await marker.evaluate(el => el.classList.contains("drop-before"));
+  await page.mouse.up();
+  const reordered = await headers.locator(".result-column-title").allTextContents();
+  const position = reordered.indexOf(target) + (before ? -2 : 1);
+  expect(reordered.slice(position, position + 2)).toEqual(names.slice(0, 2));
+});
+
 test("edits INSERT values by field comments across both views and applies one undoable SQL edit", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:4173" });
   await connectMock(page);

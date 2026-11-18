@@ -7,10 +7,10 @@
             role="columnheader" title="双击全选当前结果" @dblclick="handleHeaderDoubleClick">#</span>
       <div class="result-virtual-grid__header-viewport" :style="headerViewportStyle">
         <div ref="headerCanvas" class="result-virtual-grid__header-canvas" :style="headerCanvasStyle">
-          <div v-for="entry in visibleColumns" :key="entry.slot"
+          <div v-for="entry in headerColumns" :key="entry.slot"
                class="result-virtual-grid__header-cell" role="columnheader"
                :class="{ 'result-column-jump-highlight': highlightedColumn === entry.column.sourceIndex }"
-               :data-grid-column="entry.column.visibleIndex"
+               :data-header-slot="entry.slot" :data-grid-column="entry.column.visibleIndex"
                :style="headerCellStyle(entry.index)">
             <StableHeaderRenderer :renderer="entry.column.headerRenderer" />
           </div>
@@ -88,6 +88,7 @@ const props = defineProps<{
   rows: ViewRow[];
   columns: ResultVirtualColumn[];
   headerHeight: number;
+  draggedHeaderSlot?: { slot: number; index: number };
   bufferScreens: number;
   selectionMode: "cells" | "rows" | "columns";
   cellRange?: CellRange;
@@ -171,6 +172,15 @@ const visibleRows = computed(() => rowSlots.value
 const visibleColumns = computed(() => columnSlots.value
   .filter((entry) => entry.index < props.columns.length)
   .map((entry) => ({ ...entry, column: props.columns[entry.index], style: cellStyle(entry.index) })));
+// Keep the native drag source mounted even when its virtual slot is recycled.
+const headerColumns = computed(() => {
+  const pinned = props.draggedHeaderSlot;
+  const visible = visibleColumns.value;
+  if (!pinned || !props.columns[pinned.index] || visible.some(entry => entry.slot === pinned.slot && entry.index === pinned.index)) return visible;
+  const headers = visible.filter(entry => entry.index !== pinned.index).map(entry =>
+    entry.slot === pinned.slot ? { ...entry, slot: -1 } : entry);
+  return [...headers, { ...pinned, column: props.columns[pinned.index] }].sort((a, b) => a.index - b.index);
+});
 const canvasStyle = computed(() => ({
   width: `${GUTTER_WIDTH + metrics.value.totalWidth}px`,
   minWidth: "100%",
