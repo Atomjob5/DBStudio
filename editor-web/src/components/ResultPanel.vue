@@ -1863,6 +1863,7 @@ function emitSelectedColumn(): void {
   if (!column) { emit("selected-column", undefined); return; }
   emit("selected-column", {
     label: column.label, name: column.name, remarks: column.remarks, typeName: column.typeName,
+    precision: column.precision, scale: column.scale,
     catalog: column.catalog, schema: column.schema, table: column.table
   });
 }

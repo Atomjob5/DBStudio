@@ -41,7 +41,7 @@
       </div>
       <button v-if="visibleColumnRemarks" class="selected-column-remarks" type="button"
               aria-label="查看完整字段备注" @dblclick="remarksDialog = true" @keydown="remarksKeydown">
-        {{ selectedColumn?.remarks }}
+        {{ [selectedColumn?.remarks, columnType].filter(Boolean).join("  ") }}
       </button>
     </div>
 
@@ -76,7 +76,7 @@
       <dl v-if="selectedColumn" class="column-remarks-detail">
         <dt>字段</dt><dd>{{ selectedColumn.label }}</dd>
         <dt>完整路径</dt><dd>{{ columnPath }}</dd>
-        <dt>类型</dt><dd>{{ selectedColumn.typeName || "—" }}</dd>
+        <dt>类型</dt><dd>{{ columnType || "—" }}</dd>
         <dt>备注</dt><dd class="full-remarks">{{ selectedColumn.remarks }}</dd>
       </dl>
       <template #footer>
@@ -142,6 +142,23 @@ const primaryStatusText = computed(() => props.busy
   ? props.executionText
   : props.selectedStatusText || (props.selectedRowCount > 0 ? `已选中 ${props.selectedRowCount} 行` : props.executionText));
 const visibleColumnRemarks = computed(() => props.showSelectedColumnRemarks && Boolean(props.selectedColumn?.remarks));
+const columnType = computed(() => {
+  const column = props.selectedColumn;
+  const name = column?.typeName.trim() || "";
+  if (!column || name.includes("(")) return name;
+  const type = name.toLowerCase();
+  const { precision, scale } = column;
+  // JDBC precision is the declared character count for character types.
+  if (precision != null && precision > 0) {
+    if (/^(?:n?(?:var)?char2?|character(?: varying)?|binary|varbinary|raw)$/.test(type)) {
+      return `${type}(${precision})`;
+    }
+    if (/^(?:number|numeric|decimal|dec)$/.test(type) && scale != null && scale !== -127) {
+      return `${type}(${precision},${scale})`;
+    }
+  }
+  return type;
+});
 const columnPath = computed(() => props.selectedColumn
   ? [props.selectedColumn.catalog, props.selectedColumn.schema, props.selectedColumn.table, props.selectedColumn.name]
     .filter(Boolean).join(".") || props.selectedColumn.name

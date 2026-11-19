@@ -1013,7 +1013,7 @@ describe("ResultPanel streaming rendering", () => {
       resultIndex, sql: "select a.id, b.id", type: "QUERY", columns: ["id", "id"],
       columnDetails: [
         { label: "id", name: "id", remarks: "主表编号", catalog: "db", schema: "", table: "a", typeName: "BIGINT" },
-        { label: "id", name: "id", remarks: "明细编号", catalog: "db", schema: "", table: "b", typeName: "BIGINT" }
+        { label: "id", name: "id", remarks: "明细编号", catalog: "db", schema: "", table: "b", typeName: "NUMBER", precision: 10 + resultIndex, scale: 2 }
       ],
       rows, updateCount: -1, truncated: true, durationMs: 7, complete: true
     });
@@ -1031,9 +1031,21 @@ describe("ResultPanel streaming rendering", () => {
     let table = wrapper.findComponent({ name: "ResultVirtualGrid" });
     expect((table.props("columns") as Array<{ label: string }>).map((column) => column.label)).toEqual(["id"]);
 
+    const selectCell = (visibleIndex: number) => {
+      const grid = wrapper.findComponent({ name: "ResultVirtualGrid" });
+      const column = (grid.props("columns") as Column[])[visibleIndex];
+      const cell = column.cellRenderer?.({ rowData: grid.props("rows")[0], rowIndex: 0 } as never) as VNode;
+      cell.props?.onPointerdown({ button: 0, preventDefault: vi.fn() });
+      window.dispatchEvent(new Event("pointerup"));
+    };
+    selectCell(0);
+    expect(wrapper.emitted("selected-column")?.at(-1)?.[0]).toMatchObject({ remarks: "明细编号", precision: 10 });
+
     await wrapper.setProps({ activeResultIndex: 1 });
     select = wrapper.findComponent({ name: "ElSelect" });
     expect(select.props("modelValue")).toEqual([]);
+    selectCell(1);
+    expect(wrapper.emitted("selected-column")?.at(-1)?.[0]).toMatchObject({ remarks: "明细编号", precision: 11 });
     select.vm.$emit("update:modelValue", [0]);
     await wrapper.setProps({ activeResultIndex: 0 });
     expect(wrapper.findComponent({ name: "ElSelect" }).props("modelValue")).toEqual([1]);
@@ -1593,7 +1605,7 @@ describe("ResultPanel streaming rendering", () => {
         columns: ["id", "name", "amount"],
         columnDetails: [
           { label: "id", name: "id", remarks: "", catalog: "db", schema: "", table: "sample", typeName: "BIGINT", jdbcType: -5 },
-          { label: "name", name: "name", remarks: "", catalog: "db", schema: "", table: "sample", typeName: "VARCHAR", jdbcType: 12 },
+          { label: "name", name: "name", remarks: "名称", catalog: "db", schema: "", table: "sample", typeName: "VARCHAR", precision: 32, jdbcType: 12 },
           { label: "amount", name: "amount", remarks: "", catalog: "db", schema: "", table: "sample", typeName: "DECIMAL", jdbcType: 3 }
         ],
         rows: [["2", "B", "20"], ["1", "A", "10"], ["3", "C", "30"]],
@@ -1651,6 +1663,9 @@ describe("ResultPanel streaming rendering", () => {
       .toEqual(["name", "id", "amount"]);
     cell(0, 0).props?.onPointerdown({
       button: 0, preventDefault: vi.fn(), ctrlKey: false, metaKey: false, shiftKey: false
+    });
+    expect(wrapper.emitted("selected-column")?.at(-1)?.[0]).toMatchObject({
+      name: "name", remarks: "名称", typeName: "VARCHAR", precision: 32
     });
     window.dispatchEvent(new Event("pointerup"));
     await wrapper.get(".table-host").trigger("keydown", { key: "ArrowRight" });

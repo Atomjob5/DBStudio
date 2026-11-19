@@ -635,19 +635,13 @@ export interface QueryColumn {
   schema: string;
   table: string;
   typeName: string;
+  precision?: number | null;
+  scale?: number | null;
   jdbcType?: number;
   quotedLabel?: string;
 }
 
-export interface SelectedResultColumn {
-  label: string;
-  name: string;
-  remarks: string;
-  typeName: string;
-  catalog: string;
-  schema: string;
-  table: string;
-}
+export type SelectedResultColumn = QueryColumn;
 
 export interface StatusBarTask {
   id: string;

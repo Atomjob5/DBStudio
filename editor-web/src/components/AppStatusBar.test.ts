@@ -146,7 +146,26 @@ describe("AppStatusBar", () => {
     expect(wrapper.find(".selected-column-remarks").exists()).toBe(false);
 
     await wrapper.setProps({ selectedColumn: { ...selectedColumn, remarks: "客户编号" } });
-    expect(wrapper.get(".selected-column-remarks").text()).toBe("客户编号");
+    expect(wrapper.get(".selected-column-remarks").text()).toBe("客户编号  number");
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["VARCHAR2", 32, 0, "varchar2(32)"],
+    ["NUMBER", 10, 2, "number(10,2)"],
+    ["DATE", 7, 0, "date"],
+    ["VARCHAR2", null, null, "varchar2"],
+    ["NUMBER", 0, -127, "number"],
+    ["VARCHAR2(32 CHAR)", 32, 0, "VARCHAR2(32 CHAR)"]
+  ] as const)("displays %s with its declared dimensions", async (typeName, precision, scale, expected) => {
+    const remarks = "元数据压测字段 COL_002";
+    const wrapper = mount(AppStatusBar, { props: { ...baseProps, selectedColumn: {
+      label: "COL_002", name: "COL_002", remarks, typeName, precision, scale, catalog: "", schema: "", table: ""
+    } }, global: { plugins: [ElementPlus], stubs: { teleport: true } } });
+    const button = wrapper.get(".selected-column-remarks");
+    expect(button.text()).toBe(`${remarks}  ${expected}`);
+    await button.trigger("dblclick");
+    expect(wrapper.get(".column-remarks-detail").text()).toContain(expected);
     wrapper.unmount();
   });
 

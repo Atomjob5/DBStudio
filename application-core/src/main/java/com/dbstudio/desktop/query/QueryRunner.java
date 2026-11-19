@@ -1675,6 +1675,16 @@ public final class QueryRunner implements AutoCloseable {
         }
     }
 
+    private static Integer columnPrecision(ResultSetMetaData metadata, int index) {
+        try { return metadata.getPrecision(index); }
+        catch (SQLException unsupported) { return null; }
+    }
+
+    private static Integer columnScale(ResultSetMetaData metadata, int index) {
+        try { return metadata.getScale(index); }
+        catch (SQLException unsupported) { return null; }
+    }
+
     private StatementResult readResultSet(SqlStatement sqlStatement, PreparedResultQuery prepared,
                                           ResultSet resultSet, Instant started,
                                           int resultIndex, QueryResultListener listener,
@@ -1692,7 +1702,7 @@ public final class QueryRunner implements AutoCloseable {
             columns.add(display);
             columnDetails.add(new ResultColumn(display, name, metadata.getCatalogName(index),
                     metadata.getSchemaName(index), metadata.getTableName(index), metadata.getColumnTypeName(index), "",
-                    metadata.getColumnType(index), display));
+                    metadata.getColumnType(index), display, columnPrecision(metadata, index), columnScale(metadata, index)));
         }
         ResolvedResultMetadata resolved = columnResolver.resolve(prepared,
                 Collections.unmodifiableList(columnDetails));

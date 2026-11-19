@@ -992,7 +992,7 @@ public final class DbStudioApiController {
                     details.add(ApiPayloads.map("label", column.label(), "name", column.name(),
                             "remarks", column.remarks(), "catalog", column.catalog(), "schema", column.schema(),
                             "table", column.table(), "typeName", column.typeName(), "jdbcType", column.jdbcType(),
-                            "quotedLabel", column.quotedLabel()));
+                            "precision", column.precision(), "scale", column.scale(), "quotedLabel", column.quotedLabel()));
                 }
                 emitResultMetadata(targetWorkspace, targetEditorId, targetExecutionId, resultIndex, sql, type, labels,
                         details, mutationTargetPayload(mutationTarget), dialectId, source);

@@ -3298,7 +3298,24 @@ test("help center covers every topic and preserves the active query", async ({ p
     await expect(dialog.getByRole("heading", { name: "工作空间", exact: true })).toBeVisible();
   }
 
+  const version = dialog.getByRole("combobox", { name: "筛选功能版本" });
+  const close = dialog.getByRole("button", { name: "关闭帮助中心" });
+  async function checkHeader() {
+    const selectRect = (await version.boundingBox())!;
+    const closeRect = (await close.boundingBox())!;
+    expect(Math.abs(selectRect.y + selectRect.height / 2 - closeRect.y - closeRect.height / 2)).toBeLessThan(1);
+    expect(closeRect.x - selectRect.x - selectRect.width).toBeCloseTo(8, 0);
+  }
   await openHelp();
+  await expect(dialog.getByRole("heading", { name: "帮助中心" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(version).toBeFocused();
+  await version.press("v");
+  await expect(version).toHaveValue("v1.2");
+  await version.selectOption("");
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await checkHeader();
   await expect(dialog.locator("nav details")).toHaveCount(12);
   await dialog.screenshot({ path: testInfo.outputPath("help-workspace-light.png") });
   await dialog.locator("summary", { hasText: "结果集" }).click();
@@ -3379,8 +3396,8 @@ test("help center covers every topic and preserves the active query", async ({ p
   await page.addStyleTag({ content: "html { font-size: 22px !important; }" });
   const picker = dialog.getByRole("combobox", { name: "目录", exact: true });
   await expect(picker).toBeVisible();
-  const version = dialog.getByRole("combobox", { name: "筛选功能版本" });
-  await expect(version.locator("option")).toHaveText(["全部版本", "v1.2（待发布）", "v1.1", "v1.0"]);
+  await checkHeader();
+  await expect(version.locator("option")).toHaveText(["全部版本", "v1.2", "v1.1", "v1.0"]);
   for (const [release, title, step] of [
     ["v1.2", "结果编辑", "批量粘贴"], ["v1.2", "连接导入", "Navicat"], ["v1.1", "SQL 生成", "SELECT"],
     ["v1.0", "SQL 生成", "IN 条件"],

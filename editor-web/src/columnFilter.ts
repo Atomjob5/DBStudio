@@ -24,6 +24,8 @@ export function resultColumnOptions(columns: string[], details?: QueryColumn[]):
       schema: detail?.schema || "",
       table: detail?.table || "",
       typeName: detail?.typeName || "",
+      precision: detail?.precision,
+      scale: detail?.scale,
       jdbcType: detail?.jdbcType ?? 12,
       quotedLabel: detail?.quotedLabel || label
     };

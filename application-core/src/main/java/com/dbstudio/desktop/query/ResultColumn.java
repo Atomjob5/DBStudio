@@ -11,6 +11,8 @@ public final class ResultColumn {
     private final String remarks;
     private final int jdbcType;
     private final String quotedLabel;
+    private final Integer precision;
+    private final Integer scale;
 
     public ResultColumn(String label, String name, String catalog, String schema,
                         String table, String typeName, String remarks) {
@@ -19,6 +21,13 @@ public final class ResultColumn {
 
     public ResultColumn(String label, String name, String catalog, String schema,
                         String table, String typeName, String remarks, int jdbcType, String quotedLabel) {
+        this(label, name, catalog, schema, table, typeName, remarks, jdbcType, quotedLabel, null, null);
+    }
+
+    public ResultColumn(String label, String name, String catalog, String schema, String table, String typeName,
+                        String remarks, int jdbcType, String quotedLabel, Integer precision, Integer scale) {
+        this.precision = precision;
+        this.scale = scale;
         this.label = value(label);
         this.name = value(name);
         this.catalog = value(catalog);
@@ -38,18 +47,20 @@ public final class ResultColumn {
     public String typeName() { return typeName; }
     public String remarks() { return remarks; }
     public int jdbcType() { return jdbcType; }
+    public Integer precision() { return precision; }
+    public Integer scale() { return scale; }
     public String quotedLabel() { return quotedLabel; }
 
     public ResultColumn withRemarks(String value) {
-        return new ResultColumn(label, name, catalog, schema, table, typeName, value, jdbcType, quotedLabel);
+        return new ResultColumn(label, name, catalog, schema, table, typeName, value, jdbcType, quotedLabel, precision, scale);
     }
 
     public ResultColumn withName(String value) {
-        return new ResultColumn(label, value, catalog, schema, table, typeName, remarks, jdbcType, quotedLabel);
+        return new ResultColumn(label, value, catalog, schema, table, typeName, remarks, jdbcType, quotedLabel, precision, scale);
     }
 
     public ResultColumn withQuotedLabel(String value) {
-        return new ResultColumn(label, name, catalog, schema, table, typeName, remarks, jdbcType, value);
+        return new ResultColumn(label, name, catalog, schema, table, typeName, remarks, jdbcType, value, precision, scale);
     }
 
     private static String value(String text) { return text == null ? "" : text; }

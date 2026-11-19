@@ -1,14 +1,17 @@
 <template>
   <el-dialog v-model="visible" title="帮助中心" class="db-help-dialog" modal-class="db-help-backdrop"
-             :close-icon="CloseIcon" align-center append-to-body destroy-on-close @open="reset"
+             :show-close="false" @opened="focusHeading" align-center append-to-body destroy-on-close @open="reset"
              @closed="$emit('closed')">
-    <template #header="{ titleId, titleClass }">
+    <template #header="{ titleId, titleClass, close }">
       <div class="help-heading">
-        <span :id="titleId" :class="titleClass">帮助中心</span>
-        <label>版本 <select v-model="filter" aria-label="筛选功能版本" @change="alignSelection">
-          <option value="">全部版本</option>
-          <option v-for="version in versions" :key="version" :value="version">{{ version }}{{ version === pendingVersion ? "（待发布）" : "" }}</option>
-        </select></label>
+        <h2 ref="heading" :id="titleId" :class="titleClass" tabindex="-1">帮助中心</h2>
+        <div class="help-heading-actions">
+          <select v-model="filter" aria-label="筛选功能版本" @change="alignSelection">
+            <option value="">全部版本</option>
+            <option v-for="version in versions" :key="version" :value="version">{{ version }}</option>
+          </select>
+          <el-button text circle :icon="CloseIcon" aria-label="关闭帮助中心" @click="close" />
+        </div>
       </div>
     </template>
     <div class="help-layout">
@@ -45,7 +48,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
-import { helpCatalog, helpVersions, pendingVersion, type HelpTopic } from "../helpCatalog";
+import { helpCatalog, helpVersions, type HelpTopic } from "../helpCatalog";
 import { CloseIcon } from "../icons";
 import HelpIllustration from "./HelpIllustration.vue";
 const visible = defineModel<boolean>({ required: true });
@@ -70,6 +73,13 @@ function choose(section: typeof helpCatalog[number], entry: HelpTopic) {
   article.value = entry;
   if (reader.value) reader.value.scrollTop = 0;
 }
+const heading = ref<HTMLElement>();
+function focusHeading() {
+  const container = heading.value?.closest(".el-dialog");
+  if (container && (!container.contains(document.activeElement) || document.activeElement === container)) {
+    heading.value?.focus({ preventScroll: true });
+  }
+}
 function reset() { filter.value = ""; choose(helpCatalog[0], helpCatalog[0].topics[0]); }
 function pick(event: Event) {
   const title = (event.target as HTMLSelectElement).value;
@@ -83,9 +93,12 @@ function pick(event: Event) {
 .db-help-backdrop { background: rgba(20, 24, 32, .24); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
 .el-dialog.db-help-dialog { width: min(60rem, calc(100vw - 2rem)); padding: 0; color: var(--db-text); }
 .db-help-dialog .el-dialog__body { padding: 0; }
-.db-help-dialog .el-dialog__header { border-bottom: 1px solid var(--db-border-soft); padding: 1rem 3rem 1rem 1.25rem; }
+.db-help-dialog .el-dialog__header { border-bottom: 1px solid var(--db-border-soft); padding: .75rem 1rem .75rem 1.25rem; }
 .help-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
-.help-heading label { font-size: .85rem; color: var(--db-text-secondary); }
+.help-heading h2 { margin: 0; }
+.help-heading h2:focus { outline: none; }
+.help-heading-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; font-size: .85rem; }
+.help-heading-actions :is(select, button):focus-visible { outline: 2px solid var(--db-accent); outline-offset: 2px; }
 .help-heading select { color: var(--db-text); background: var(--db-glass-solid); border: 1px solid var(--db-border); border-radius: .45rem; font: inherit; padding: .3rem; }
 .help-reader li.matched { background: var(--db-accent-soft); border-radius: .35rem; padding: .2rem .4rem; }
 .help-layout { display: grid; grid-template-columns: minmax(10rem, 25%) minmax(0, 1fr); height: min(38rem, 74dvh); }
