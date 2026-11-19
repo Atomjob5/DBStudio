@@ -20,6 +20,7 @@ describe("SettingsDrawer compact result settings", () => {
         columnLayoutScope: "result",
         copyHeaderOnDoubleClick: true,
         copySeparator: "comma",
+        jumpToLastOnFiveClicks: true,
         headerSortingEnabled: true,
         headerFilteringEnabled: true,
         showColumnRemarksInHeader: false,
@@ -51,7 +52,7 @@ describe("SettingsDrawer compact result settings", () => {
   it("renders compact connection and result settings without the old alert", async () => {
     const wrapper = mountDrawer();
     await flushPromises();
-    expect(wrapper.findAll(".compact-setting-row")).toHaveLength(30);
+    expect(wrapper.findAll(".compact-setting-row")).toHaveLength(31);
     expect(wrapper.findComponent({ name: "ElAlert" }).exists()).toBe(false);
     const separator = wrapper.findAllComponents({ name: "ElRadioGroup" })
       .find((group) => group.props("modelValue") === "comma");
@@ -117,7 +118,7 @@ describe("SettingsDrawer compact result settings", () => {
     const tooltipText = tooltips.map((tooltip) => String(tooltip.props("content"))).join("\n");
     for (const text of ["完整导出不受影响", "事件触发更频繁", "CLOB 最多读取的字符数", "控制可视区域四周", "字段集合完全一致",
       "自动转义", "IndexedDB", "每条DML成功执行即提交", "未包含 WHERE", "400 毫秒",
-      "执行选中的多条 SQL 或整个脚本时"]) {
+      "执行选中的多条 SQL 或整个脚本时", "连续点击左、右箭头 5 次，可分别跳至首个、末个结果集。"]) {
       expect(tooltipText).toContain(text);
     }
 
@@ -150,6 +151,8 @@ describe("SettingsDrawer compact result settings", () => {
     switches[11].vm.$emit("update:modelValue", true);
     switches[12].vm.$emit("update:modelValue", true);
     switches[13].vm.$emit("update:modelValue", false);
+    switches[14].vm.$emit("update:modelValue", false);
+    expect(wrapper.emitted("update:jumpToLastOnFiveClicks")).toEqual([[false]]);
     wrapper.findAllComponents({ name: "ElRadioGroup" })
       .find((group) => group.props("modelValue") === "result")!.vm.$emit("update:modelValue", "editor");
     wrapper.findAllComponents({ name: "ElRadioGroup" })

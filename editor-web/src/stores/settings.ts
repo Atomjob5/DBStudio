@@ -33,6 +33,7 @@ export const useSettingsStore = defineStore("settings", () => {
   const columnJumpPanelPinned = ref(false);
   const copyHeaderOnDoubleClick = ref(true);
   const copySeparator = ref<CopySeparator>("comma");
+  const jumpToLastOnFiveClicks = ref(true);
   const headerSortingEnabled = ref(true);
   const headerFilteringEnabled = ref(true);
   const showColumnRemarksInHeader = ref(false);
@@ -90,6 +91,7 @@ export const useSettingsStore = defineStore("settings", () => {
     copyHeaderOnDoubleClick.value = settings["result.copyHeaderOnDoubleClick"] !== "false";
     const separator = settings["result.copySeparator"];
     copySeparator.value = separator === "tab" || separator === "semicolon" || separator === "pipe" ? separator : "comma";
+    jumpToLastOnFiveClicks.value = settings["result.jumpToLastOnFiveClicks"] !== "false";
     headerSortingEnabled.value = settings["result.headerSortingEnabled"] !== "false";
     headerFilteringEnabled.value = settings["result.headerFilteringEnabled"] !== "false";
     showColumnRemarksInHeader.value = settings["result.showColumnRemarksInHeader"] === "true";
@@ -149,7 +151,7 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   return { fileSortField, fileSortDirection, fileRecentHeight, maxResultRows, autoMemoryReclaimEnabled, memoryReclaimThresholdRows, autoRefreshIntervalSeconds, streamBatchRows, clobMaxCharacters, seniorModeFontSize, maxResultLobBytes, columnLayoutScope, copyHeaderOnDoubleClick, copySeparator,
-    headerSortingEnabled, headerFilteringEnabled, showColumnRemarksInHeader, zebraStripesEnabled,
+    jumpToLastOnFiveClicks, headerSortingEnabled, headerFilteringEnabled, showColumnRemarksInHeader, zebraStripesEnabled,
     compareHighlightMode, compareScope, compareCaseSensitive, showSelectedColumnRemarks, columnJumpPanelPinned,
     scrollOptimizationBufferScreens,
     maxActiveSessions, autoCommit, idleTimeoutMinutes, transactionDisconnectRollbackMinutes,

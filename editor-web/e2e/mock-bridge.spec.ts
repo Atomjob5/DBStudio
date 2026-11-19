@@ -178,6 +178,47 @@ test("uses semantic action icons and larger workspace navigation in both themes"
   await page.screenshot({ path: testInfo.outputPath("icon-workbench-dark.png") });
 });
 
+test("five clicks jump to either end of the result strip with directional or reduced-motion feedback", async ({ page }) => {
+  await connectMock(page);
+  await page.addStyleTag({ content: ".result-tabs { max-width: 130px !important; }" });
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  const tabs = page.locator(".result-tabs");
+  const items = tabs.getByRole("tab");
+  for (let n = 2; n <= 3; n++) {
+    await page.locator(".execute-control .el-dropdown__caret-button").click();
+    await page.getByRole("menuitem", { name: "在新结果集执行当前语句", exact: true }).click();
+    await expect(items).toHaveCount(n);
+  }
+  const prev = tabs.locator(".el-tabs__nav-prev");
+  const next = tabs.locator(".el-tabs__nav-next");
+  for (const backwards of [true, false]) {
+    const arrow = backwards ? prev : next;
+    const current = backwards ? items.last() : items.first();
+    const destination = backwards ? items.first() : items.last();
+    await arrow.click({ clickCount: 4 });
+    await expect(current).toHaveAttribute("aria-selected", "true");
+    await expect(arrow).toHaveClass(/is-disabled/);
+    await arrow.click();
+    const icon = arrow.locator(".el-icon");
+    const transforms = await icon.evaluate(el => {
+      const effect = el.getAnimations()[0]?.effect as KeyframeEffect;
+      return effect?.getKeyframes().map(frame => frame.transform);
+    });
+    expect(transforms).toContain(`translateX(${backwards ? -4 : 4}px) scale(1.08)`);
+    await expect(destination).toHaveAttribute("aria-selected", "true");
+    await expect(destination).toBeInViewport();
+    await expect.poll(() => icon.evaluate(el => el.getAnimations().length)).toBe(0);
+    await expect(icon).toHaveCSS("transform", "none");
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await next.click({ clickCount: 5 });
+  const frames = await next.locator(".el-icon").evaluate(el =>
+    (el.getAnimations()[0]?.effect as KeyframeEffect)?.getKeyframes());
+  expect(frames?.[0].color).toBeTruthy();
+  expect(frames?.every(frame => frame.transform === undefined)).toBe(true);
+  await expect(items.last()).toHaveAttribute("aria-selected", "true");
+});
+
 test("shows execution plans as independent result tabs", async ({ page, context }, testInfo) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://127.0.0.1:4173" });

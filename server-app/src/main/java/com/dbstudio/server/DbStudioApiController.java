@@ -113,7 +113,7 @@ public final class DbStudioApiController {
             "performance.autoMemoryReclaimEnabled", "performance.memoryReclaimThresholdRows",
             "ui.theme", "result.maxRows", "result.autoRefreshIntervalSeconds", "result.streamBatchRows", "result.clobMaxCharacters", "result.columnLayoutScope",
             "result.copyHeaderOnDoubleClick", "result.copySeparator", "result.seniorModeFontSize",
-            "result.headerSortingEnabled", "result.headerFilteringEnabled", "result.showColumnRemarksInHeader",
+            "result.jumpToLastOnFiveClicks", "result.headerSortingEnabled", "result.headerFilteringEnabled", "result.showColumnRemarksInHeader",
             "result.zebraStripesEnabled", "result.compareHighlightMode", "result.compareScope",
             "result.compareCaseSensitive", "result.columnJumpPanelPinned",
             "result.scrollOptimizationBufferScreens",
@@ -1821,7 +1821,7 @@ public final class DbStudioApiController {
         if ("result.copyHeaderOnDoubleClick".equals(key) && !Arrays.asList("true", "false").contains(value)) {
             throw new ApiException("INVALID_SETTING", "双击复制列名设置无效");
         }
-        if (("result.headerSortingEnabled".equals(key) || "result.headerFilteringEnabled".equals(key)
+        if (("result.jumpToLastOnFiveClicks".equals(key) || "result.headerSortingEnabled".equals(key) || "result.headerFilteringEnabled".equals(key)
                 || "result.showColumnRemarksInHeader".equals(key)
                 || "result.zebraStripesEnabled".equals(key) || "result.compareCaseSensitive".equals(key)
                 || "result.columnJumpPanelPinned".equals(key)
@@ -2965,6 +2965,7 @@ public final class DbStudioApiController {
         if (!result.containsKey("result.columnJumpPanelPinned")) result.put("result.columnJumpPanelPinned", "false");
         if (!result.containsKey("result.copyHeaderOnDoubleClick")) result.put("result.copyHeaderOnDoubleClick", "true");
         if (!result.containsKey("result.copySeparator")) result.put("result.copySeparator", "comma");
+        if (!result.containsKey("result.jumpToLastOnFiveClicks")) result.put("result.jumpToLastOnFiveClicks", "true");
         if (!result.containsKey("result.headerSortingEnabled")) result.put("result.headerSortingEnabled", "true");
         if (!result.containsKey("result.headerFilteringEnabled")) result.put("result.headerFilteringEnabled", "true");
         if (!result.containsKey("result.showColumnRemarksInHeader")) result.put("result.showColumnRemarksInHeader", "false");

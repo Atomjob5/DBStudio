@@ -2,8 +2,8 @@
   <section class="result-panel fill">
     <template v-if="resultTabs.length">
       <div class="result-header">
-        <el-tabs v-model="activeIndex" class="result-tabs" @tab-remove="closeResultTab"
-                 @tab-click="emitResultTabClick" @wheel="emitTabsWheel">
+        <el-tabs ref="resultTabBar" v-model="activeIndex" class="result-tabs" @tab-remove="closeResultTab"
+                 @click.capture="handleResultArrowClick" @tab-click="emitResultTabClick" @wheel="emitTabsWheel">
           <el-tab-pane v-for="(tab, index) in resultTabs" :key="tab.key" :name="tab.key"
                        :closable="tab.execution.temporary === true && !tab.execution.busy" :label="tab.result?.errorMessage
                          && tab.execution.displayType !== 'execution-plan' ? `错误 ${index + 1}` : tab.execution.displayType === 'execution-plan'
@@ -334,7 +334,7 @@ import ExecutionPlanView from "./ExecutionPlanView.vue";
 import ExecutionPlanToolbar from "./ExecutionPlanToolbar.vue";
 import { ElMessage } from "element-plus";
 import { DataAnalysis } from "@element-plus/icons-vue";
-import type { TabsPaneContext } from "element-plus";
+import type { TabsInstance, TabsPaneContext } from "element-plus";
 import type { QueryColumn, QueryExecutionState, QueryResult, ResultExportFormat, ResultExportRequest,
   ExecutionTimelineStage, SelectedResultColumn } from "../types";
 import { matchesColumnQuery, resultColumnOptions, type ColumnOption } from "../columnFilter";
@@ -414,6 +414,54 @@ const app = useAppStore();
 const queries = useQueryStore();
 const resultEdits = useResultEditStore();
 const tableHost = ref<HTMLElement>();
+const resultTabBar = ref<TabsInstance>();
+let clickedArrow: Element | undefined;
+let arrowClicks = 0;
+let previousArrowClickTime = 0;
+let arrowFeedback: Animation | undefined;
+
+function resetArrowClicks(): void {
+  clickedArrow = undefined;
+  arrowClicks = 0;
+  document.removeEventListener("click", resetIfOutsideArrow, true);
+}
+
+function resetIfOutsideArrow(event: MouseEvent): void {
+  if (!(event.target instanceof Node) || !clickedArrow?.contains(event.target)) resetArrowClicks();
+}
+
+function playArrowFeedback(arrow: Element, direction: number): void {
+  const icon = arrow.querySelector(".el-icon");
+  if (!icon) return;
+  arrowFeedback?.cancel();
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const frames = reducedMotion
+    ? [{ color: "var(--db-accent)", offset: 0 }, { color: "var(--db-accent)", offset: 0.65 }, { color: "inherit" }]
+    : [{ transform: "none" }, { transform: "scale(0.86)", offset: 0.18 },
+       { transform: `translateX(${direction * 4}px) scale(1.08)`, offset: 0.45 },
+       { transform: `translateX(${-direction}px)`, offset: 0.75 }, { transform: "none" }];
+  arrowFeedback = icon.animate(frames, { duration: 320, easing: "ease-in-out" });
+}
+
+function handleResultArrowClick(event: MouseEvent): void {
+  if (!settings.jumpToLastOnFiveClicks || resultTabs.value.length < 2) return;
+  const arrow = event.target instanceof Element && event.target.closest(".el-tabs__nav-prev, .el-tabs__nav-next");
+  if (!arrow) return;
+  if (!arrowClicks) document.addEventListener("click", resetIfOutsideArrow, true);
+  const now = performance.now();
+  arrowClicks = clickedArrow === arrow && now - previousArrowClickTime <= 500 ? arrowClicks + 1 : 1;
+  clickedArrow = arrow;
+  previousArrowClickTime = now;
+  if (arrowClicks < 5) return;
+  resetArrowClicks();
+  event.stopPropagation();
+  const backwards = arrow.classList.contains("el-tabs__nav-prev");
+  const tab = resultTabs.value[backwards ? 0 : resultTabs.value.length - 1];
+  activeIndex.value = tab.key;
+  emit("result-tab-click", tab.key);
+  playArrowFeedback(arrow, backwards ? -1 : 1);
+  void nextTick(() => resultTabBar.value?.tabNavRef?.scrollToActiveTab());
+}
 
 function emitTabsWheel(event: WheelEvent): void {
   emit("tabs-wheel", event);
@@ -553,6 +601,7 @@ const activeTab = computed(() => resultTabs.value.find((item) => item.key === St
     ? resultTabs.value.find((item) => item.result?.resultIndex === Number(activeIndex.value)) : undefined)
   ?? resultTabs.value[0]);
 const execution = computed(() => activeTab.value?.execution);
+watch([() => execution.value?.editorId, () => settings.jumpToLastOnFiveClicks], resetArrowClicks, { flush: "sync" });
 const isPlan = computed(() => execution.value?.displayType === "execution-plan" || activeResult.value?.displayType === "execution-plan");
 const planTabs = computed(() => resultTabs.value.filter(tab => tab.result?.plan));
 const showExecutionLoading = computed(() => props.executions?.length
@@ -2931,6 +2980,8 @@ defineExpose({
 });
 
 onBeforeUnmount(() => {
+  arrowFeedback?.cancel();
+  resetArrowClicks();
   pasteAnchorObserver?.disconnect();
   window.removeEventListener("resize", updatePasteAnchor);
   finishColumnResize(); finishCellSelection(); finishRowSelection(); finishColumnSelection(); endColumnDrag(); closeHeaderMenu(); closeDataMenu();

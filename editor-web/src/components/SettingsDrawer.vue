@@ -352,6 +352,17 @@
             <el-radio-button value="pipe" aria-label="竖线分隔符">|</el-radio-button>
           </el-radio-group>
         </el-form-item>
+        <el-form-item class="compact-setting-row">
+          <template #label>
+            <div class="setting-label"><span>结果集首尾快跳</span>
+              <el-tooltip content="连续点击左、右箭头 5 次，可分别跳至首个、末个结果集。" placement="top">
+                <el-icon class="setting-help" tabindex="0" aria-label="结果集首尾快跳说明"><QuestionFilled /></el-icon>
+              </el-tooltip>
+            </div>
+          </template>
+          <el-switch size="small" aria-label="结果集首尾快跳" :model-value="jumpToLastOnFiveClicks"
+                     @update:model-value="$emit('update:jumpToLastOnFiveClicks', $event === true)" />
+        </el-form-item>
       </section>
 
       <section class="settings-section performance-settings">
@@ -404,6 +415,7 @@ const props = defineProps<{ modelValue: boolean; theme: ThemePreference; resolve
   autoMemoryReclaimEnabled: boolean; memoryReclaimThresholdRows: number;
   streamBatchRows: number; clobMaxCharacters: number; seniorModeFontSize: number; maxLobBytes: number; columnLayoutScope: ColumnLayoutScope; copyHeaderOnDoubleClick: boolean;
   copySeparator: CopySeparator; maxActiveSessions: number; idleTimeoutMinutes: number;
+  jumpToLastOnFiveClicks: boolean;
   headerSortingEnabled: boolean; headerFilteringEnabled: boolean;
   showColumnRemarksInHeader: boolean; zebraStripesEnabled: boolean;
   scrollOptimizationBufferScreens: number; showSelectedColumnRemarks: boolean;
@@ -427,6 +439,7 @@ const emit = defineEmits<{ "update:modelValue": [value: boolean]; "update:theme"
   "update:columnLayoutScope": [value: ColumnLayoutScope]; "update:copyHeaderOnDoubleClick": [value: boolean];
   "update:copySeparator": [value: CopySeparator]; "update:maxActiveSessions": [value: number];
   "update:autoCommit": [value: boolean];
+  "update:jumpToLastOnFiveClicks": [value: boolean];
   "update:headerSortingEnabled": [value: boolean]; "update:headerFilteringEnabled": [value: boolean];
   "update:showColumnRemarksInHeader": [value: boolean];
   "update:zebraStripesEnabled": [value: boolean];

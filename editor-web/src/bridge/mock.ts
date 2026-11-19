@@ -85,6 +85,7 @@ const mockSettings: Record<string, string> = {
   "result.columnJumpPanelPinned": "false",
   "result.copyHeaderOnDoubleClick": "true",
   "result.copySeparator": "comma",
+  "result.jumpToLastOnFiveClicks": "true",
   "result.headerSortingEnabled": "true",
   "result.headerFilteringEnabled": "true",
   "result.zebraStripesEnabled": "false",

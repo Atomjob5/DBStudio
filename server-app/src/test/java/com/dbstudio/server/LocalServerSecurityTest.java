@@ -320,6 +320,7 @@ class LocalServerSecurityTest {
         assertTrue(defaults.getBody().contains("\"editor.dangerousStatementWarningEnabled\":\"true\""));
         assertTrue(defaults.getBody().contains("\"result.copyHeaderOnDoubleClick\":\"true\""));
         assertTrue(defaults.getBody().contains("\"result.copySeparator\":\"comma\""));
+        assertTrue(defaults.getBody().contains("\"result.jumpToLastOnFiveClicks\":\"true\""));
         assertTrue(defaults.getBody().contains("\"result.headerSortingEnabled\":\"true\""));
         assertTrue(defaults.getBody().contains("\"result.headerFilteringEnabled\":\"true\""));
         assertTrue(defaults.getBody().contains("\"result.showColumnRemarksInHeader\":\"false\""));
@@ -382,7 +383,7 @@ class LocalServerSecurityTest {
                     new HttpEntity<Map<String, String>>(setting, headers), String.class).getStatusCode());
         }
 
-        for (String key : Arrays.asList("result.headerSortingEnabled", "result.headerFilteringEnabled",
+        for (String key : Arrays.asList("result.jumpToLastOnFiveClicks", "result.headerSortingEnabled", "result.headerFilteringEnabled",
                 "result.showColumnRemarksInHeader", "result.zebraStripesEnabled", "result.compareCaseSensitive", "result.columnJumpPanelPinned",
                 "statusBar.showSelectedColumnRemarks", "editor.minimapEnabled", "editor.wordWrapEnabled", "editor.rainbowBracketsEnabled",
                 "editor.sqlDiagnosticsEnabled", "editor.dangerousStatementWarningEnabled", "editor.continueOnError")) {
@@ -396,6 +397,9 @@ class LocalServerSecurityTest {
             assertEquals(HttpStatus.BAD_REQUEST, invalidToggle.getStatusCode());
             assertTrue(invalidToggle.getBody().contains("INVALID_SETTING"));
         }
+        assertTrue(http.exchange(url("/api/v1/settings"), HttpMethod.GET,
+                new HttpEntity<String>(headers), String.class).getBody()
+                .contains("\"result.jumpToLastOnFiveClicks\":\"false\""));
         setting.put("key", "result.columnJumpPanelPinned");
         setting.put("value", "true");
         assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,

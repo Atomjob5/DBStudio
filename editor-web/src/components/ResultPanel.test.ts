@@ -22,6 +22,70 @@ vi.mock("../clipboard", () => ({ writeClipboardText: clipboardWrite,
 describe("ResultPanel streaming rendering", () => {
   beforeEach(() => { setActivePinia(createPinia()); clipboardWrite.mockClear(); });
 
+  it("recognizes five consecutive clicks on the same result arrow within 500 ms of each other", async () => {
+    const queries = useQueryStore();
+    queries.start("editor", "query");
+    for (let i = 0; i < 2; i++) {
+      queries.addResult("editor", { resultIndex: i, sql: "select " + i, type: "QUERY", columns: ["id"],
+        rows: [[String(i)]], updateCount: -1, truncated: false, durationMs: 1, complete: true });
+    }
+    const wrapper = mount(ResultPanel, { attachTo: document.body,
+      props: { executions: queries.executionList("editor"), activeResultIndex: "query" },
+      global: { plugins: [ElementPlus] } });
+    const arrow = document.createElement("span");
+    arrow.className = "el-tabs__nav-next is-disabled";
+    const prev = document.createElement("span");
+    prev.className = "el-tabs__nav-prev is-disabled";
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    for (const button of [prev, arrow]) {
+      const icon = document.createElement("i");
+      icon.className = "el-icon";
+      Object.defineProperty(icon, "animate", { value: animate });
+      button.append(icon);
+      wrapper.get(".result-tabs").element.append(button);
+    }
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const click = (count: number, gap = 500, button = arrow) => {
+      for (let i = 0; i < count; i++) { now += gap; button.click(); }
+    };
+    const jumps = () => wrapper.emitted("result-tab-click") ?? [];
+    try {
+      click(4);
+      click(1, 501);
+      click(3);
+      expect(jumps()).toHaveLength(0);
+      click(1);
+      expect(jumps()).toEqual([["query:1"]]);
+      await wrapper.setProps({ activeResultIndex: "query:1" });
+      click(4);
+      document.body.click();
+      click(4);
+      expect(jumps()).toHaveLength(1);
+      const settings = useSettingsStore();
+      settings.initialize({ "result.jumpToLastOnFiveClicks": "false" }, []);
+      click(5);
+      click(5, 500, prev);
+      settings.initialize({}, []);
+      click(4);
+      expect(jumps()).toHaveLength(1);
+      click(1);
+      expect(jumps()).toHaveLength(2);
+      click(4);
+      await wrapper.setProps({ executions: queries.executionList("editor").map(item => ({ ...item, editorId: "other" })) });
+      click(1);
+      expect(jumps()).toHaveLength(2);
+      click(4, 500, prev);
+      expect(animate).toHaveBeenCalledTimes(2);
+      click(1, 500, prev);
+      expect(jumps().at(-1)).toEqual(["query"]);
+      expect(animate).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
   it("derives sparse row styles from edits and preserves them across append, deletion and undo", async () => {
     const queries = useQueryStore(); const edits = useResultEditStore();
     queries.start("e", "x");

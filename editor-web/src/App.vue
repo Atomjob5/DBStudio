@@ -292,6 +292,7 @@
                   :max-lob-bytes="settings.maxResultLobBytes"
                   :column-layout-scope="settings.columnLayoutScope"
                   :copy-header-on-double-click="settings.copyHeaderOnDoubleClick" :copy-separator="settings.copySeparator"
+                  :jump-to-last-on-five-clicks="settings.jumpToLastOnFiveClicks"
                   :header-sorting-enabled="settings.headerSortingEnabled" :header-filtering-enabled="settings.headerFilteringEnabled"
                   :show-column-remarks-in-header="settings.showColumnRemarksInHeader"
                   :zebra-stripes-enabled="settings.zebraStripesEnabled"
@@ -315,6 +316,7 @@
                   @update:senior-mode-font-size="updateSeniorModeFontSize"
                   @update:column-layout-scope="updateColumnLayoutScope"
                   @update:copy-header-on-double-click="updateCopyHeaderOnDoubleClick"
+                  @update:jump-to-last-on-five-clicks="updateJumpToLastOnFiveClicks"
                   @update:header-sorting-enabled="updateHeaderSortingEnabled"
                   @update:header-filtering-enabled="updateHeaderFilteringEnabled"
                   @update:show-column-remarks-in-header="updateShowColumnRemarksInHeader"
@@ -3228,6 +3230,12 @@ async function updateCopyHeaderOnDoubleClick(value: boolean): Promise<void> {
   try { await rpc.request("settings.update", { key: "result.copyHeaderOnDoubleClick", value: String(value) }); }
   catch (error) { settings.copyHeaderOnDoubleClick = previous; reportError(error); }
 }
+async function updateJumpToLastOnFiveClicks(value: boolean): Promise<void> {
+  const previous = settings.jumpToLastOnFiveClicks; settings.jumpToLastOnFiveClicks = value;
+  try { await rpc.request("settings.update", { key: "result.jumpToLastOnFiveClicks", value: String(value) }); }
+  catch (error) { settings.jumpToLastOnFiveClicks = previous; reportError(error); }
+}
+
 async function updateHeaderSortingEnabled(value: boolean): Promise<void> {
   const previous = settings.headerSortingEnabled; settings.headerSortingEnabled = value;
   try { await rpc.request("settings.update", { key: "result.headerSortingEnabled", value: String(value) }); }
