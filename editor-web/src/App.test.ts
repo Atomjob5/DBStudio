@@ -240,17 +240,17 @@ describe("App result loading status toolbar", () => {
     const additionalReleases: ReleaseNotesRelease[] = [
       {
         ...CURRENT_RELEASE,
-        version: "1.2.0",
+        version: "1.6.0",
         publishedAt: "2026 年 10 月",
         summary: "补充执行和对象浏览体验。",
-        items: CURRENT_RELEASE.items.slice(0, 2).map((item) => ({ ...item, id: `1.2.0-${item.id}` }))
+        items: CURRENT_RELEASE.items.slice(0, 2).map((item) => ({ ...item, id: `1.6.0-${item.id}` }))
       },
       {
         ...CURRENT_RELEASE,
-        version: "1.3.0",
+        version: "1.7.0",
         publishedAt: "2026 年 11 月",
         summary: "让编辑和结果反馈更可靠。",
-        items: CURRENT_RELEASE.items.slice(2, 4).map((item) => ({ ...item, id: `1.3.0-${item.id}` }))
+        items: CURRENT_RELEASE.items.slice(2, 4).map((item) => ({ ...item, id: `1.7.0-${item.id}` }))
       }
     ];
     const originalLength = RELEASE_NOTES_RELEASES.length;
@@ -268,11 +268,11 @@ describe("App result loading status toolbar", () => {
       await nextTick();
 
       expect(vm.releaseNotesVisible).toBe(true);
-      expect(vm.pendingReleaseNotes.map((release) => release.version)).toEqual(["1.2.0", "1.3.0"]);
+      expect(vm.pendingReleaseNotes.map((release) => release.version)).toEqual(["1.6.0", "1.7.0"]);
       vm.dismissReleaseNotes();
-      expect(window.localStorage.getItem(releaseNotesStorageKey("1.2.0"))).toBe("1");
-      expect(window.localStorage.getItem(releaseNotesStorageKey("1.3.0"))).toBe("1");
-      expect(window.localStorage.getItem(RELEASE_NOTES_LAST_SEEN_VERSION_KEY)).toBe("1.3.0");
+      expect(window.localStorage.getItem(releaseNotesStorageKey("1.6.0"))).toBe("1");
+      expect(window.localStorage.getItem(releaseNotesStorageKey("1.7.0"))).toBe("1");
+      expect(window.localStorage.getItem(RELEASE_NOTES_LAST_SEEN_VERSION_KEY)).toBe("1.7.0");
       expect(vm.releaseNotesVisible).toBe(false);
     } finally {
       additionalReleases.forEach((release) => window.localStorage.removeItem(releaseNotesStorageKey(release.version)));

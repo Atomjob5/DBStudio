@@ -3311,7 +3311,7 @@ test("help center covers every topic and preserves the active query", async ({ p
   await page.keyboard.press("Tab");
   await expect(version).toBeFocused();
   await version.press("v");
-  await expect(version).toHaveValue("v1.2");
+  await expect(version).toHaveValue("v1.5");
   await version.selectOption("");
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
@@ -3397,9 +3397,9 @@ test("help center covers every topic and preserves the active query", async ({ p
   const picker = dialog.getByRole("combobox", { name: "目录", exact: true });
   await expect(picker).toBeVisible();
   await checkHeader();
-  await expect(version.locator("option")).toHaveText(["全部版本", "v1.2", "v1.1", "v1.0"]);
+  await expect(version.locator("option")).toHaveText(["全部版本", "v1.5", "v1.1", "v1.0"]);
   for (const [release, title, step] of [
-    ["v1.2", "结果编辑", "批量粘贴"], ["v1.2", "连接导入", "Navicat"], ["v1.1", "SQL 生成", "SELECT"],
+    ["v1.5", "结果编辑", "批量粘贴"], ["v1.5", "连接导入", "Navicat"], ["v1.1", "SQL 生成", "SELECT"],
     ["v1.0", "SQL 生成", "IN 条件"],
   ]) {
     await version.selectOption(release);
@@ -3412,7 +3412,7 @@ test("help center covers every topic and preserves the active query", async ({ p
   await expect(picker).toHaveValue("SQL 生成");
   await expect(picker.locator('option[value="执行计划"]')).toHaveCount(1);
   await expect(picker.locator('option[value="网格截图"]')).toHaveCount(0);
-  await version.selectOption("v1.2");
+  await version.selectOption("v1.5");
   await expect(picker).not.toHaveValue("SQL 生成");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -3422,7 +3422,7 @@ test("help center covers every topic and preserves the active query", async ({ p
   await page.setViewportSize({ width: 450, height: 680 });
   await expect(dialog.locator("li.matched")).toHaveCount(0);
   const titles = await picker.locator("option").allTextContents();
-  expect(titles).toHaveLength(60);
+  expect(titles).toHaveLength(61);
   expect(new Set(titles).size).toBe(titles.length);
   for (const title of titles) {
     await picker.selectOption({ label: title });

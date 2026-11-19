@@ -138,6 +138,61 @@ export const RELEASE_NOTES_RELEASES: ReleaseNotesRelease[] = [{
       icon: "continue"
     }
   ]
+}, {
+  "version": "1.5.0",
+  "title": "结果编辑与操作帮助",
+  "publishedAt": "2026 年 11 月 19 日",
+  "summary": "本版加入批量粘贴、INSERT 可视化编辑和帮助中心，并改进连接导入与大结果集操作。",
+  "items": [
+    {
+      "id": "paste",
+      "category": "新增功能",
+      "title": "结果集批量粘贴",
+      "description": "在可编辑单元格打开粘贴菜单，预览目标列和新增行，再确认或撤销草稿。",
+      "tone": "blue",
+      "icon": "copy"
+    },
+    {
+      "id": "insert",
+      "category": "新增功能",
+      "title": "INSERT 可视化编辑",
+      "description": "按住 ⌘ 或 Ctrl 点击 INSERT 关键字，在字段面板修改值后应用到 SQL。",
+      "tone": "emerald",
+      "icon": "editor"
+    },
+    {
+      "id": "help",
+      "category": "新增功能",
+      "title": "帮助中心与版本筛选",
+      "description": "在「更多操作」打开帮助，查看操作演示，或按版本查找新增能力。",
+      "tone": "purple",
+      "icon": "tooltip"
+    },
+    {
+      "id": "grid",
+      "category": "功能优化",
+      "title": "结果集阅读与截图",
+      "description": "快速跳到首尾行，拖动列时自动横向滚动，查看字段类型和长度，并将网格导出为截图。",
+      "tone": "cyan",
+      "icon": "structure"
+    },
+    {
+      "id": "import",
+      "category": "新增功能",
+      "title": "连接导入与文件管理",
+      "description": "导入 Navicat、DBeaver 连接并批量归类，在文件树中筛选、排序和移动查询文件。",
+      "tone": "amber",
+      "icon": "continue"
+    },
+    {
+      "id": "memory",
+      "category": "功能优化",
+      "title": "JVM 资源监控",
+      "description": "在任务管理器查看 CPU 和堆内存趋势，配置自动内存回收。大结果集的渲染与滚动也已优化。",
+      "tone": "rose",
+      "icon": "timeline"
+    }
+  ]
 }];
 
 export const CURRENT_RELEASE: ReleaseNotesRelease = RELEASE_NOTES_RELEASES[RELEASE_NOTES_RELEASES.length - 1];
