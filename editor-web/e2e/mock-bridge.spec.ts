@@ -3287,3 +3287,120 @@ test('result grid stays bounded with long values and rapid vertical scrolling un
     await session.detach();
   }
 });
+
+test("help center covers every topic and preserves the active query", async ({ page }, testInfo) => {
+  test.setTimeout(60_000);
+  const more = page.getByLabel("更多操作", { exact: true });
+  const dialog = page.getByRole("dialog", { name: "帮助中心" });
+  async function openHelp() {
+    await more.hover();
+    await page.getByRole("menuitem", { name: "帮助", exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: "工作空间", exact: true })).toBeVisible();
+  }
+
+  await openHelp();
+  await expect(dialog.locator("nav details")).toHaveCount(12);
+  await dialog.screenshot({ path: testInfo.outputPath("help-workspace-light.png") });
+  await dialog.locator("summary", { hasText: "结果集" }).click();
+  await dialog.getByRole("button", { name: "SQL 生成", exact: true }).click();
+  await expect(dialog.locator("article li").last()).toContainText("v1.1.0");
+  await expect(dialog.getByLabel("SQL 生成操作示意")).toContainText("复制为 SELECT 语句");
+  const diagram = dialog.locator(".help-demo");
+  async function frame(ms: number) {
+    await diagram.evaluate((el, time) => {
+      for (const animation of el.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = time;
+      }
+    }, ms);
+  }
+  const opacity = (selector: string) => diagram.locator(selector).first()
+    .evaluate(el => Number(getComputedStyle(el).opacity));
+  await frame(480);
+  expect(await opacity(".transient")).toBe(0);
+  await frame(1800);
+  expect(await opacity(".transient")).toBe(1);
+  await frame(3200);
+  expect(await opacity(".reveal")).toBe(1);
+  await dialog.getByRole("button", { name: "列布局", exact: true }).click();
+  const columnX = () => diagram.locator(".column-drag").evaluate(el =>
+    new DOMMatrixReadOnly(getComputedStyle(el).transform).m41);
+  await frame(480);
+  expect(await columnX()).toBe(0);
+  await frame(1900);
+  expect(await columnX()).toBeGreaterThan(-84);
+  expect(await columnX()).toBeLessThan(0);
+  await frame(3200);
+  expect(await columnX()).toBe(-84);
+  await expect(diagram.locator(".column-drag")).toContainText("120");
+  await dialog.getByRole("button", { name: "结果编辑", exact: true }).click();
+  await frame(480);
+  expect(await opacity(".reveal")).toBe(0);
+  await frame(1800);
+  expect(await opacity(".transient")).toBe(1);
+  await frame(3200);
+  expect(await opacity(".transient")).toBe(0);
+  expect(await diagram.locator("g.reveal text").allTextContents()).toEqual(["1001", "1002", "120", "80"]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await opacity(".reveal")).toBe(1);
+  expect(await opacity(".pointer")).toBe(0);
+  expect(await diagram.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await dialog.locator("summary", { hasText: "任务管理器" }).click();
+  await dialog.getByRole("button", { name: "JVM 资源", exact: true }).click();
+  await frame(480);
+  expect(await opacity(".early")).toBe(0);
+  await frame(1800);
+  const dash = () => diagram.locator(".trace").first().evaluate(el => parseFloat(getComputedStyle(el).strokeDashoffset));
+  expect(await dash()).toBeGreaterThan(0);
+  expect(await dash()).toBeLessThan(1);
+  await frame(3200);
+  expect(await dash()).toBe(0);
+  await dialog.getByRole("button", { name: "JDBC 会话", exact: true }).click();
+  await frame(480);
+  expect(await opacity(".reveal")).toBe(0);
+  await frame(1800);
+  expect(await diagram.locator(".pill").evaluate(el => getComputedStyle(el).fill))
+    .not.toBe(await diagram.locator(".panel").evaluate(el => getComputedStyle(el).fill));
+  await frame(3200);
+  expect(await opacity(".reveal")).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+
+  await connectMock(page);
+  await stageForUpdateDraft(page, "help-draft");
+  const selected = page.locator(".result-cell.selected");
+  await selected.first().waitFor();
+  const selection = await selected.allTextContents();
+  await page.getByRole("button", { name: "切换界面主题", exact: true }).click();
+  await openHelp();
+  await expect(diagram.locator(".panel").first()).toHaveCSS("fill", "rgb(37, 37, 40)");
+  await page.setViewportSize({ width: 450, height: 680 });
+  await page.addStyleTag({ content: "html { font-size: 22px !important; }" });
+  const picker = dialog.getByRole("combobox");
+  await expect(picker).toBeVisible();
+  const titles = await picker.locator("option").allTextContents();
+  expect(titles).toHaveLength(60);
+  expect(new Set(titles).size).toBe(titles.length);
+  for (const title of titles) {
+    await picker.selectOption({ label: title });
+    await expect(dialog.locator("article h2")).toHaveText(title);
+    expect(await dialog.locator("article li").count()).toBeGreaterThanOrEqual(2);
+    await expect(dialog.getByLabel(title + "操作示意")).toBeAttached();
+    await expect(diagram).toHaveClass(/playing/);
+    expect(await diagram.evaluate(el => el.getAnimations({ subtree: true }).length)).toBeGreaterThan(2);
+    expect(await dialog.locator("article").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await picker.selectOption({ label: "结果编辑" });
+  await dialog.locator("article").evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await picker.selectOption({ label: "快速查看表结构" });
+  expect(await dialog.locator("article").evaluate(el => el.scrollTop)).toBe(0);
+  await frame(3200);
+  await dialog.screenshot({ path: testInfo.outputPath("help-inspector-compact.png") });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await selected.allTextContents()).toEqual(selection);
+  await expect(page.locator(".result-cell-pending").filter({ hasText: "help-draft" })).toBeAttached();
+  await expect(page.getByRole("button", { name: "提交事务", exact: true })).toBeEnabled();
+  await expect(page.locator(".monaco-editor .view-lines").first()).toContainText("for update");
+});

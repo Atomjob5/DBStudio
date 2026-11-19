@@ -118,7 +118,7 @@
       <span class="toolbar-spacer" />
       <el-dropdown @command="dataCommand">
         <IconTooltip content="更多操作" placement="bottom">
-          <el-button text circle :icon="MoreIcon" aria-label="更多操作" />
+          <el-button ref="moreButton" text circle :icon="MoreIcon" aria-label="更多操作" />
         </IconTooltip>
         <template #dropdown>
           <el-dropdown-menu>
@@ -126,6 +126,7 @@
             <el-dropdown-item command="history" :icon="QueryHistoryIcon"><span>查询历史</span><kbd v-if="settings.shortcuts['history.open']">{{ displayShortcut(settings.shortcuts["history.open"]) }}</kbd></el-dropdown-item>
             <el-dropdown-item command="tasks" :icon="TaskManagerIcon"><span>任务管理器</span></el-dropdown-item>
             <el-dropdown-item divided command="settings" :icon="SettingsIcon"><span>设置</span><kbd v-if="settings.shortcuts['settings.open']">{{ displayShortcut(settings.shortcuts["settings.open"]) }}</kbd></el-dropdown-item>
+            <el-dropdown-item command="help" :icon="HelpIcon"><span>帮助</span></el-dropdown-item>
             <el-dropdown-item divided command="exit" :icon="ExitAppIcon"><span>退出 DBStudio</span><kbd v-if="settings.shortcuts['app.exit']">{{ displayShortcut(settings.shortcuts["app.exit"]) }}</kbd></el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -351,6 +352,7 @@
                           :initial-selected-keys="completionSchemaInitialKeys" :refresh="completionSchemaRefresh"
                           @confirm="completeSchemaSelection" @cancel="cancelSchemaSelection" />
   <CsvImportDialog v-model="csvDialog" :editor-id="editors.active?.id" />
+  <HelpDialog v-if="helpMounted" v-model="helpVisible" @closed="moreButton?.$el.focus()" />
   <ReleaseNotesDialog v-model="releaseNotesVisible" :releases="pendingReleaseNotes" @dismiss="dismissReleaseNotes" />
   <FileEditorDialogs ref="fileEditorDialogs" :roots="fileStore.roots" />
 </template>
@@ -363,11 +365,11 @@ import {
   RollbackTransactionIcon, SaveSqlIcon, SettingsIcon, SqlInIcon, SqlLowercaseIcon, SqlUppercaseIcon,
   StopExecutionIcon, SunIcon, TaskManagerIcon
 } from "./icons";
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus";
 import ConnectionSpectrum from "./components/ConnectionSpectrum.vue";
 import type { CascaderProps } from "element-plus";
-import { Coin, Document } from "@element-plus/icons-vue";
+import { Coin, Document, QuestionFilled as HelpIcon } from "@element-plus/icons-vue";
 import { rpc } from "./bridge/rpc";
 import ConnectionDialog from "./components/ConnectionDialog.vue";
 import FileManagerPanel from "./components/FileManagerPanel.vue";
@@ -440,6 +442,10 @@ const statusBar = useStatusBarStore();
 const connectionDialog = ref(false); const historyDrawer = ref(false); const jdbcTaskManagerDrawer = ref(false);
 const settingsDrawer = ref(false);
 const appearanceDrawer = ref(false); const appearanceSaving = ref(false);
+const HelpDialog = defineAsyncComponent(() => import("./components/HelpDialog.vue"));
+const helpMounted = ref(false);
+const helpVisible = ref(false);
+const moreButton = ref<{ $el: HTMLButtonElement }>();
 const shortcutDrawer = ref(false); const shortcutSaving = ref(false); const csvDialog = ref(false);
 const completionSnippetDrawer = ref(false); const completionSnippetSaving = ref(false);
 const editorTabMenuBusy = ref(false);
@@ -2722,7 +2728,7 @@ async function requestConnectionPassword(): Promise<{ password: string; remember
 }
 
 function handleShortcut(event: KeyboardEvent): void {
-  if (settings.shortcutRecordingActive || event.isComposing) return;
+  if (helpVisible.value || settings.shortcutRecordingActive || event.isComposing) return;
   const target = event.target instanceof Element ? event.target : null;
   if (target?.closest(".table-host") && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)
       && !event.ctrlKey && !event.metaKey && !event.altKey) return;
@@ -3503,6 +3509,10 @@ function dismissStatusTask(id: string): void {
 function dataCommand(command: string): void {
   if (command === "import" && editors.active?.connection) csvDialog.value = true;
   else if (command === "history") historyDrawer.value = true;
+  else if (command === "help") {
+    helpMounted.value = true;
+    helpVisible.value = true;
+  }
   else if (command === "tasks") jdbcTaskManagerDrawer.value = true;
   else if (command === "exit") void closeApplication();
   else settingsDrawer.value = true;
