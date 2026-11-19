@@ -2,9 +2,18 @@
   <el-dialog v-model="visible" title="帮助中心" class="db-help-dialog" modal-class="db-help-backdrop"
              :close-icon="CloseIcon" align-center append-to-body destroy-on-close @open="reset"
              @closed="$emit('closed')">
+    <template #header="{ titleId, titleClass }">
+      <div class="help-heading">
+        <span :id="titleId" :class="titleClass">帮助中心</span>
+        <label>版本 <select v-model="filter" aria-label="筛选功能版本" @change="alignSelection">
+          <option value="">全部版本</option>
+          <option v-for="version in versions" :key="version" :value="version">{{ version }}{{ version === pendingVersion ? "（待发布）" : "" }}</option>
+        </select></label>
+      </div>
+    </template>
     <div class="help-layout">
       <nav class="help-outline" aria-label="帮助目录">
-        <details v-for="section in helpCatalog" :key="section.title" :open="section === group">
+        <details v-for="section in sections" :key="section.title" :open="section.title === group.title">
           <summary>{{ section.title }}</summary>
           <button v-for="entry in section.topics" :key="entry.title" type="button"
                   :aria-current="entry === article ? 'page' : undefined" @click="choose(section, entry)">
@@ -14,7 +23,7 @@
       </nav>
       <label class="help-picker">目录
         <select :value="article.title" @change="pick">
-          <optgroup v-for="section in helpCatalog" :key="section.title" :label="section.title">
+          <optgroup v-for="section in sections" :key="section.title" :label="section.title">
             <option v-for="entry in section.topics" :key="entry.title" :value="entry.title">{{ entry.title }}</option>
           </optgroup>
         </select>
@@ -27,32 +36,44 @@
           </div>
           <HelpIllustration :key="article.title" :topic="article" :active="visible" />
         </div>
-        <ol><li v-for="step in article.steps" :key="step.text">{{ step.text }}
-          <el-tag v-if="step.version" round size="small" effect="plain">{{ step.version }}</el-tag>
+        <ol><li v-for="step in article.steps" :key="step.text" :class="{ matched: filter === step.version }">{{ step.text }}
+          <el-tag v-if="step.version !== article.version || filter === step.version" round size="small" effect="plain">{{ step.version }}</el-tag>
         </li></ol>
       </article>
     </div>
   </el-dialog>
 </template>
 <script setup lang="ts">
-import { ref, shallowRef } from "vue";
-import { helpCatalog, type HelpTopic } from "../helpCatalog";
+import { computed, ref, shallowRef } from "vue";
+import { helpCatalog, helpVersions, pendingVersion, type HelpTopic } from "../helpCatalog";
 import { CloseIcon } from "../icons";
 import HelpIllustration from "./HelpIllustration.vue";
 const visible = defineModel<boolean>({ required: true });
 defineEmits<{ closed: [] }>();
 const group = shallowRef(helpCatalog[0]);
 const article = shallowRef<HelpTopic>(helpCatalog[0].topics[0]);
+const filter = ref("");
+const versions = helpVersions.filter(version => helpCatalog.some(section =>
+  section.topics.some(topic => topic.steps.some(step => step.version === version))));
+const sections = computed(() => !filter.value ? helpCatalog : helpCatalog.map(section => ({
+  title: section.title,
+  topics: section.topics.filter(topic => topic.version === filter.value || topic.steps.some(step => step.version === filter.value)),
+})).filter(section => section.topics.length));
+function alignSelection() {
+  if (sections.value.some(section => section.topics.includes(article.value))) return;
+  const first = sections.value[0];
+  choose(first, first.topics[0]);
+}
 const reader = ref<HTMLElement>();
 function choose(section: typeof helpCatalog[number], entry: HelpTopic) {
   group.value = section;
   article.value = entry;
   if (reader.value) reader.value.scrollTop = 0;
 }
-function reset() { choose(helpCatalog[0], helpCatalog[0].topics[0]); }
+function reset() { filter.value = ""; choose(helpCatalog[0], helpCatalog[0].topics[0]); }
 function pick(event: Event) {
   const title = (event.target as HTMLSelectElement).value;
-  for (const section of helpCatalog) {
+  for (const section of sections.value) {
     const entry = section.topics.find(item => item.title === title);
     if (entry) { choose(section, entry); return; }
   }
@@ -63,6 +84,10 @@ function pick(event: Event) {
 .el-dialog.db-help-dialog { width: min(60rem, calc(100vw - 2rem)); padding: 0; color: var(--db-text); }
 .db-help-dialog .el-dialog__body { padding: 0; }
 .db-help-dialog .el-dialog__header { border-bottom: 1px solid var(--db-border-soft); padding: 1rem 3rem 1rem 1.25rem; }
+.help-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.help-heading label { font-size: .85rem; color: var(--db-text-secondary); }
+.help-heading select { color: var(--db-text); background: var(--db-glass-solid); border: 1px solid var(--db-border); border-radius: .45rem; font: inherit; padding: .3rem; }
+.help-reader li.matched { background: var(--db-accent-soft); border-radius: .35rem; padding: .2rem .4rem; }
 .help-layout { display: grid; grid-template-columns: minmax(10rem, 25%) minmax(0, 1fr); height: min(38rem, 74dvh); }
 .help-outline, .help-reader { overflow: auto; overscroll-behavior: contain; min-height: 0; }
 .help-outline { padding: .75rem; background: var(--db-glass); border-right: 1px solid var(--db-border-soft); }

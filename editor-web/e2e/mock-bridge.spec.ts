@@ -3303,7 +3303,7 @@ test("help center covers every topic and preserves the active query", async ({ p
   await dialog.screenshot({ path: testInfo.outputPath("help-workspace-light.png") });
   await dialog.locator("summary", { hasText: "结果集" }).click();
   await dialog.getByRole("button", { name: "SQL 生成", exact: true }).click();
-  await expect(dialog.locator("article li").last()).toContainText("v1.1.0");
+  await expect(dialog.locator("article li").last()).toContainText("v1.1");
   await expect(dialog.getByLabel("SQL 生成操作示意")).toContainText("复制为 SELECT 语句");
   const diagram = dialog.locator(".help-demo");
   async function frame(ms: number) {
@@ -3377,8 +3377,33 @@ test("help center covers every topic and preserves the active query", async ({ p
   await expect(diagram.locator(".panel").first()).toHaveCSS("fill", "rgb(37, 37, 40)");
   await page.setViewportSize({ width: 450, height: 680 });
   await page.addStyleTag({ content: "html { font-size: 22px !important; }" });
-  const picker = dialog.getByRole("combobox");
+  const picker = dialog.getByRole("combobox", { name: "目录", exact: true });
   await expect(picker).toBeVisible();
+  const version = dialog.getByRole("combobox", { name: "筛选功能版本" });
+  await expect(version.locator("option")).toHaveText(["全部版本", "v1.2（待发布）", "v1.1", "v1.0"]);
+  for (const [release, title, step] of [
+    ["v1.2", "结果编辑", "批量粘贴"], ["v1.2", "连接导入", "Navicat"], ["v1.1", "SQL 生成", "SELECT"],
+    ["v1.0", "SQL 生成", "IN 条件"],
+  ]) {
+    await version.selectOption(release);
+    await picker.selectOption({ label: title });
+    await expect(dialog.locator("article header")).toContainText("v1.0");
+    await expect(dialog.locator("li.matched").first()).toContainText(step);
+    expect(await dialog.locator("article li:not(.matched)").count()).toBeGreaterThan(0);
+  }
+  await version.selectOption("v1.1");
+  await expect(picker).toHaveValue("SQL 生成");
+  await expect(picker.locator('option[value="执行计划"]')).toHaveCount(1);
+  await expect(picker.locator('option[value="网格截图"]')).toHaveCount(0);
+  await version.selectOption("v1.2");
+  await expect(picker).not.toHaveValue("SQL 生成");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openHelp();
+  await expect(version).toHaveValue("");
+  await page.setViewportSize({ width: 450, height: 680 });
+  await expect(dialog.locator("li.matched")).toHaveCount(0);
   const titles = await picker.locator("option").allTextContents();
   expect(titles).toHaveLength(60);
   expect(new Set(titles).size).toBe(titles.length);
@@ -3390,6 +3415,22 @@ test("help center covers every topic and preserves the active query", async ({ p
     await expect(diagram).toHaveClass(/playing/);
     expect(await diagram.evaluate(el => el.getAnimations({ subtree: true }).length)).toBeGreaterThan(2);
     expect(await dialog.locator("article").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  for (const [title, entering, action, result] of [
+    ["INSERT 可视化编辑", ".opening", ".transient", ".reveal"],
+    ["执行计划", ".opening", ".plan-result", ".reveal"],
+    ["定时刷新", ".opening", ".transient", ".reveal"],
+    ["语法诊断", ".early", ".early", ".reveal"],
+    ["快捷键", ".until-click", ".transient", ".reveal"],
+    ["结果编辑", ".opening", ".paste-preview", ".reveal"],
+  ]) {
+    await picker.selectOption({ label: title });
+    await frame(title === "快捷键" ? 480 : 1280);
+    expect(await opacity(entering)).toBe(1);
+    await frame(2100);
+    expect(await opacity(action)).toBe(1);
+    await frame(3200);
+    expect(await opacity(result)).toBe(1);
   }
   await picker.selectOption({ label: "结果编辑" });
   await dialog.locator("article").evaluate(el => { el.scrollTop = el.scrollHeight; });
