@@ -209,7 +209,7 @@
                   </div>
           <div v-else key="grid" class="record-view record-view--grid">
             <ResultVirtualGrid :key="scrollKey" ref="virtualGrid"
-                               :scroll-identity="scrollIdentity" :initial-scroll-position="initialScrollPosition()"
+                               :scroll-identity="scrollIdentity" :initial-scroll-position="initialScrollPosition"
                                @scroll-position-change="queries.rememberResultScrollPosition"
                                :rows="displayRows" :columns="virtualColumns" :header-height="headerHeight" :dragged-header-slot="draggedHeaderSlot"
                                :buffer-screens="settings.scrollOptimizationBufferScreens"
@@ -713,9 +713,9 @@ const scrollIdentity = computed(() => execution.value && activeResult.value ? {
   resultIndex: activeResult.value.resultIndex
 } : undefined);
 const scrollKey = computed(() => scrollIdentity.value ? resultScrollKey(scrollIdentity.value) : undefined);
-function initialScrollPosition(): ResultGridScrollPosition | undefined {
-  return scrollKey.value ? queries.resultScrollPositions[scrollKey.value] : undefined;
-}
+const inSingleRecordView = computed(() => singleRecordMode.value && !!selectedRecordRow.value);
+const initialScrollPosition = computed<ResultGridScrollPosition | undefined>(() =>
+  !inSingleRecordView.value && scrollKey.value ? queries.resultScrollPositions[scrollKey.value] : undefined);
 const columnJumpOpen = ref(false);
 const columnJumpPanel = ref<InstanceType<typeof ResultColumnJumpPanel>>();
 const canJumpColumn = computed(() => !!activeResult.value?.columns.length

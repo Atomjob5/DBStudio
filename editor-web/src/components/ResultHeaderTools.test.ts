@@ -6,7 +6,7 @@ import type { QueryColumn } from "../types";
 
 const PopoverStub = defineComponent({
   name: "ElPopover",
-  props: { visible: Boolean },
+  props: { visible: Boolean, persistent: { type: Boolean, default: true } },
   emits: ["update:visible"],
   template: '<div><slot name="reference" /><div class="popover-content"><slot /></div></div>',
 });
@@ -74,6 +74,7 @@ async function openFilter(wrapper: VueWrapper): Promise<void> {
 describe("ResultHeaderTools", () => {
   it("keeps the condition selector popper inside the filter popover", async () => {
     const wrapper = mountTools();
+    expect(wrapper.getComponent(PopoverStub).props("persistent")).toBe(false);
     await openFilter(wrapper);
 
     const selects = wrapper.findAllComponents(SelectStub);

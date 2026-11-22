@@ -5,7 +5,7 @@
                  :aria-label="sortTitle" @click="$emit('sort')" />
     </IconTooltip>
     <el-popover v-if="filteringEnabled" v-model:visible="visible" trigger="click" placement="bottom-end"
-                :width="250" popper-class="result-filter-popover">
+                :width="250" popper-class="result-filter-popover" :persistent="false">
       <template #reference>
         <IconTooltip :content="`筛选 ${column.label}`" placement="top" :disabled="visible">
           <el-button text circle size="small" :class="{ active: !!filter }" :icon="FilterIcon"

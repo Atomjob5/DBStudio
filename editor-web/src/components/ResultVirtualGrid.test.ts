@@ -35,7 +35,8 @@ describe("ResultVirtualGrid", () => {
     wrapper.unmount();
   });
 
-  it("restores after measurement and publishes native, programmatic and final positions with their owner", async () => {
+  it("restores after measurement and publishes debounced native, programmatic and final positions with their owner", async () => {
+    vi.useFakeTimers();
     const identity = { editorId: "a", executionId: "one", resultIndex: 1 };
     const wrapper = mount(ResultVirtualGrid, { props: { rows, columns, headerHeight: 32,
       bufferScreens: 1, selectionMode: "cells", selectedRowSources: [], scrollIdentity: identity,
@@ -46,13 +47,21 @@ describe("ResultVirtualGrid", () => {
     await nextTick();
     expect(wrapper.vm.getScrollPosition()).toEqual({ left: 1080, top: 288 });
     expect(wrapper.emitted("scroll-position-change")?.at(-1)).toEqual([{ left: 1080, top: 288 }, identity]);
+    const countAfterRestore = wrapper.emitted("scroll-position-change")!.length;
+    viewport.scrollTop = 320;
+    viewport.scrollLeft = 360;
+    await wrapper.get(".result-virtual-grid__viewport").trigger("scroll");
     viewport.scrollTop = 640;
     viewport.scrollLeft = 720;
     await wrapper.get(".result-virtual-grid__viewport").trigger("scroll");
+    expect(wrapper.emitted("scroll-position-change")).toHaveLength(countAfterRestore);
+    vi.advanceTimersByTime(150);
+    expect(wrapper.emitted("scroll-position-change")).toHaveLength(countAfterRestore + 1);
     expect(wrapper.emitted("scroll-position-change")?.at(-1)).toEqual([{ left: 720, top: 640 }, identity]);
     wrapper.vm.scrollToColumn(15);
     expect(wrapper.emitted("scroll-position-change")?.at(-1)).toEqual([wrapper.vm.getScrollPosition(), identity]);
     viewport.scrollTop = 960;
+    await wrapper.get(".result-virtual-grid__viewport").trigger("scroll");
     const finalPosition = wrapper.vm.getScrollPosition();
     wrapper.unmount();
     expect(wrapper.emitted("scroll-position-change")?.at(-1)).toEqual([finalPosition, identity]);
@@ -638,6 +647,112 @@ describe("ResultVirtualGrid", () => {
     await wrapper.setProps({ focusedCellKey: '50:10' });
     expect(reads).toBe(0);
     expect(wrapper.find('.result-cell.focused').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("suspends hover during wheel scrolling without letting passive pointerover cancel it, and resumes on click", async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(ResultVirtualGrid, { props: { rows, columns, headerHeight: 32,
+      bufferScreens: 1, selectionMode: "cells", selectedRowSources: [] } });
+    const viewport = wrapper.get(".result-virtual-grid__viewport").element as HTMLElement;
+    Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 288 } });
+    wrapper.vm.setScrollPosition({ left: 0, top: 0 });
+    await nextTick();
+
+    const cell = wrapper.get('[data-grid-row="1"][data-grid-column="1"]').element as HTMLElement;
+    const originalElementFromPoint = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    const elementFromPoint = vi.fn(() => cell);
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: elementFromPoint });
+    try {
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, buttons: 0 }));
+      expect(wrapper.element.classList.contains("is-wheel-scrolling")).toBe(true);
+
+      // Passive pointerover/pointermove during wheel scrolling must not cancel wheel mode or force hit-testing.
+      await wrapper.get(".result-virtual-grid__viewport").trigger("pointerover", { buttons: 0, clientX: 80, clientY: 60 });
+      await wrapper.get(".result-virtual-grid__viewport").trigger("pointermove", { buttons: 0, clientX: 81, clientY: 60 });
+      expect(wrapper.element.classList.contains("is-wheel-scrolling")).toBe(true);
+      expect(elementFromPoint).not.toHaveBeenCalled();
+      expect(wrapper.emitted("cell-pointerenter")).toBeUndefined();
+
+      // Clicking during cooldown immediately ends wheel mode and resolves the real cell under the pointer.
+      await wrapper.get(".result-virtual-grid__viewport").trigger("pointerdown", { button: 0, buttons: 1, clientX: 80, clientY: 60 });
+      expect(wrapper.element.classList.contains("is-wheel-scrolling")).toBe(false);
+      expect(elementFromPoint).toHaveBeenCalledWith(80, 60);
+      expect(wrapper.emitted("cell-pointerdown")?.[0]?.slice(1)).toEqual([1, 1]);
+
+      // Idle wheel scrolling clears automatically after the 160ms cooldown.
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, buttons: 0 }));
+      expect(wrapper.element.classList.contains("is-wheel-scrolling")).toBe(true);
+      vi.advanceTimersByTime(159);
+      expect(wrapper.element.classList.contains("is-wheel-scrolling")).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(wrapper.element.classList.contains("is-wheel-scrolling")).toBe(false);
+    } finally {
+      if (originalElementFromPoint) Object.defineProperty(document, "elementFromPoint", originalElementFromPoint);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+      wrapper.unmount();
+    }
+  });
+
+  it("uses a thin buffer during jumps, restores the full buffer after settling and keeps DOM slot order stable", async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(ResultVirtualGrid, { props: { rows, columns, headerHeight: 32,
+      bufferScreens: 1, selectionMode: "cells", selectedRowSources: [] } });
+    const viewport = wrapper.get(".result-virtual-grid__viewport").element as HTMLElement;
+    Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 288 } });
+    wrapper.vm.setScrollPosition({ left: 0, top: 0 });
+    await nextTick();
+    const settledRowCount = wrapper.findAll(".result-virtual-grid__row").length;
+
+    // Jump past the rendered window: active scroll shrinks to a thin 0.25-screen margin.
+    viewport.scrollTop = 3200;
+    viewport.dispatchEvent(new Event("scroll"));
+    await nextTick();
+    const activeJumpRowCount = wrapper.findAll(".result-virtual-grid__row").length;
+    expect(activeJumpRowCount).toBeLessThan(settledRowCount);
+    expect(wrapper.find('[data-grid-row="100"]').exists()).toBe(true);
+
+    // After 140ms of idle, the full buffer window restores.
+    vi.advanceTimersByTime(140);
+    await nextTick();
+    const restoredRows = wrapper.findAll(".result-virtual-grid__row").map(node => node.element);
+    expect(restoredRows.length).toBeGreaterThan(activeJumpRowCount);
+
+    // Incremental scroll recycles slots in place without moving existing DOM nodes.
+    viewport.scrollTop = 3200 + 32 * 5;
+    viewport.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(20);
+    await nextTick();
+    const nextRows = wrapper.findAll(".result-virtual-grid__row").map(node => node.element);
+    expect(nextRows.slice(0, restoredRows.length)).toEqual(restoredRows.slice(0, nextRows.length));
+    wrapper.unmount();
+  });
+
+  it("refreshes memoized rows when states, classes, inline editing or column widths change", async () => {
+    const resizedColumns = columns.slice(0, 4).map(column => ({ ...column }));
+    let highlightSource = -1;
+    const wrapper = mount(ResultVirtualGrid, { props: { rows: rows.slice(0, 6), columns: resizedColumns,
+      headerHeight: 32, bufferScreens: 1, selectionMode: "cells", selectedRowSources: [],
+      rowClass: (source: number) => source === highlightSource ? "result-row-inserted" : undefined } });
+    const viewport = wrapper.get(".result-virtual-grid__viewport").element as HTMLElement;
+    Object.defineProperties(viewport, { clientWidth: { value: 514 }, clientHeight: { value: 288 } });
+    wrapper.vm.setScrollPosition({ left: 0, top: 0 });
+    await nextTick();
+
+    await wrapper.setProps({ cellStates: { "1:2": "error" }, selectedCellKeys: ["1:2"], focusedCellKey: "1:2" });
+    const targetCell = wrapper.get('[data-grid-row="1"][data-grid-column="2"]');
+    expect(targetCell.classes()).toEqual(expect.arrayContaining(["result-cell-error", "selected", "focused"]));
+
+    highlightSource = 2;
+    await wrapper.setProps({ rowClasses: { 2: "result-row-inserted" } });
+    expect(wrapper.get('[data-grid-source="2"]').element.parentElement?.classList).toContain("result-row-inserted");
+
+    await wrapper.setProps({ editingCell: { rowIndex: 1, columnIndex: 1 }, editingValue: "abc" });
+    expect(wrapper.get('input[aria-label="编辑结果值"]').element.getAttribute("value") ?? (wrapper.get('input[aria-label="编辑结果值"]').element as HTMLInputElement).value).toBe("abc");
+
+    const widerColumns = resizedColumns.map((column, index) => index === 0 ? { ...column, width: 200 } : column);
+    await wrapper.setProps({ columns: widerColumns });
+    expect(wrapper.get('[data-grid-row="0"][data-grid-column="0"]').attributes("style")).toContain("width: 194px");
     wrapper.unmount();
   });
 

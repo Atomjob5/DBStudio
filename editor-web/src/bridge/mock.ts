@@ -477,7 +477,7 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
         ? Array.from({ length: 3 }, (_, index) => [String(index + 1), `Row ${index + 1}`, `CLOB preview ${index + 1}`])
         : specialResult
         ? Array.from({ length: 20 }, (_, index) => [String(index + 1), index % 2 ? null : "active", index % 2 ? `0xA${index.toString(16).padStart(3, "0")}` : "0xA1B2"])
-        : Array.from({ length: 200 }, (_, index) => wideResult
+        : Array.from({ length: Math.min(100_000, Number(/\brows_(\d+)\b/.exec(sqlText)?.[1] ?? 200)) }, (_, index) => wideResult
           ? resultColumns.map((_, column) => column === 0 ? String(index + 1) : `R${index + 1} C${column + 1}`)
           : [String(index + 1), `Apple Studio ${index + 1} ✨`]);
       const rowIds = rows.map(() => crypto.randomUUID());
