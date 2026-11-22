@@ -39,7 +39,7 @@
       <footer><span>本机工作空间</span><el-button text :icon="RefreshIcon" @click="$emit('refresh')">刷新</el-button></footer>
     </section>
     <el-dialog :close-icon="CloseIcon" v-model="dialogVisible" :title="dialogMode === 'create' ? '新建工作空间' : '重命名工作空间'"
-               width="420px" append-to-body @closed="name = ''">
+               width="min(420px, calc(100vw - 32px))" append-to-body @closed="name = ''">
       <el-form @submit.prevent="submit"><el-form-item label="名称">
         <el-input ref="nameInput" v-model="name" maxlength="80" show-word-limit placeholder="例如：订单系统开发" @keyup.enter="submit" />
       </el-form-item></el-form>
@@ -85,7 +85,7 @@ function formatTime(value: string): string {
 <style scoped>
 .workspace-chooser { position:relative; display:grid; min-height:100%; place-items:center; isolation:isolate; overflow:hidden; padding:32px; background:var(--db-bg); }
 .workspace-window { display:flex; width:min(760px,100%); height:min(680px,calc(100vh - 64px)); flex-direction:column; overflow:hidden;
-  position:relative; z-index:1; border:1px solid var(--db-border); border-radius:22px; background:color-mix(in srgb,var(--db-content) 88%,transparent); box-shadow:0 24px 70px rgba(0,0,0,.12); backdrop-filter:blur(20px) saturate(115%); -webkit-backdrop-filter:blur(20px) saturate(115%); }
+  position:relative; z-index:1; border:1px solid var(--db-border); border-radius:22px; background:color-mix(in srgb,var(--db-content) 88%,transparent); box-shadow:var(--db-glass-highlight), 0 24px 70px rgba(0,0,0,.12); backdrop-filter:blur(20px) saturate(140%); -webkit-backdrop-filter:blur(20px) saturate(140%); }
 .workspace-hero { display:grid; grid-template-columns:64px 1fr auto; gap:18px; align-items:center; padding:26px 28px 22px;
   border-bottom:1px solid var(--db-border-soft); }
 .app-mark { display:grid; width:60px; height:60px; place-items:center; border:1px solid rgba(0,113,227,.12); border-radius:16px;
@@ -100,4 +100,5 @@ function formatTime(value: string): string {
 .workspace-copy{display:flex;min-width:0;flex:1;flex-direction:column;gap:3px}.workspace-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}.workspace-copy small{color:var(--db-muted);font-size:11px}.workspace-flags{flex:none}.open-arrow{color:var(--db-muted);font-size:24px}
 footer{display:flex;align-items:center;justify-content:space-between;padding:10px 24px;border-top:1px solid var(--db-border-soft);color:var(--db-muted);font-size:11px}
 @media(max-width:640px){.workspace-chooser{padding:0}.workspace-window{height:100vh;border:0;border-radius:0}.workspace-hero{grid-template-columns:60px 1fr}.workspace-hero>.el-button{grid-column:1/-1}.workspace-flags{display:none}}
+@media(prefers-reduced-transparency:reduce){.workspace-window{background:var(--db-glass-solid);backdrop-filter:none;-webkit-backdrop-filter:none}}
 </style>

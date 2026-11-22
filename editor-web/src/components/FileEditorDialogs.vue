@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="Boolean(conflict)" title="磁盘文件已修改" width="480px" append-to-body @close="resolveConflict('cancel')">
+  <el-dialog :model-value="Boolean(conflict)" title="磁盘文件已修改" width="min(480px, calc(100vw - 32px))" append-to-body @close="resolveConflict('cancel')">
     <p>文件已被其他程序修改。请选择如何处理当前编辑内容。</p>
     <template #footer>
       <el-button @click="resolveConflict('cancel')">取消</el-button>
@@ -8,7 +8,7 @@
       <el-button type="warning" @click="resolveConflict('overwrite')">覆盖磁盘文件</el-button>
     </template>
   </el-dialog>
-  <el-dialog :model-value="Boolean(target)" title="另存为" width="480px" append-to-body @close="resolveTarget()">
+  <el-dialog :model-value="Boolean(target)" title="另存为" width="min(480px, calc(100vw - 32px))" append-to-body @close="resolveTarget()">
     <el-form label-position="top" @submit.prevent="acceptTarget">
       <el-form-item label="文件工作区"><el-select v-model="rootId"><el-option v-for="root in roots.filter(r => r.online)" :key="root.id" :label="root.name" :value="root.id" /></el-select></el-form-item>
       <el-form-item label="相对文件路径"><el-input v-model="path" placeholder="例如 scripts/query.sql" /></el-form-item>

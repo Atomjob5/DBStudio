@@ -72,7 +72,7 @@
       </el-popover>
     </div>
 
-    <el-dialog :close-icon="CloseIcon" v-model="remarksDialog" title="字段备注" width="520px" append-to-body>
+    <el-dialog :close-icon="CloseIcon" v-model="remarksDialog" title="字段备注" width="min(520px, calc(100vw - 32px))" append-to-body>
       <dl v-if="selectedColumn" class="column-remarks-detail">
         <dt>字段</dt><dd>{{ selectedColumn.label }}</dd>
         <dt>完整路径</dt><dd>{{ columnPath }}</dd>
@@ -94,7 +94,7 @@ import {
 } from "../icons";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { CircleCheckFilled, InfoFilled, Loading, WarningFilled } from "@element-plus/icons-vue";
+import { Loading } from "@element-plus/icons-vue";
 import { writeClipboardText } from "../clipboard";
 import IconTooltip from "./IconTooltip.vue";
 import type { SelectedResultColumn, StatusBarSystemItem } from "../types";
@@ -202,10 +202,11 @@ function systemActionIcon(item?: StatusBarSystemItem) {
 }
 
 function systemIcon(item?: StatusBarSystemItem) {
-  if (item?.tone === "error" || item?.tone === "warning") return WarningFilled;
+  if (item?.tone === "error") return StatusErrorIcon;
+  if (item?.tone === "warning") return StatusWarningIcon;
   if (item?.tone === "running") return Loading;
-  if (item?.tone === "success") return CircleCheckFilled;
-  return InfoFilled;
+  if (item?.tone === "success") return StatusSuccessIcon;
+  return StatusInfoIcon;
 }
 
 function remarksKeydown(event: KeyboardEvent): void {
@@ -262,6 +263,7 @@ async function openCustomAutoRefreshInterval(): Promise<void> {
   padding: 0;
   color: var(--db-text-secondary);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   background: transparent;
 }
 .status-bar.alignment-pending {
@@ -454,7 +456,7 @@ async function openCustomAutoRefreshInterval(): Promise<void> {
 .status-system-row > div { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
 .status-system-row strong { font-size: 11px; }
 .status-system-row span { color: var(--db-text-secondary); font-size: 11px; overflow-wrap: anywhere; }
-.status-system-row.error > svg,
+.status-system-row.error > svg { color: var(--db-danger); }
 .status-system-row.warning > svg { color: var(--db-warning); }
 .status-system-row.success > svg { color: var(--db-success); }
 .status-system-row.running > svg { color: var(--db-accent); }

@@ -472,6 +472,16 @@ onBeforeUnmount(() => {
   -webkit-backdrop-filter: blur(12px) saturate(112%);
 }
 
+@media (prefers-reduced-transparency: reduce) {
+  :global(.el-overlay.release-notes-overlay),
+  :global(html[data-theme="dark"] .el-overlay.release-notes-overlay) {
+    background-color: var(--el-mask-color);
+    background-image: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 :global(.el-overlay.release-notes-overlay.dialog-fade-leave-active) {
   transition-duration: var(--duration-quick);
 }

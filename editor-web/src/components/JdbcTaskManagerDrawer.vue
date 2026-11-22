@@ -11,7 +11,7 @@
           <span v-if="overLimitCount" class="is-warning">{{ overLimitCount }} 个超额占用</span>
         </div>
         <div class="jdbc-manager-actions">
-          <el-input size="small" :clear-icon="ClearIcon" v-model="filterText" clearable :prefix-icon="Search" placeholder="筛选线程、连接或编辑器"
+          <el-input size="small" :clear-icon="ClearIcon" v-model="filterText" clearable :prefix-icon="SearchIcon" placeholder="筛选线程、连接或编辑器"
                     aria-label="筛选JDBC线程" />
           <el-button size="small" text :icon="ClearHistoryIcon" aria-label="清理过期数据" :disabled="actionId !== ''"
                      @click="cleanup">清理过期数据</el-button>
@@ -99,7 +99,7 @@
       </div>
     </div>
 
-    <el-dialog :close-icon="CloseIcon" v-model="sqlDialogVisible" title="完整 SQL" width="720px" append-to-body
+    <el-dialog :close-icon="CloseIcon" v-model="sqlDialogVisible" title="完整 SQL" width="min(720px, calc(100vw - 32px))" append-to-body
                class="jdbc-sql-dialog" @closed="sqlDetail = null">
       <div v-loading="sqlLoading" class="jdbc-sql-content">
         <div v-if="sqlDetail" class="jdbc-sql-meta">
@@ -114,11 +114,10 @@
 
 <script setup lang="ts">
 import {
-  ChevronRightIcon, ClearHistoryIcon, ClearIcon, CloseIcon, DisconnectIcon, ProbeConnectionIcon, RefreshIcon
+  ChevronRightIcon, ClearHistoryIcon, ClearIcon, CloseIcon, DisconnectIcon, ProbeConnectionIcon, RefreshIcon, SearchIcon
 } from "../icons";
 import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Search } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
 import type { JdbcConnectionSlotSnapshot, JdbcConnectionSlotsResponse, JdbcConnectionState,
   JdbcExecutionDetail, JdbcExecutionState, JdbcExecutionSummary } from "../types";
@@ -357,7 +356,7 @@ function errorMessage(error: unknown): string { return error instanceof Error ? 
   color: var(--db-text-secondary); background: transparent; cursor: pointer; font: inherit; }
 .jdbc-slot-arrow { transition: transform var(--duration-fast) var(--ease-smooth-out); }
 .is-expanded .jdbc-slot-arrow { transform: rotate(90deg); }
-.jdbc-slot-number { min-width: 54px; font-size: 11px; font-weight: 500; }
+.jdbc-slot-number { min-width: 54px; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .jdbc-slot-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .jdbc-slot-title, .jdbc-slot-detail { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; line-height: 14px; }
 .jdbc-slot-title strong { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 650; }
@@ -375,7 +374,7 @@ function errorMessage(error: unknown): string { return error instanceof Error ? 
 .jdbc-execution-row { min-height: 54px; display: grid; grid-template-columns: 108px 78px minmax(0, 1fr) 72px 58px;
   align-items: center; gap: 8px; border-bottom: 1px solid var(--db-border-soft); }
 .jdbc-execution-row:last-child { border-bottom: 0; }
-.jdbc-execution-time, .jdbc-execution-duration { color: var(--db-muted); font-size: 10px; white-space: nowrap; }
+.jdbc-execution-time, .jdbc-execution-duration { color: var(--db-muted); font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .jdbc-execution-context { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .jdbc-execution-context strong, .jdbc-execution-context span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jdbc-execution-context strong { font-size: 12px; }

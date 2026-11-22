@@ -1,16 +1,30 @@
-/* Shared motion-token scale from transitions.dev. */
+/* Shared motion-token scale with Apple-inspired fluid physics. */
 :root {
   /* Durations */
-  --duration-stagger: 40ms;
+  --duration-stagger: 26ms;
+  --duration-press: 75ms;
   --duration-micro: 80ms;
+  --duration-menu-out: 110ms;
+  --duration-panel-out: 140ms;
   --duration-quick: 150ms;
+  --duration-dialog-out: 160ms;
+  --duration-menu-in: 170ms;
+  --duration-drawer-out: 195ms;
+  --duration-panel-in: 210ms;
+  --duration-release: 240ms;
+  --duration-dialog-in: 250ms;
   --duration-fast: 250ms;
+  --duration-drawer-in: 330ms;
   --duration-medium: 350ms;
   --duration-slow: 400ms;
   --duration-very-slow: 500ms;
 
   /* Easings */
-  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-apple-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-apple-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-apple-press: cubic-bezier(0.2, 0, 0, 1);
+  --ease-apple-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --ease-smooth-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: ease-in-out;
   --ease-out: ease-out;
   --ease-linear: linear;
@@ -34,4 +48,13 @@
   --blur-small: 2px;
   --blur-medium: 3px;
   --blur-large: 8px;
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --ease-apple-spring: linear(
+      0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%,
+      1.017, 1.036 21.8%, 1.024 27.6%, 1.004 37.5%, 0.999 48%, 1
+    );
+  }
 }

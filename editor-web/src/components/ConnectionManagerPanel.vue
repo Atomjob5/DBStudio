@@ -20,7 +20,7 @@
         </el-dropdown>
       </div>
     </header>
-    <div class="manager-search"><el-input :clear-icon="ClearIcon" v-model="filterText" :prefix-icon="Search" clearable size="small"
+    <div class="manager-search"><el-input :clear-icon="ClearIcon" v-model="filterText" :prefix-icon="SearchIcon" clearable size="small"
       placeholder="筛选系统、环境或链接" aria-label="筛选数据库链接" /></div>
     <el-tree :icon="ChevronRightIcon" ref="treeRef" class="connection-tree" node-key="key" :data="treeData" :props="treeProps"
              accordion highlight-current :draggable="!exportSelecting" :show-checkbox="exportSelecting"
@@ -50,7 +50,7 @@
                    :disabled="!selectedExportIds.length" @click="exportSelected">导出选中</el-button></div>
     </div>
     <el-empty v-if="!systems.length" class="manager-empty" description="先新增一个系统，再配置环境和数据库链接" :image-size="36">
-      <template #image><el-icon><Connection /></el-icon></template><el-button type="primary" round size="small" @click="createSystem">新增系统</el-button>
+      <template #image><el-icon><ConnectionManagerIcon /></el-icon></template><el-button type="primary" round size="small" @click="createSystem">新增系统</el-button>
     </el-empty>
     <ConnectionImportDialog v-model="importDialog" :providers="providers" :systems="systems"
                             :environments="environments" :profiles="profiles" @imported="importCompleted" />
@@ -59,11 +59,11 @@
 
 <script setup lang="ts">
 import {
-  ChevronRightIcon, ClearIcon, CloseIcon, ExportConnectionsIcon, ManageConnectionsIcon
+  ChevronRightIcon, ClearIcon, CloseIcon, ConnectionManagerIcon, DatabaseObjectsIcon,
+  ExportConnectionsIcon, FolderIcon, ManageConnectionsIcon, SearchIcon
 } from "../icons";
 import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Coin, Connection, Folder, Search } from "@element-plus/icons-vue";
 import type { AllowDragFunction, AllowDropFunction, ElTree } from "element-plus";
 import { rpc } from "../bridge/rpc";
 import IconTooltip from "./IconTooltip.vue";
@@ -94,7 +94,7 @@ watch(filterText,(value)=>treeRef.value?.filter(value.trim()));
 watch(()=>props.profiles.map((profile)=>profile.id).join(","),()=>{selectedExportIds.value=selectedExportIds.value.filter((id)=>props.profiles.some((profile)=>profile.id===id));});
 function filterNode(value:string,data:Record<string,unknown>):boolean { return !value||`${String(data.label??"")} ${String(data.detail??"")}`.toLocaleLowerCase().includes(value.toLocaleLowerCase()); }
 function selectNode(data:CatalogNode):void { selected.value=data; }
-function nodeIcon(kind:CatalogNode["kind"]):unknown { return kind==="system"?Coin:kind==="environment"?Folder:Connection; }
+function nodeIcon(kind:CatalogNode["kind"]):unknown { return kind==="system"?DatabaseObjectsIcon:kind==="environment"?FolderIcon:ConnectionManagerIcon; }
 const allowDrag:AllowDragFunction=(node)=>catalogNode(node)?.kind==="profile";
 const allowDrop:AllowDropFunction=(draggingNode,dropNode,type)=>{
   const source=catalogNode(draggingNode);const target=catalogNode(dropNode);const environmentId=dropEnvironmentId(target);
@@ -174,8 +174,8 @@ async function run(type:string,payload:Record<string,unknown>):Promise<void>{try
 .connection-manager{position:relative;display:flex;flex-direction:column;background:var(--db-panel-soft)}.manager-header{min-height:52px;padding:9px 8px 7px 12px;display:flex;align-items:center;justify-content:space-between}
 .manager-header>div{display:flex;flex-direction:column;gap:2px}.manager-header strong{font-size:13px}.manager-header span{color:var(--db-muted);font-size:11px}.manager-search{padding:0 8px 8px;border-bottom:1px solid var(--db-border-soft)}
 .manager-header>.manager-actions{flex-direction:row;align-items:center;gap:1px}
-.connection-tree{flex:1;overflow:auto;padding:5px 6px 8px;background:transparent}.catalog-node-menu{display:flex;width:100%;min-width:0}.catalog-node{width:100%;min-width:0;display:flex;align-items:center;gap:6px}.node-copy{min-width:0;flex:1;display:flex;flex-direction:column;line-height:15px}
-.node-copy strong,.node-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.node-copy strong{font-size:12px;font-weight:500}.node-copy small{color:var(--db-muted);font-size:9px}
+.connection-tree{flex:1;overflow:auto;padding:5px 6px 8px;background:transparent}.catalog-node-menu{display:flex;width:100%;min-width:0}.catalog-node{width:100%;min-width:0;display:flex;align-items:center;gap:6px}.node-copy{min-width:0;flex:1;display:flex;flex-direction:column;line-height:16px}
+.node-copy strong,.node-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.node-copy strong{font-size:12px;font-weight:500}.node-copy small{color:var(--db-muted);font-size:11px}
 :deep(.el-tree-node__content){min-height:30px;margin:1px 0;border-radius:7px}:deep(.el-tree-node__content:hover){background:var(--db-control-hover)}:deep(.el-tree-node.is-current>.el-tree-node__content){background:var(--db-accent-soft)}
 .drag-target-hint{position:absolute;z-index:3;left:50%;bottom:10px;max-width:calc(100% - 20px);transform:translateX(-50%);padding:5px 9px;border-radius:7px;background:var(--db-surface-raised);box-shadow:var(--db-shadow-sm);color:var(--db-text-secondary);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .export-selection-bar{position:absolute;z-index:4;left:8px;right:8px;bottom:8px;min-height:44px;padding:6px 8px 6px 11px;display:flex;align-items:center;justify-content:space-between;border:1px solid var(--db-border-soft);border-radius:11px;background:var(--db-surface-raised);box-shadow:var(--db-shadow-md);font-size:11px}.export-selection-bar strong{color:var(--db-accent)}

@@ -11,7 +11,7 @@ export function createIcon(name: string, nodes: readonly IconNode[]) {
     props: {
       size: { type: [String, Number] as PropType<string | number>, default: "1em" },
       color: { type: String, default: "currentColor" },
-      strokeWidth: { type: [String, Number] as PropType<string | number>, default: 2 }
+      strokeWidth: { type: [String, Number] as PropType<string | number>, default: 1.65 }
     },
     setup(props, { attrs, slots }) {
       return () => h("svg", mergeProps({

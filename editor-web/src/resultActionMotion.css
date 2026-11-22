@@ -1,4 +1,4 @@
-/* Shared springy action-group motion used by result editing and plan controls. */
+/* Shared Apple-damped action-group motion used by result editing and plan controls. */
 .result-action-burst {
   width: var(--result-action-burst-width, 148px);
   max-width: var(--result-action-burst-width, 148px);
@@ -17,53 +17,49 @@
 }
 
 .result-action-burst-enter-active {
-  animation: result-action-burst-expand 504ms cubic-bezier(.22, 1.35, .36, 1) both;
+  animation: result-action-burst-expand 280ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .result-action-burst-enter-active .result-action-burst-item {
-  animation: result-action-burst-item-in 360ms cubic-bezier(.22, 1.35, .36, 1) both;
+  animation: result-action-burst-item-in 240ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .result-action-burst-enter-active .result-action-burst-item:nth-child(5) { animation-delay: 0ms; }
 .result-action-burst-enter-active .result-action-burst-item:nth-child(4) { animation-delay: var(--duration-stagger); }
 .result-action-burst-enter-active .result-action-burst-item:nth-child(3) {
-  animation-delay: calc(var(--duration-stagger) + var(--duration-stagger));
+  animation-delay: calc(var(--duration-stagger) * 2);
 }
 .result-action-burst-enter-active .result-action-burst-item:nth-child(2) {
-  animation-delay: calc(var(--duration-stagger) + var(--duration-stagger) + var(--duration-stagger));
+  animation-delay: calc(var(--duration-stagger) * 3);
 }
 .result-action-burst-enter-active .result-action-burst-item:nth-child(1) {
-  animation-delay: calc(var(--duration-stagger) + var(--duration-stagger) + var(--duration-stagger) + var(--duration-stagger));
+  animation-delay: calc(var(--duration-stagger) * 4);
 }
 
 .result-action-burst-leave-active {
-  transition: max-width var(--duration-quick) var(--ease-smooth-out);
+  transition: max-width var(--duration-panel-out, 140ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1));
   pointer-events: none;
 }
 
 .result-action-burst-leave-active .result-action-burst-item {
-  animation: result-action-burst-item-out var(--duration-quick) var(--ease-smooth-out) both;
+  animation: result-action-burst-item-out var(--duration-panel-out, 140ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)) both;
 }
 
 .result-action-burst-leave-to { max-width: 0; }
 
 @keyframes result-action-burst-expand {
   0% { max-width: 0; }
-  68% { max-width: var(--result-action-burst-width, 148px); }
-  84% { transform: scaleX(1.025); }
-  100% { max-width: var(--result-action-burst-width, 148px); transform: scaleX(1); }
+  100% { max-width: var(--result-action-burst-width, 148px); }
 }
 
 @keyframes result-action-burst-item-in {
-  0% { opacity: 0; transform: translateX(12px) scale(.82); }
-  68% { opacity: 1; transform: translateX(-2px) scale(1.08); }
-  84% { transform: translateX(1px) scale(.98); }
+  0% { opacity: 0; transform: translateX(8px) scale(0.92); }
   100% { opacity: 1; transform: translateX(0) scale(1); }
 }
 
 @keyframes result-action-burst-item-out {
   from { opacity: 1; transform: translateX(0) scale(1); }
-  to { opacity: 0; transform: translateX(8px) scale(.88); }
+  to { opacity: 0; transform: translateX(6px) scale(0.92); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -81,19 +77,18 @@
 /* Shared by result records and INSERT value navigation. */
 .single-record-navigation { display: inline-flex; flex: none; align-items: center; gap: 1px; }
 .single-record-navigation-enter-active {
-  animation: single-record-navigation-in 380ms cubic-bezier(.22, 1.35, .36, 1) both;
+  animation: single-record-navigation-in 230ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 @keyframes single-record-navigation-in {
-  0% { opacity: 0; transform: translateX(8px) scale(.78); }
-  65% { opacity: 1; transform: translateX(-2px) scale(1.08); }
-  84% { transform: translateX(1px) scale(.98); }
+  0% { opacity: 0; transform: translateX(6px) scale(0.94); }
   100% { opacity: 1; transform: translateX(0) scale(1); }
 }
 .single-record-navigation-leave-active {
-  transition: opacity var(--duration-quick) var(--ease-smooth-out), transform var(--duration-quick) var(--ease-smooth-out);
+  transition: opacity var(--duration-panel-out, 140ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)),
+              transform var(--duration-panel-out, 140ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1));
   pointer-events: none;
 }
-.single-record-navigation-leave-to { opacity: 0; transform: translateX(4px) scale(.98); }
+.single-record-navigation-leave-to { opacity: 0; transform: translateX(4px) scale(0.96); }
 @media (prefers-reduced-motion: reduce) {
   .single-record-navigation-enter-active, .single-record-navigation-leave-active { animation: none !important; transition: none !important; }
   .single-record-navigation-leave-to { transform: none; }

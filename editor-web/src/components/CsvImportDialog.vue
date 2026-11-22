@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" title="导入 CSV / TSV" width="820px" class="csv-dialog" :close-on-click-modal="false"
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" title="导入 CSV / TSV" width="min(820px, calc(100vw - 32px))" class="csv-dialog" :close-on-click-modal="false"
              @update:model-value="$emit('update:modelValue', $event)">
     <el-steps :active="step" finish-status="success" align-center class="csv-steps">
       <el-step title="选择文件" /><el-step title="预览与映射" /><el-step title="导入" />
@@ -48,11 +48,10 @@
 
 <script setup lang="ts">
 import {
-  ChevronDownIcon, ClearIcon, CloseIcon
+  ChevronDownIcon, ClearIcon, CloseIcon, FileIcon as Document
 } from "../icons";
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { Document } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
 import { tasks } from "../bridge/tasks";
 import { chooseCsvFile } from "../files/browserFiles";

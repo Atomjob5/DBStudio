@@ -8,7 +8,7 @@
       </IconTooltip>
       <el-button text :icon="CloseIcon" aria-label="关闭跳转列面板" @click="$emit('close')" />
     </header>
-    <el-input :clear-icon="ClearIcon" ref="search" class="column-jump-search" :model-value="query" :prefix-icon="Search" clearable
+    <el-input :clear-icon="ClearIcon" ref="search" class="column-jump-search" :model-value="query" :prefix-icon="SearchIcon" clearable
               placeholder="搜索列/注释..." aria-label="搜索跳转列"
               @update:model-value="$emit('update:query', $event)" />
     <div ref="list" class="column-jump-list" aria-label="可跳转列">
@@ -27,10 +27,9 @@
 
 <script setup lang="ts">
 import {
-  ClearIcon, CloseIcon, JumpColumnIcon, PinIcon, UnpinIcon
+  ClearIcon, CloseIcon, JumpColumnIcon, PinIcon, SearchIcon, UnpinIcon
 } from "../icons";
 import { computed, nextTick, ref, watch } from "vue";
-import { Search } from "@element-plus/icons-vue";
 import { matchesColumnQuery, type ColumnOption } from "../columnFilter";
 import IconTooltip from "./IconTooltip.vue";
 
@@ -77,12 +76,13 @@ header { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-
 header strong { flex: 1; font-weight: 600; }
 header :deep(.el-button) { margin: 0; padding: 5px; }
 .column-jump-search { box-sizing: border-box; padding: 8px; }
-.column-jump-list { flex: 1; min-height: 0; overflow: auto; margin: 0 8px 8px; border: 1px solid var(--db-border); border-radius: 5px; }
+.column-jump-list { flex: 1; min-height: 0; overflow: auto; margin: 0 8px 8px; border: 1px solid var(--db-border); border-radius: 8px; }
 .column-jump-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; width: 100%; border: 0; padding: 8px; text-align: left; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .column-jump-item.active, .column-jump-item:hover { background: var(--db-accent-soft); }
 .column-jump-item:focus-visible { outline: 1px solid var(--db-accent); outline-offset: -1px; }
 .column-jump-name, .column-jump-remarks { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .column-jump-remarks { grid-column: 1 / -1; }
 small, .column-jump-remarks, .column-jump-empty { color: var(--db-text-secondary); }
+small { font-variant-numeric: tabular-nums; }
 .column-jump-empty { padding: 16px 8px; text-align: center; }
 </style>

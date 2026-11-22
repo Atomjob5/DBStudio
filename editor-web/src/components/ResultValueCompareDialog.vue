@@ -216,7 +216,7 @@ onBeforeUnmount(disposeEditor);
 
 .result-value-compare-overlay.result-compare-enter-active,
 .result-value-compare-overlay.result-compare-leave-active {
-  transition: opacity 200ms ease, backdrop-filter 200ms ease, -webkit-backdrop-filter 200ms ease;
+  transition: opacity 200ms ease;
 }
 
 .result-compare-enter-active .result-value-compare-dialog,
@@ -230,14 +230,25 @@ onBeforeUnmount(disposeEditor);
 .result-value-compare-overlay.result-compare-enter-from,
 .result-value-compare-overlay.result-compare-leave-to {
   opacity: 0;
-  backdrop-filter: blur(0);
-  -webkit-backdrop-filter: blur(0);
 }
 
 .result-compare-enter-from .result-value-compare-dialog,
 .result-compare-leave-to .result-value-compare-dialog {
   opacity: 0;
   transform: translateY(6px) scale(0.97);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .el-dialog.result-value-compare-dialog {
+    background: var(--db-glass-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .el-overlay.result-value-compare-overlay {
+    background: var(--el-mask-color);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

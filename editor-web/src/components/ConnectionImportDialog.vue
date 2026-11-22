@@ -109,13 +109,12 @@
 
 <script setup lang="ts">
 import {
-  ChevronDownIcon, ClearIcon, CloseIcon, DownloadTemplateIcon,
-  HidePasswordIcon, ShowPasswordIcon
+  ChevronDownIcon, ClearIcon, CloseIcon, DownloadTemplateIcon, FileIcon as Document,
+  HidePasswordIcon, ShowPasswordIcon, StatusSuccessIcon as CircleCheckFilled, UploadCloudIcon as UploadFilled
 } from "../icons";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import type { UploadFile } from "element-plus";
-import { CircleCheckFilled, Document, UploadFilled } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
 import ConnectionImportClassification from "./ConnectionImportClassification.vue";
 import type {

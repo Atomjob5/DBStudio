@@ -397,11 +397,10 @@
 
 <script setup lang="ts">
 import {
-  ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClearCacheIcon, ClearIcon, FollowSystemIcon, MoonIcon,
-  SunIcon
+  ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, ClearCacheIcon, ClearIcon, FollowSystemIcon,
+  HelpCircleIcon as QuestionFilled, MoonIcon, SunIcon
 } from "../icons";
 import { computed } from "vue";
-import { QuestionFilled } from "@element-plus/icons-vue";
 import type { ResolvedTheme, ThemePreference } from "../types";
 import type { ColumnLayoutScope } from "../columnLayout";
 import type { CopySeparator } from "../resultCopy";

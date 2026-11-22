@@ -25,11 +25,11 @@ describe('JVM resource charts', () => {
       expect(chart.props('option').animation).toBe(false);
       expect(chart.props('option').textStyle.fontFamily).not.toBe('inherit');
       const xAxis = chart.props('option').xAxis;
-      expect(xAxis.axisLabel).toMatchObject({ fontSize: 9, fontWeight: 400, lineHeight: 12 });
-      expect(xAxis.axisLabel.rich.primary).toMatchObject({ fontSize: 9, fontWeight: 400, lineHeight: 12 });
+      expect(xAxis.axisLabel).toMatchObject({ fontSize: 10.5, fontWeight: 400, lineHeight: 14 });
+      expect(xAxis.axisLabel.rich.primary).toMatchObject({ fontSize: 10.5, fontWeight: 400, lineHeight: 14 });
       expect(xAxis.axisLabel.formatter(new Date(2026, 9, 29, 10, 59).getTime())).toBe('10:59');
       expect(xAxis.axisLabel.formatter(new Date(2026, 9, 29, 11, 0).getTime())).toBe('11:00');
-      expect(chart.props('option').yAxis.axisLabel).toMatchObject({ fontSize: 9, fontWeight: 400, lineHeight: 12 });
+      expect(chart.props('option').yAxis.axisLabel).toMatchObject({ fontSize: 10.5, fontWeight: 400, lineHeight: 14 });
     }
     const heap = charts[1].props('option');
     expect(heap.series.every((s: { type: string }) => s.type === 'line')).toBe(true);

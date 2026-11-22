@@ -95,9 +95,9 @@ function result(values: Partial<ResultColorScheme>): ResultColorScheme {
   return {
     loadingAnimation: "dbstudio", fontFamily: "system-ui", fontSize: 12, background: "#FFFFFF", stripeBackground: "#F7F7F9",
     headerBackground: "#F5F5F7",
-    cell: style("#1D1D1F"), header: style("#6E6E73", true), nullValue: style("#AF52DE", false, true),
-    binaryValue: style("#B25000"), rowNumber: style("#86868B"), selectionBackground: "#DCECFB",
-    selectionBorder: "#0071E3", compareHighlightBackground: "#FFF0B3", ...values,
+    cell: style("#1D1D1F"), header: style("#515154", true), nullValue: style("#8944AB", false, true),
+    binaryValue: style("#A64B00"), rowNumber: style("#636369"), selectionBackground: "#DCECFB",
+    selectionBorder: "#0066CC", compareHighlightBackground: "#FFF0B3", ...values,
   };
 }
 
@@ -112,12 +112,12 @@ const makeScheme = (presetId: string, mode: AppearanceMode, values: {
       fontFamily: "sf-mono", background: "#111113", foreground: "#F5F5F7", keyword: style("#FC5FA3", true),
       identifier: style("#F5F5F7"), string: style("#FC6A5D"), number: style("#D0BF69"),
       comment: style("#7F8C98", false, true), quotedIdentifier: style("#5DD8FF"), lineNumber: "#636366",
-      activeLineNumber: "#A1A1A6", cursor: "#2997FF", selection: "#264F78", lineHighlight: "#19191C",
+      activeLineNumber: "#AEAEB2", cursor: "#409CFF", selection: "#264F78", lineHighlight: "#19191C",
     } : {}), ...(values.editor ?? {}) }),
     result: result({ ...(dark ? {
       background: "#151517", stripeBackground: "#1B1B1E", headerBackground: "#1C1C1E", cell: style("#F5F5F7"),
-      header: style("#A1A1A6", true), nullValue: style("#BF5AF2", false, true), binaryValue: style("#FF9F0A"),
-      rowNumber: style("#7D7D83"), selectionBackground: "#264F78", selectionBorder: "#2997FF",
+      header: style("#AEAEB2", true), nullValue: style("#CF7AFF", false, true), binaryValue: style("#FFB340"),
+      rowNumber: style("#98989F"), selectionBackground: "#264F78", selectionBorder: "#409CFF",
       compareHighlightBackground: "#554515",
     } : {}), ...(values.result ?? {}) }),
   };

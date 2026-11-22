@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" :title="profile ? '编辑数据库链接' : '新增数据库链接'" width="720px"
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" :title="profile ? '编辑数据库链接' : '新增数据库链接'" width="min(720px, calc(100vw - 32px))"
              class="connection-dialog" :close-on-click-modal="false" @update:model-value="$emit('update:modelValue', $event)">
     <main class="connection-form-area">
       <div class="form-heading"><strong>{{ profile ? profile.name : "配置数据库链接" }}</strong>

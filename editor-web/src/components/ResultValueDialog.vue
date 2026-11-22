@@ -1,6 +1,6 @@
 <template>
   <el-dialog :close-icon="CloseIcon" :model-value="modelValue" class="result-value-dialog" width="min(760px, 86vw)"
-             append-to-body destroy-on-close :show-close="true"
+             append-to-body destroy-on-close :show-close="true" aria-label="查看字段值"
              @update:model-value="$emit('update:modelValue', $event)">
     <el-tabs v-if="value !== null" v-model="activeView" class="result-value-tabs">
       <el-tab-pane label="文本" name="text">

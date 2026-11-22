@@ -1,5 +1,5 @@
 <template>
-  <section ref="root" class="insert-values-panel" :class="{ pinned }" :style="panelStyle"
+  <section ref="root" class="insert-values-panel" :class="{ pinned, 'is-dimmed': !hovered && !focused && opacity < 94 }" :style="panelStyle"
     aria-label="INSERT 按字段编辑" tabindex="-1" @pointerdown="raise" @keydown.esc="onEscape"
     @focusin="focused = true" @focusout="focused = false" @mouseenter="hovered = true" @mouseleave="hovered = false">
     <header class="insert-titlebar" @pointerdown="startMove">
@@ -20,7 +20,7 @@
     </header>
     <div class="insert-toolbar">
       <div class="insert-search-field">
-        <Search aria-hidden="true" />
+        <SearchIcon aria-hidden="true" />
         <input ref="search" class="insert-search" :value="query" placeholder="搜索字段名或注释"
           aria-label="搜索字段名或字段注释" @input="setQuery" />
         <button v-if="query" class="insert-search-clear" aria-label="清除字段搜索" @click="query = ''; search?.focus()"><ClearIcon /></button>
@@ -81,7 +81,6 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Search } from "@element-plus/icons-vue";
 import { writeClipboardText } from "../clipboard";
 import { rpc } from "../bridge/rpc";
 import { matchesColumnQuery, type ColumnOption } from "../columnFilter";
@@ -91,7 +90,7 @@ import type { ResultVirtualColumn } from "../resultVirtualGrid";
 import type { InsertEditorOpenRequest } from "../insertEditor";
 import { nextFloatingWindowZIndex } from "../floatingWindow";
 import { insertDraftEdits, validateInsertExpression } from "../sqlInsert";
-import { ChevronLeftIcon, ChevronRightIcon, ClearIcon, CloseIcon, PinIcon, UnpinIcon, WindowOpacityIcon, SingleRecordIcon, ResultTableIcon } from "../icons";
+import { ChevronLeftIcon, ChevronRightIcon, ClearIcon, CloseIcon, PinIcon, SearchIcon, UnpinIcon, WindowOpacityIcon, SingleRecordIcon, ResultTableIcon } from "../icons";
 import IconTooltip from "./IconTooltip.vue";
 import ResultSingleRecordView from "./ResultSingleRecordView.vue";
 import ResultVirtualGrid from "./ResultVirtualGrid.vue";
@@ -302,9 +301,23 @@ defineExpose({ activate, closeTransient });
 </script>
 
 <style scoped>
-.insert-values-panel { position: fixed; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; color: var(--db-text); background: var(--db-panel); border: 1px solid var(--db-border); border-radius: 12px; box-shadow: 0 18px 54px rgb(0 0 0 / 28%); font-size: 12px; line-height: 1.35; }
+.insert-values-panel {
+  position: fixed; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+  color: var(--db-text);
+  background: var(--db-panel);
+  border: 1px solid var(--db-border); border-radius: 12px;
+  box-shadow: var(--db-glass-highlight), var(--db-shadow-lg);
+  transition: opacity 140ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              box-shadow 180ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1));
+  font-size: 12px; line-height: 1.35;
+}
+.insert-values-panel.is-dimmed {
+  box-shadow: var(--db-shadow-sm);
+  transition: opacity 260ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              box-shadow 260ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
 button, input { font: inherit; color: inherit; }
-button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid transparent; border-radius: 5px; background: transparent; padding: 5px 7px; cursor: pointer; white-space: nowrap; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid transparent; border-radius: 7px; background: transparent; padding: 5px 7px; cursor: pointer; white-space: nowrap; }
 button:hover:not(:disabled) { background: var(--db-control-bg); }
 button:disabled { opacity: .45; cursor: default; }
 button svg { width: 15px; height: 15px; flex: none; }
@@ -312,31 +325,31 @@ button[aria-pressed="true"] { background: var(--db-accent-soft); color: var(--db
 button:focus-visible, input:focus-visible { outline: 2px solid var(--db-accent); outline-offset: -2px; }
 .insert-titlebar { min-height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 8px; border-bottom: 1px solid var(--db-border); cursor: move; }
 .insert-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.insert-title b { color: var(--db-accent); font-size: 10px; }
+.insert-title b { color: var(--db-accent); font-size: 11px; }
 .insert-title strong, .insert-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.insert-title small, .insert-footer > span { color: var(--db-muted); }
+.insert-title small, .insert-footer > span { color: var(--db-muted); font-variant-numeric: tabular-nums; }
 .insert-title-actions { display: flex; flex: none; }
 .insert-toolbar { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--db-border); }
-.insert-search-field { flex: 0 1 240px; min-width: 100px; height: 28px; display: flex; align-items: center; gap: 5px; padding: 0 7px; border: 1px solid var(--db-border); border-radius: 5px; background: var(--db-input-bg, var(--db-panel)); }
+.insert-search-field { flex: 0 1 240px; min-width: 100px; height: 28px; display: flex; align-items: center; gap: 5px; padding: 0 7px; border: 1px solid var(--db-border); border-radius: 7px; background: var(--db-input-bg, var(--db-control-bg)); }
 .insert-search-field:focus-within { border-color: var(--db-accent); box-shadow: 0 0 0 1px var(--db-accent); }
 .insert-search-field > svg { width: 13px; height: 13px; flex: none; color: var(--db-muted); }
 .insert-search { width: 100%; min-width: 0; height: 26px; padding: 0; border: 0; background: transparent; outline: none; }
 .insert-search:focus-visible { outline: none; }
-.insert-search-clear { width: 16px; height: 20px; flex: none; padding: 0; color: var(--db-muted); }
+.insert-search-clear { width: 24px; height: 24px; flex: none; margin-right: -4px; padding: 0; border-radius: 6px; color: var(--db-muted); }
 .insert-search-clear svg { width: 12px; height: 12px; }
 .insert-toolbar-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
 .insert-toolbar-actions :deep(.el-button) { width: 28px; height: 28px; min-height: 28px; margin: 0; padding: 0; }
 .insert-view-switch { display: flex; gap: 2px; }
 .insert-message { padding: 8px 12px; overflow-wrap: anywhere; }
-.insert-message.warning { color: var(--db-warning, #b7791f); }
-.insert-message.error { color: var(--db-danger, #d14343); }
+.insert-message.warning { color: var(--db-warning); }
+.insert-message.error { color: var(--db-danger); }
 .insert-values-content { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .insert-values-content > :deep(*) { flex: 1; min-width: 0; min-height: 0; }
 .insert-empty { padding: 24px; text-align: center; color: var(--db-muted); }
 .insert-footer { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--db-border); }
 .insert-footer > span { margin-right: auto; }
-.insert-apply { background: var(--db-accent); color: #fff; }
-.insert-apply:hover:not(:disabled) { background: var(--db-accent); filter: brightness(1.1); }
+.insert-apply { background: var(--db-accent-fill); color: #fff; }
+.insert-apply:hover:not(:disabled) { background: var(--db-accent-fill-hover); }
 :deep(.insert-grid-header) { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 2px; position: relative; width: 100%; min-width: 0; height: 100%; padding: 0 10px; line-height: 16px; }
 :deep(.insert-grid-header strong), :deep(.insert-grid-header small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :deep(.insert-grid-header strong) { font-weight: var(--db-result-header-font-weight); }

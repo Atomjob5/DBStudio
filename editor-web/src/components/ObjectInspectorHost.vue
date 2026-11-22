@@ -1,10 +1,12 @@
 <template>
   <Teleport to="body">
-    <section v-for="windowState in windows" :key="windowState.id" class="object-inspector"
-             :class="{ pinned: windowState.pinned }" :style="windowStyle(windowState)"
-             tabindex="-1" @pointerdown="bringToFront(windowState)" @mouseenter="windowState.hovered = true"
-             @mouseleave="windowState.hovered = false" @focusin="windowState.focused = true"
-             @focusout="windowState.focused = false">
+    <TransitionGroup name="floating-window">
+      <section v-for="windowState in windows" :key="windowState.id" class="object-inspector"
+               :class="{ pinned: windowState.pinned, 'is-dimmed': !windowState.hovered && !windowState.focused && opacity < 94 }"
+               :style="windowStyle(windowState)"
+               tabindex="-1" @pointerdown="bringToFront(windowState)" @mouseenter="windowState.hovered = true"
+               @mouseleave="windowState.hovered = false" @focusin="windowState.focused = true"
+               @focusout="windowState.focused = false">
       <header class="inspector-titlebar" @pointerdown="startMove($event, windowState)">
         <div class="object-title">
           <span class="object-kind">{{ windowState.object?.type === 'VIEW' ? 'V' : 'T' }}</span>
@@ -116,7 +118,8 @@
       </main>
       <i v-for="edge in resizeEdges" :key="edge" class="resize-handle" :class="`resize-${edge}`"
          @pointerdown.stop.prevent="startResize($event, windowState, edge)" />
-    </section>
+      </section>
+    </TransitionGroup>
   </Teleport>
 </template>
 
@@ -397,8 +400,10 @@ function precision(column: ObjectColumnInfo): string { return column.precision ?
 function indexColumnLabel(column: ObjectIndexColumnInfo): string { return `${column.expression || column.name}${column.direction ? ` ${column.direction}` : ''}`; }
 function formatBytes(value: number | null): string { if (value == null) return ""; if (value < 1024) return `${value} B`;
   return value < 1048576 ? `${(value / 1024).toFixed(1)} KiB` : `${(value / 1048576).toFixed(1)} MiB`; }
-function windowStyle(state: InspectorState): Record<string, string | number> { const activeOpacity = state.hovered || state.focused ? Math.max(props.opacity, 60) : props.opacity;
-  return { left: `${state.x}px`, top: `${state.y}px`, width: `${state.width}px`, height: `${state.height}px`, zIndex: state.z, opacity: activeOpacity / 100 }; }
+function windowStyle(state: InspectorState): Record<string, string | number> {
+  const activeOpacity = state.hovered || state.focused ? Math.max(props.opacity, 94) : props.opacity;
+  return { left: `${state.x}px`, top: `${state.y}px`, width: `${state.width}px`, height: `${state.height}px`, zIndex: state.z, opacity: activeOpacity / 100 };
+}
 function startMove(event: PointerEvent, state: InspectorState): void { if ((event.target as HTMLElement).closest("button,input,label")) return;
   startPointer(event, (dx, dy) => { state.x = clamp(state.x + dx, 0, innerWidth - 80); state.y = clamp(state.y + dy, 0, innerHeight - 40); }); }
 function startResize(event: PointerEvent, state: InspectorState, edge: string): void { startPointer(event, (dx, dy) => {
@@ -446,11 +451,17 @@ defineExpose({ open, closeTransient, sourceReleased });
   background: var(--db-panel);
   border: 1px solid var(--db-border);
   border-radius: 12px;
-  box-shadow: 0 18px 54px rgba(0, 0, 0, .28);
-  transition: opacity .12s ease;
+  box-shadow: var(--db-glass-highlight), var(--db-shadow-lg);
+  transition: opacity 140ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              box-shadow 180ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1));
   font-family: inherit;
   font-size: 12px;
   line-height: 1.35;
+}
+.object-inspector.is-dimmed {
+  box-shadow: var(--db-shadow-sm);
+  transition: opacity 260ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              box-shadow 260ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .object-inspector button,
 .object-inspector input { font: inherit; }
@@ -486,7 +497,7 @@ defineExpose({ open, closeTransient, sourceReleased });
   flex: none;
   place-items: center;
   border-radius: 6px;
-  background: var(--db-accent);
+  background: var(--db-accent-fill);
   color: #fff;
   font-size: 11px;
   font-weight: 650;

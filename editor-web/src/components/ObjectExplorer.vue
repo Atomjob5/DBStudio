@@ -11,7 +11,7 @@
       </IconTooltip>
     </header>
     <div class="tree-search">
-      <el-input :clear-icon="ClearIcon" v-model="filterText" :prefix-icon="Search" clearable size="small" placeholder="筛选已加载对象" aria-label="筛选数据库对象" />
+      <el-input :clear-icon="ClearIcon" v-model="filterText" :prefix-icon="SearchIcon" clearable size="small" placeholder="筛选已加载对象" aria-label="筛选数据库对象" />
     </div>
     <el-tree :icon="ChevronRightIcon" :key="treeKey" ref="treeRef" class="object-tree" node-key="id" lazy :load="loadNode" :props="treeProps"
              :filter-node-method="filterNode" highlight-current :expand-on-click-node="false" @node-dblclick="doubleClick">
@@ -37,10 +37,10 @@
 
 <script setup lang="ts">
 import {
-  ChevronRightIcon, ClearIcon, RefreshIcon
+  ChevronRightIcon, ClearIcon, ColumnNodeIcon, DatabaseObjectsIcon, FileIcon,
+  FolderIcon, FolderOpenIcon, RefreshIcon, ResultTableIcon, SearchIcon, ViewNodeIcon
 } from "../icons";
 import { ref, watch } from "vue";
-import { Coin, Collection, Document, Folder, FolderOpened, Grid, Search, Tickets } from "@element-plus/icons-vue";
 import type { ElTree, LoadFunction, TreeNodeData } from "element-plus";
 import { rpc } from "../bridge/rpc";
 import { TREE_ROOT_KEY, useMetadataStore } from "../stores/metadata";
@@ -100,13 +100,13 @@ function onCommand(command: string, node: MetadataNode): void {
   else if (command === "refresh") refresh();
 }
 function iconFor(node: MetadataNode): unknown {
-  if (node.kind === "catalog" || node.kind === "schema") return Coin;
-  if (node.kind === "group") return Folder;
-  if (node.kind === "column") return Tickets;
-  if (node.objectType === "TABLE") return Grid;
-  if (node.objectType === "VIEW") return Collection;
-  if (node.kind === "object") return Document;
-  return FolderOpened;
+  if (node.kind === "catalog" || node.kind === "schema") return DatabaseObjectsIcon;
+  if (node.kind === "group") return FolderIcon;
+  if (node.kind === "column") return ColumnNodeIcon;
+  if (node.objectType === "TABLE") return ResultTableIcon;
+  if (node.objectType === "VIEW") return ViewNodeIcon;
+  if (node.kind === "object") return FileIcon;
+  return FolderOpenIcon;
 }
 
 defineExpose({ refresh, resetTree });

@@ -1,6 +1,6 @@
 <template>
   <el-dialog :close-icon="CloseIcon" :model-value="modelValue" :title="refresh ? '刷新 SQL 补全缓存' : '选择 SQL 补全 Schema'"
-             width="560px" :close-on-click-modal="false" destroy-on-close
+             width="min(560px, calc(100vw - 32px))" :close-on-click-modal="false" destroy-on-close
              @close="cancel">
     <p class="schema-intro">
       {{ refresh ? "请选择本次要重新缓存的 Schema。刷新失败时会继续使用旧缓存。"

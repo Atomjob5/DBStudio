@@ -8,7 +8,7 @@
       <IconTooltip content="刷新文件树" placement="bottom"><el-button text circle size="small" :icon="RefreshIcon" aria-label="刷新文件树" @click="refresh" /></IconTooltip>
       </div>
     </header>
-    <div class="file-manager-search"><el-input v-model="filterText" :prefix-icon="Search" :clear-icon="ClearIcon" clearable size="small" placeholder="筛选已加载文件或文件夹" aria-label="筛选已加载文件或文件夹" /></div>
+    <div class="file-manager-search"><el-input v-model="filterText" :prefix-icon="SearchIcon" :clear-icon="ClearIcon" clearable size="small" placeholder="筛选已加载文件或文件夹" aria-label="筛选已加载文件或文件夹" /></div>
     <p v-if="failure" class="file-message" role="alert">{{ failure }} <el-button text size="small" @click="refresh">重试</el-button></p>
     <div v-if="expandingAll" class="file-task" role="status">正在展开 · 已读取 {{ expandedCount }} 个目录 <el-button text size="small" @click="cancelExpand">取消</el-button></div>
     <div v-for="task in files.tasks.filter(t => t.status !== 'complete')" :key="task.id" class="file-task" role="status">
@@ -49,7 +49,7 @@
       <button v-for="item in files.recent" :key="item.identity" :title="item.identity"
               @click="emit('open', { ...item, directory: false })"><FileTypeIcon :name="item.name" /><span>{{ item.name }}</span></button>
     </div>
-    <el-dialog v-model="settingsOpen" :title="editingRoot ? '设置文件工作区' : '添加文件工作区'" width="520px" append-to-body
+    <el-dialog v-model="settingsOpen" :title="editingRoot ? '设置文件工作区' : '添加文件工作区'" width="min(520px, calc(100vw - 32px))" append-to-body
                :close-on-click-modal="!selectingDirectory && !busy" :close-on-press-escape="!selectingDirectory && !busy"
                :show-close="!selectingDirectory && !busy">
       <el-form label-position="top" :disabled="selectingDirectory || busy" @submit.prevent="saveSettings">
@@ -73,13 +73,13 @@
       <template #footer><el-button :disabled="selectingDirectory || busy" @click="settingsOpen = false">取消</el-button><el-button type="primary" :disabled="selectingDirectory || !form.directory" :loading="busy" @click="saveSettings">保存</el-button></template>
     </el-dialog>
     <DirectoryBrowserDialog v-model="selectingDirectory" :rpc="rpc" :initial-directory="form.directory" @selected="form.directory = $event" @closed="restoreDirectoryFocus" />
-    <el-dialog v-model="colorOpen" title="设置文件夹颜色" width="360px" append-to-body>
+    <el-dialog v-model="colorOpen" title="设置文件夹颜色" width="min(360px, calc(100vw - 32px))" append-to-body>
       <p class="file-hint">{{ colorTarget?.name }} · {{ colorTarget?.root ? '根目录默认颜色' : '未独立设色的子目录继承此颜色' }}</p>
       <FolderColorField v-model="chosenColor" :root="colorTarget?.root" :inherited-color="colorTarget && !colorTarget.root ? folderColor({ ...colorTarget, path: colorTarget.path.split('/').slice(0, -1).join('/') }) : undefined" />
       <p v-if="colorFailure" role="alert">{{ colorFailure }}</p>
       <template #footer><el-button :disabled="busy" @click="colorOpen = false">取消</el-button><el-button type="primary" :loading="busy" @click="saveColor">保存</el-button></template>
     </el-dialog>
-    <el-dialog v-model="moveOpen" title="移动到文件夹" width="480px" append-to-body>
+    <el-dialog v-model="moveOpen" title="移动到文件夹" width="min(480px, calc(100vw - 32px))" append-to-body>
       <p class="file-hint">选择当前工作区内的目标文件夹，同名文件不会覆盖。</p>
       <el-tree :key="moveTreeKey" :data="rootNodes.filter(r => rootFor(r)?.online)" lazy :load="loadDirectories" node-key="key"
                :props="{ label: 'name', isLeaf: 'leaf' }" highlight-current @node-click="moveTarget = $event">
@@ -94,7 +94,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox, type ButtonInstance } from "element-plus";
-import { Search } from "@element-plus/icons-vue";
 import FileManagerMenu from "./FileManagerMenu.vue";
 import FileTypeIcon from "./FileTypeIcon.vue";
 import FolderColorField from "./FolderColorField.vue";
@@ -109,7 +108,7 @@ import { useFileTreeDrag } from "../files/useFileTreeDrag";
 import { useFileStore } from "../stores/files";
 import { FILE_EXTENSION_OPTIONS, normalizeExtensions } from "../files/fileExtensions";
 import { joinDiskPath, type FileRoot, type FileEntry, type FileDocument, type FileMoveTask } from "../files/workspaceFiles";
-import { MoreIcon, RefreshIcon, FolderIcon, FolderOpenIcon, ClearIcon, ChevronRightIcon } from "../icons";
+import { MoreIcon, RefreshIcon, FolderIcon, FolderOpenIcon, ClearIcon, ChevronRightIcon, SearchIcon } from "../icons";
 
 const props = withDefaults(defineProps<{ active?: boolean; rpc: RpcClient; beforeDelete: (node: FileEntry) => Promise<boolean>; beforeDirectoryChange: (rootId: string) => Promise<boolean> }>(), { active: true });
 const emit = defineEmits<{ open: [node: FileEntry]; saveAs: [node: FileEntry]; deleted: [identity: string]; refreshed: []; task: [task: FileMoveTask] }>();
@@ -390,9 +389,9 @@ onBeforeUnmount(() => { disposed = true; resizeObserver?.disconnect(); stopResiz
 .file-manager :deep(.el-select) { width:100%; }
 .file-node { width:100%; display:flex; align-items:center; gap:6px; min-width:0; }
 .file-node > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:500; }
-.file-node small { white-space:nowrap; font-size:9px; }
+.file-node small { white-space:nowrap; font-size:10.5px; color:var(--db-text-secondary); }
 .file-extension-option { display:flex; align-items:center; gap:8px; }
-.file-node small,.file-hint { color:var(--db-text-secondary); font-size:12px; }
+.file-hint { color:var(--db-text-secondary); font-size:12px; }
 .file-message,.file-task { font-size:12px; padding:8px; background:var(--db-panel-soft); overflow-wrap:anywhere; }
 .file-task small { display:block; margin:4px 0; }
 .file-recent { box-sizing:border-box; flex-shrink:0; overflow:auto; border-top:1px solid var(--db-border-soft); padding:8px; font-size:11px; }

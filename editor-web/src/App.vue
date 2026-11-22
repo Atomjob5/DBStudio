@@ -153,7 +153,7 @@
                           :connection-name="editors.active.connection.name" :completion-loading="activeCompletionLoading"
                           @open="openObject" @definition="openDefinition" @refresh="refreshCompletionFromObjectExplorer" />
           <el-empty v-else-if="panelOpen && activeTool === 'objects'" class="workspace-empty" description="当前编辑标签尚未选择数据库链接">
-            <template #image><el-icon><Coin /></el-icon></template>
+            <template #image><el-icon><DatabaseObjectsIcon /></el-icon></template>
             <el-button type="primary" round @click="openConnectionManager">打开连接管理</el-button>
           </el-empty>
           <FileManagerPanel v-if="filesPanelMounted" v-show="activeTool === 'files' && panelVisible" :key="fileStore.generation" :active="activeTool === 'files' && panelVisible" :rpc="rpc" :before-delete="fileEditors.beforeDelete" :before-directory-change="closeFileWorkspaceEditors"
@@ -230,7 +230,7 @@
                                 @update:object-inspector-opacity="settings.objectInspectorOpacity = $event"
                                 @save-object-inspector-opacity="updateObjectInspectorOpacity" />
                   <el-empty v-else class="workspace-empty" description="新建 SQL 标签开始查询">
-                    <template #image><el-icon><Document /></el-icon></template>
+                    <template #image><el-icon><FileIcon /></el-icon></template>
                     <el-button round @click="newEditor()">新建查询</el-button>
                   </el-empty>
                 </section>
@@ -360,7 +360,7 @@
 <script setup lang="ts">
 import {
   BlockCommentIcon, ChevronDownIcon, ClearIcon, CloseIcon, CommitTransactionIcon, CompactSqlIcon,
-  FolderIcon, ConnectionManagerIcon, DatabaseObjectsIcon, ExecuteSqlIcon, ExitAppIcon, FormatSqlIcon, ImportDataIcon,
+  FileIcon, FolderIcon, ConnectionManagerIcon, DatabaseObjectsIcon, ExecuteSqlIcon, ExitAppIcon, FormatSqlIcon, HelpCircleIcon as HelpIcon, ImportDataIcon,
   LineCommentIcon, MoonIcon, MoreIcon, NewQueryIcon, OpenSqlIcon, QueryHistoryIcon,
   RollbackTransactionIcon, SaveSqlIcon, SettingsIcon, SqlInIcon, SqlLowercaseIcon, SqlUppercaseIcon,
   StopExecutionIcon, SunIcon, TaskManagerIcon
@@ -369,7 +369,6 @@ import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted
 import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus";
 import ConnectionSpectrum from "./components/ConnectionSpectrum.vue";
 import type { CascaderProps } from "element-plus";
-import { Coin, Document, QuestionFilled as HelpIcon } from "@element-plus/icons-vue";
 import { rpc } from "./bridge/rpc";
 import ConnectionDialog from "./components/ConnectionDialog.vue";
 import FileManagerPanel from "./components/FileManagerPanel.vue";
@@ -3608,7 +3607,7 @@ function message(error: unknown): string { return error instanceof Error ? error
   gap: 8px;
   padding: 7px 10px;
   border-bottom: 1px solid var(--db-border);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04);
+  box-shadow: var(--db-glass-highlight), 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .connection-pill-wrap {
   position: relative;
@@ -3684,7 +3683,7 @@ function message(error: unknown): string { return error instanceof Error ? error
   background: var(--db-control-bg);
   background: color-mix(in srgb, var(--db-control-bg) 70%, transparent);
 }
-.toolbar-cluster :deep(.el-button) { width: 28px; min-height: 28px; padding: 0; border-radius: 7px; }
+.toolbar-cluster :deep(.el-button) { width: 28px; min-height: 28px; padding: 0; border-radius: 8px; }
 .toolbar-cluster :deep(.el-dropdown) { display: inline-flex; }
 .execute-control { flex: none; }
 .execute-control :deep(.execute-start-icon) { margin-right: 6px; }
@@ -3693,22 +3692,23 @@ function message(error: unknown): string { return error instanceof Error ? error
 .cancel-execution-control {
   width: 116px;
   min-height: 32px;
-  color: #fff;
-  border-color: var(--db-warning);
-  background: var(--db-warning);
+  color: var(--db-warning-ink);
+  border-color: var(--db-warning-fill);
+  background: var(--db-warning-fill);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 .cancel-execution-control:hover,
 .cancel-execution-control:focus-visible {
-  color: #fff;
-  border-color: color-mix(in srgb, var(--db-warning) 84%, #fff);
-  background: color-mix(in srgb, var(--db-warning) 84%, #fff);
+  color: var(--db-warning-ink);
+  border-color: color-mix(in srgb, var(--db-warning-fill) 88%, #fff);
+  background: color-mix(in srgb, var(--db-warning-fill) 88%, #fff);
 }
 .cancel-execution-control.is-disabled,
 .cancel-execution-control.is-disabled:hover,
 .cancel-execution-control.is-loading {
-  color: #fff;
-  border-color: var(--db-warning);
-  background: var(--db-warning);
+  color: var(--db-warning-ink);
+  border-color: var(--db-warning-fill);
+  background: var(--db-warning-fill);
   opacity: 0.58;
 }
 .transaction-actions-shell {
@@ -3746,37 +3746,37 @@ function message(error: unknown): string { return error instanceof Error ? error
 .query-actions :deep(.el-button--success:focus-visible),
 .query-actions :deep(.el-button--success.is-disabled) {
   color: #fff;
-  border-color: var(--db-success);
-  background: var(--db-success);
+  border-color: var(--db-success-fill);
+  background: var(--db-success-fill);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .query-actions :deep(.el-button--danger),
 .query-actions :deep(.el-button--danger:hover),
 .query-actions :deep(.el-button--danger:focus-visible),
 .query-actions :deep(.el-button--danger.is-disabled) {
   color: #fff;
-  border-color: var(--db-danger);
-  background: var(--db-danger);
+  border-color: var(--db-danger-fill);
+  background: var(--db-danger-fill);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .query-actions :deep(.el-button.is-disabled) { opacity: 0.58; }
 .transaction-actions-enter-active {
   overflow: hidden;
-  animation: transaction-actions-in 360ms cubic-bezier(.22, 1.35, .36, 1);
+  animation: transaction-actions-in 250ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 .transaction-actions-leave-active {
   overflow: hidden;
-  transition: max-width var(--duration-quick) var(--ease-smooth-out),
-              opacity var(--duration-quick) var(--ease-smooth-out),
-              transform var(--duration-quick) var(--ease-smooth-out);
+  transition: max-width var(--duration-panel-out, 140ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)),
+              opacity var(--duration-panel-out, 140ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)),
+              transform var(--duration-panel-out, 140ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1));
 }
 .transaction-actions-leave-to {
   max-width: 0;
   opacity: 0;
-  transform: translateX(-10px) scale(.94);
+  transform: translateX(-8px) scale(0.95);
 }
 @keyframes transaction-actions-in {
-  0% { max-width: 0; opacity: 0; transform: translateX(-12px) scale(.9); }
-  68% { max-width: var(--transaction-actions-width); opacity: 1; transform: translateX(3px) scale(1.04); }
-  84% { max-width: var(--transaction-actions-width); transform: translateX(-1px) scale(.99); }
+  0% { max-width: 0; opacity: 0; transform: translateX(-8px) scale(0.94); }
   100% { max-width: var(--transaction-actions-width); opacity: 1; transform: translateX(0) scale(1); }
 }
 .app-toolbar :deep(.el-divider--vertical) { margin: 0 2px; border-color: var(--db-border); }
@@ -3791,10 +3791,11 @@ function message(error: unknown): string { return error instanceof Error ? error
 .file-tab-warning { font-size:10px; color:var(--el-color-warning); margin-left:5px; }
 .activity-bar { width: 40px; flex:none; display:flex; flex-direction:column; align-items:center; gap:4px; padding:5px 3px; border:1px solid var(--db-border); border-left:0; border-radius:0 11px 11px 0; background:var(--db-panel-soft); box-shadow:var(--db-shadow-sm); }
 .activity-bar :deep(.el-button) { position:relative; width:32px; height:32px; margin:0; padding:0; border-radius:8px; color:var(--db-text-secondary); }
+.activity-bar :deep(.el-button::before) { content:""; position:absolute; left:-4px; width:2px; height:18px; border-radius:2px; background:var(--db-accent); opacity:0; transform:scaleY(0.35); transition:opacity 180ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)), transform 240ms var(--ease-apple-spring, cubic-bezier(0.22, 1.12, 0.36, 1)); }
 .activity-bar :deep(.el-button .el-icon) { width:22px; height:22px; font-size:22px; }
 .activity-bar :deep(.el-button:hover) { background:var(--db-control-hover); color:var(--db-text); }
 .activity-bar :deep(.el-button.active) { background:var(--db-accent-soft); color:var(--db-accent); }
-.activity-bar :deep(.el-button.active::before) { content:""; position:absolute; left:-4px; width:2px; height:18px; border-radius:2px; background:var(--db-accent); }
+.activity-bar :deep(.el-button.active::before) { opacity:1; transform:scaleY(1); }
 .workbench {
   flex: 1;
   min-width: 0;
@@ -3891,7 +3892,23 @@ function message(error: unknown): string { return error instanceof Error ? error
   padding: 0 12px;
   border-radius: 8px 8px 0 0;
 }
-:deep(.editor-tabs .el-tabs__item.is-active) { background: var(--db-content); }
+:deep(.editor-tabs .el-tabs__item:hover:not(.is-active)) {
+  background: color-mix(in srgb, var(--db-control-hover) 55%, transparent);
+}
+:deep(.editor-tabs .el-tabs__item.is-active) {
+  background: var(--db-content);
+  box-shadow: inset 0 1px 0 var(--db-border-soft), inset 1px 0 0 var(--db-border-soft), inset -1px 0 0 var(--db-border-soft);
+}
+:deep(.editor-tabs .el-tabs__item .is-icon-close) {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  transition: background-color 120ms var(--db-ease), color 120ms var(--db-ease);
+}
+:deep(.editor-tabs .el-tabs__item .is-icon-close:hover) {
+  background: var(--db-control-hover);
+  color: var(--db-text);
+}
 :deep(.editor-tabs .el-tabs__active-bar) { height: 2px; }
 
 @media (max-width: 1080px) {

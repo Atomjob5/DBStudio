@@ -864,7 +864,7 @@ defineExpose({
 :deep(.single-record-header-label.selected) { background: var(--db-accent-soft); color: var(--db-text); }
 :deep(.single-record-header-title) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :deep(.single-record-column-resize-handle) { position: absolute; right: 0; top: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
-:deep(.single-record-column-selection-count) { position: absolute; right: 7px; top: 3px; font-size: 10px; color: var(--db-accent); }
+:deep(.single-record-column-selection-count) { position: absolute; right: 7px; top: 3px; font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--db-accent); }
 :deep(.result-cell-readonly) { background: color-mix(in srgb, var(--db-result-header-bg) 72%, var(--db-result-bg) 28%); color: var(--db-result-header-color); }
 :deep(.result-cell.selected), :deep(.result-cell.column-selected) { background: var(--db-result-selection-bg); color: var(--db-result-cell-color); }
 </style>

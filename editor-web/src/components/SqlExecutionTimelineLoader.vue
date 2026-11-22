@@ -151,7 +151,7 @@ const steps = computed<TimelineStep[]>(() => {
   width: 14px;
   height: 14px;
   border-width: 1px;
-  font-size: 9px;
+  font-size: 10.5px;
 }
 .sql-execution-timeline.compact .sql-execution-timeline__label {
   overflow: hidden;

@@ -16,7 +16,7 @@
     </template>
     <div class="history-content">
       <div class="history-toolbar">
-        <el-input :clear-icon="ClearIcon" v-model="keyword" :prefix-icon="Search" clearable placeholder="搜索 SQL" aria-label="搜索历史 SQL" />
+        <el-input :clear-icon="ClearIcon" v-model="keyword" :prefix-icon="SearchIcon" clearable placeholder="搜索 SQL" aria-label="搜索历史 SQL" />
         <div class="history-filter-icons" aria-label="历史筛选工具">
           <HistoryFilterPopover :visible="activeFilter === 'category'" label="筛选历史类别" title="筛选类别"
                                 :icon="FilterIcon" :active="category !== 'ALL'" :summary="categorySummary"
@@ -113,10 +113,9 @@
 <script setup lang="ts">
 import {
   CalendarIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClearIcon, ConnectionManagerIcon,
-  DoubleChevronLeftIcon, DoubleChevronRightIcon, FilterIcon, RefreshIcon, ResetFilterIcon
+  DoubleChevronLeftIcon, DoubleChevronRightIcon, FilterIcon, RefreshIcon, ResetFilterIcon, SearchIcon
 } from "../icons";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { Search } from "@element-plus/icons-vue";
 import { rpc } from "../bridge/rpc";
 import { formatHistoryTime } from "../historyTime";
 import { historyCategoryLabel, historyContextId, historyDateRange, historyOptions, historyStatusLabel, historyStatusType } from "../history";
@@ -250,12 +249,12 @@ onBeforeUnmount(() => { cancelPending(); filterRequestId++; unsubscribe(); });
 .history-table :deep(.el-table__header-wrapper),
 .history-table :deep(th.el-table__cell),
 .history-table :deep(.el-table__header .gutter) { background: var(--db-panel-soft); }
-.history-table :deep(.history-clickable-row) { cursor: pointer; }
+.history-table :deep(.history-clickable-row) { cursor: pointer; font-variant-numeric: tabular-nums; }
 .history-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .history-sql-button { width: 100%; border: none; padding: 0; background: transparent; color: inherit; font: inherit; text-align: left;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .history-sql-button:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
-.history-footer { min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--db-muted); font-size: 11px; }
+.history-footer { min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--db-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .history-footer { flex-wrap: wrap; } }
 </style>
 <style>

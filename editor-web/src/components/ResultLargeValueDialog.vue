@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" :title="dialogTitle" width="680px" append-to-body
+  <el-dialog :close-icon="CloseIcon" :model-value="modelValue" :title="dialogTitle" width="min(680px, calc(100vw - 32px))" append-to-body
              @update:model-value="$emit('update:modelValue', $event)">
     <el-alert v-if="family === 'blob'" title="BLOB 不在表格中展开；请选择文件作为草稿，应用时流式写入数据库。"
               type="info" :closable="false" show-icon />

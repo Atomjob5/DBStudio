@@ -1,9 +1,11 @@
 <template>
   <Teleport to="body">
-    <InsertValuesPanel v-for="entry in windows" :key="entry.id" :request="entry.request"
-      :source-version="entry.version" :released="entry.released" :opacity="opacity"
-      @close="remove(entry.id)" @update:opacity="$emit('update:opacity', $event)"
-      @save-opacity="$emit('save-opacity', $event)" :ref="(panel) => setPanel(entry.id, panel)" />
+    <TransitionGroup name="floating-window">
+      <InsertValuesPanel v-for="entry in windows" :key="entry.id" :request="entry.request"
+        :source-version="entry.version" :released="entry.released" :opacity="opacity"
+        @close="remove(entry.id)" @update:opacity="$emit('update:opacity', $event)"
+        @save-opacity="$emit('save-opacity', $event)" :ref="(panel) => setPanel(entry.id, panel)" />
+    </TransitionGroup>
   </Teleport>
 </template>
 

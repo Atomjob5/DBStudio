@@ -1,30 +1,64 @@
 import { createIcon, type IconNode } from "./createIcon";
 
-const path = (d: string): IconNode => ["path", { d }];
-const rect = (x: number, y: number, width: number, height: number, rx = 2): IconNode => ["rect", { x, y, width, height, rx }];
-const circle = (cx: number, cy: number, r: number): IconNode => ["circle", { cx, cy, r }];
-const ellipse = (cx: number, cy: number, rx: number, ry: number): IconNode => ["ellipse", { cx, cy, rx, ry }];
+type NodeAttrs = Readonly<Record<string, string | number>>;
+
+const path = (d: string, attrs?: NodeAttrs): IconNode => ["path", attrs ? { d, ...attrs } : { d }];
+const rect = (x: number, y: number, width: number, height: number, rx = 2, attrs?: NodeAttrs): IconNode =>
+  ["rect", attrs ? { x, y, width, height, rx, ...attrs } : { x, y, width, height, rx }];
+const circle = (cx: number, cy: number, r: number, attrs?: NodeAttrs): IconNode =>
+  ["circle", attrs ? { cx, cy, r, ...attrs } : { cx, cy, r }];
+const ellipse = (cx: number, cy: number, rx: number, ry: number, attrs?: NodeAttrs): IconNode =>
+  ["ellipse", attrs ? { cx, cy, rx, ry, ...attrs } : { cx, cy, rx, ry }];
+
+// Apple SF Symbols hierarchical secondary tone: softens context geometry so the primary verb reads cleanly.
+const SECONDARY: NodeAttrs = { opacity: 0.46 };
 
 // Shared geometry is deliberately reused by related actions, rather than by old icon names.
 const document: IconNode[] = [path("M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"), path("M14 3v6h6")];
 const table: IconNode[] = [rect(3, 4, 18, 16), path("M3 9h18M9 9v11")];
-const database: IconNode[] = [ellipse(10, 5, 7, 3), path("M3 5v13c0 1.7 3.1 3 7 3M17 5v6M3 11c0 1.7 3.1 3 7 3M3 17c0 1.7 3.1 3 7 3")];
 const connection: IconNode[] = [path("M8 7H6a3 3 0 0 0-3 3v4a3 3 0 0 0 3 3h2M16 7h2a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3h-2M8 12h8")];
 
 export const NewQueryIcon = /* @__PURE__ */ createIcon("NewQueryIcon", [path("M12 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9M8 8h4M8 12h3M17 12v8M13 16h8")]);
-export const OpenSqlIcon = /* @__PURE__ */ createIcon("OpenSqlIcon", [path("M3 17V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v2M7 11h15l-4 9H3Z"), path("M14 3h5v4")]);
+export const OpenSqlIcon = /* @__PURE__ */ createIcon("OpenSqlIcon", [
+  path("M3 18.5V6a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V10", SECONDARY),
+  path("M3 19l2.4-7.6A2 2 0 0 1 7.3 10h13.3a1.2 1.2 0 0 1 1.15 1.55l-2.1 7A2 2 0 0 1 17.75 20H4.5A1.5 1.5 0 0 1 3 19Z")
+]);
 export const SaveSqlIcon = /* @__PURE__ */ createIcon("SaveSqlIcon", [path("M4 3h13l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1Z"), rect(7, 3, 9, 6, 1), rect(7, 14, 10, 7, 1), path("M13 5v2")]);
-export const FormatSqlIcon = /* @__PURE__ */ createIcon("FormatSqlIcon", [path("M3 4h13M7 9h14M7 14h10M3 19h13M3 8v7M3 15l-1-1M3 15l2-2")]);
-export const CompactSqlIcon = /* @__PURE__ */ createIcon("CompactSqlIcon", [path("M3 12h4M10 12h4M17 12h4M7 3l5 4 5-4M12 3v4M7 21l5-4 5 4M12 17v4")]);
-export const SqlUppercaseIcon = /* @__PURE__ */ createIcon("SqlUppercaseIcon", [path("m4 20 6-16h4l6 16M7 13h10")]);
-export const SqlLowercaseIcon = /* @__PURE__ */ createIcon("SqlLowercaseIcon", [path("M17 9v11M17 14a5 5 0 1 0-5 6c3 0 5-2 5-6Z")]);
-export const SqlInIcon = /* @__PURE__ */ createIcon("SqlInIcon", [path("M6 3C2 6 2 18 6 21M18 3c4 3 4 15 0 18M8 8h5M8 13h5M8 18h5M16 7v2M16 12v2M16 17v2")]);
-export const LineCommentIcon = /* @__PURE__ */ createIcon("LineCommentIcon", [path("M3 9h4M11 9h4M3 16h18M19 9h2")]);
-export const BlockCommentIcon = /* @__PURE__ */ createIcon("BlockCommentIcon", [path("m2 10 3-6M8 3v6M5.5 4.5l5 3M5.5 7.5l5-3M16 15v6M13.5 16.5l5 3M13.5 19.5l5-3M19 20l3-6M4 13h10M4 17h5")]);
+export const FormatSqlIcon = /* @__PURE__ */ createIcon("FormatSqlIcon", [
+  path("M3 6h8M6 11h8M6 15.5h13M3 20h11", SECONDARY),
+  path("M17.5 2.5C17.9 5.1 18.9 6.1 21.5 6.5 18.9 6.9 17.9 7.9 17.5 10.5 17.1 7.9 16.1 6.9 13.5 6.5 16.1 6.1 17.1 5.1 17.5 2.5Z")
+]);
+export const CompactSqlIcon = /* @__PURE__ */ createIcon("CompactSqlIcon", [
+  path("M4 12h16"),
+  path("M12 2.5V9M8.5 5.5 12 9l3.5-3.5M12 21.5V15M8.5 18.5 12 15l3.5 3.5")
+]);
+export const SqlUppercaseIcon = /* @__PURE__ */ createIcon("SqlUppercaseIcon", [
+  path("M3 18 6.5 6 10 18M4.2 14h4.6M14 18l3.5-12L21 18M15.2 14h4.6")
+]);
+export const SqlLowercaseIcon = /* @__PURE__ */ createIcon("SqlLowercaseIcon", [
+  circle(6.9, 13.6, 3.4),
+  circle(17.1, 13.6, 3.4),
+  path("M10.3 10.2V17M20.5 10.2V17")
+]);
+export const SqlInIcon = /* @__PURE__ */ createIcon("SqlInIcon", [
+  path("M5.5 5.5C2.8 8.5 2.8 15.5 5.5 18.5M18.5 5.5c2.7 3 2.7 10 0 13", SECONDARY),
+  path("M8 8.5v7M11.4 15.5v-7l4.6 7v-7")
+]);
+export const LineCommentIcon = /* @__PURE__ */ createIcon("LineCommentIcon", [
+  path("M15.5 9h5.5M3 15.5h13", SECONDARY),
+  path("M3 9h3.5M9 9h3.5")
+]);
+export const BlockCommentIcon = /* @__PURE__ */ createIcon("BlockCommentIcon", [
+  path("M4.2 18.5 9.5 5.5M16 7v8M12.5 9l7 4M19.5 9l-7 4")
+]);
 export const ExecuteSqlIcon = /* @__PURE__ */ createIcon("ExecuteSqlIcon", [path("M7 3v18l14-9Z")]);
 export const StopExecutionIcon = /* @__PURE__ */ createIcon("StopExecutionIcon", [rect(5, 5, 14, 14)]);
-export const CommitTransactionIcon = /* @__PURE__ */ createIcon("CommitTransactionIcon", [...database, path("m13 17 3 3 6-7")]);
-export const RollbackTransactionIcon = /* @__PURE__ */ createIcon("RollbackTransactionIcon", [...database, path("M13 14h4a4 4 0 0 1 0 8M13 14l3-3M13 14l3 3")]);
+export const CommitTransactionIcon = /* @__PURE__ */ createIcon("CommitTransactionIcon", [
+  path("M4.5 12.5 9.5 17.5 19.5 6.5")
+]);
+export const RollbackTransactionIcon = /* @__PURE__ */ createIcon("RollbackTransactionIcon", [
+  path("M6.2 8.5a7 7 0 1 1 0 8M6.2 4.2v4.3h4.3")
+]);
 export const ImportDataIcon = /* @__PURE__ */ createIcon("ImportDataIcon", [path("M3 12v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M3 16h18M9 16v5M12 2v10M8 8l4 4 4-4")]);
 export const ExportDataIcon = /* @__PURE__ */ createIcon("ExportDataIcon", [path("M3 12v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M3 16h18M9 16v5M12 12V2M8 6l4-4 4 4")]);
 export const QueryHistoryIcon = /* @__PURE__ */ createIcon("QueryHistoryIcon", [circle(9, 9, 6), path("M9 5v4l3 2M3 19h9M16 15h5M16 19h5")]);
@@ -54,23 +88,61 @@ export const CalendarIcon = /* @__PURE__ */ createIcon("CalendarIcon", [rect(3, 
 export const SortNoneIcon = /* @__PURE__ */ createIcon("SortNoneIcon", [path("M7 3v18M3 7l4-4 4 4M17 3v18M13 17l4 4 4-4")]);
 export const SortAscendingIcon = /* @__PURE__ */ createIcon("SortAscendingIcon", [path("M6 21V3M2 7l4-4 4 4M14 5h2M14 12h5M14 19h8")]);
 export const SortDescendingIcon = /* @__PURE__ */ createIcon("SortDescendingIcon", [path("M6 3v18M2 17l4 4 4-4M14 5h8M14 12h5M14 19h2")]);
-export const ApplyChangesIcon = /* @__PURE__ */ createIcon("ApplyChangesIcon", [path("M21 10V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M3 9h18M9 9v12m4-4 3 3 6-7")]);
-export const UndoDraftIcon = /* @__PURE__ */ createIcon("UndoDraftIcon", [path("M3 11V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-2M3 9h18M9 3v6M3 15h7a3 3 0 0 1 0 6M3 15l3-3M3 15l3 3")]);
-export const AddRowIcon = /* @__PURE__ */ createIcon("AddRowIcon", [rect(3, 3, 18, 7, 1), path("M9 3v7M3 15h7M3 20h7M17 13v8M13 17h8")]);
-export const RemoveRowIcon = /* @__PURE__ */ createIcon("RemoveRowIcon", [rect(3, 3, 18, 7, 1), path("M9 3v7M3 15h7M3 20h7M13 17h8")]);
-export const ChangeListIcon = /* @__PURE__ */ createIcon("ChangeListIcon", [...document, path("M7 13h6M10 10v6M7 18h6M17 13h1M17 18h1")]);
-export const EditResultIcon = /* @__PURE__ */ createIcon("EditResultIcon", [path("M21 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M3 9h18M9 9v5m9-2 3 3-7 7h-3v-3Z")]);
-export const RestoreColumnsIcon = /* @__PURE__ */ createIcon("RestoreColumnsIcon", [path("M3 10V4h18v6M9 4v6M15 4v6M5 17a6 6 0 0 1 10-4l5 4M20 12v5h-5M19 20c-3 2-8 2-11-1")]);
-export const JumpColumnIcon = /* @__PURE__ */ createIcon("JumpColumnIcon", [rect(9, 3, 6, 18, 1), path("M3 3v5M21 3v18M2 14h9M7 10l4 4-4 4")]);
-export const SingleRecordIcon = /* @__PURE__ */ createIcon("SingleRecordIcon", [rect(3, 3, 18, 18), path("M3 8h18M8 8v13M11 12h6M11 17h6")]);
+export const ApplyChangesIcon = /* @__PURE__ */ createIcon("ApplyChangesIcon", [
+  circle(12, 12, 9, SECONDARY),
+  path("m8 12.3 2.8 2.8 5.6-6.2")
+]);
+export const UndoDraftIcon = /* @__PURE__ */ createIcon("UndoDraftIcon", [
+  path("M9 5 4.5 9.5 9 14M4.5 9.5H14a5.25 5.25 0 0 1 0 10.5h-4")
+]);
+export const AddRowIcon = /* @__PURE__ */ createIcon("AddRowIcon", [
+  path("M12 5v14M5 12h14")
+]);
+export const RemoveRowIcon = /* @__PURE__ */ createIcon("RemoveRowIcon", [
+  path("M5 12h14")
+]);
+export const ChangeListIcon = /* @__PURE__ */ createIcon("ChangeListIcon", [
+  path("M13 8.5h7.5M13 17.5h7.5", SECONDARY),
+  path("M6.5 5.5v6M3.5 8.5h6M3.5 17.5h6")
+]);
+export const EditResultIcon = /* @__PURE__ */ createIcon("EditResultIcon", [
+  path("M11 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6", SECONDARY),
+  path("M17.5 3.5a2.12 2.12 0 0 1 3 3L11 16l-4 1 1-4Z")
+]);
+export const RestoreColumnsIcon = /* @__PURE__ */ createIcon("RestoreColumnsIcon", [
+  path("M4 3.5h16V8H4ZM9.3 3.5V8M14.7 3.5V8", SECONDARY),
+  path("M8.8 12.3a4.5 4.5 0 1 1 0 6.4M8.8 9.6v2.7h2.7")
+]);
+export const JumpColumnIcon = /* @__PURE__ */ createIcon("JumpColumnIcon", [
+  rect(3, 10.5, 18, 10, 2, SECONDARY),
+  rect(9, 10.5, 6, 10, 1),
+  path("M12 3v5M9.2 5.5 12 8.3 14.8 5.5")
+]);
+export const SingleRecordIcon = /* @__PURE__ */ createIcon("SingleRecordIcon", [
+  rect(3, 4, 18, 16, 2.5, SECONDARY),
+  path("M7 8.5h2M7 12h2M7 15.5h2M12 8.5h5M12 12h5M12 15.5h5")
+]);
 export const ResultTableIcon = /* @__PURE__ */ createIcon("ResultTableIcon", [...table, path("M3 14h18M15 9v11")]);
-export const CompareRecordsIcon = /* @__PURE__ */ createIcon("CompareRecordsIcon", [rect(2, 3, 8, 18, 1), rect(14, 3, 8, 18, 1), path("M5 7h2M17 7h2M5 12h2M17 14h2M5 17h2M17 18h2")]);
-export const AutoRefreshIcon = /* @__PURE__ */ createIcon("AutoRefreshIcon", [path("M21 8C18 2 9 2 5 6L2 9M2 4v5h5M3 15c1 4 4 6 8 6"), circle(17, 16, 5), path("M17 13v3l2 1")]);
-export const LoadNextPageIcon = /* @__PURE__ */ createIcon("LoadNextPageIcon", [path("M3 3h10M3 8h10M3 13h5M16 10v11M12 17l4 4 4-4")]);
-export const LoadAllRowsIcon = /* @__PURE__ */ createIcon("LoadAllRowsIcon", [path("M3 3h7M3 8h7M3 13h7M16 3v13M12 12l4 4 4-4M12 21h8")]);
+export const CompareRecordsIcon = /* @__PURE__ */ createIcon("CompareRecordsIcon", [
+  path("M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4", SECONDARY),
+  path("M7.5 9h9M14 6.5 16.5 9 14 11.5M16.5 15h-9M10 12.5 7.5 15 10 17.5")
+]);
+export const AutoRefreshIcon = /* @__PURE__ */ createIcon("AutoRefreshIcon", [
+  path("M20.2 12a8.2 8.2 0 1 1-2.4-5.8M17.8 2.6v3.6h-3.6"),
+  path("M12 7.5V12l3 2")
+]);
+export const LoadNextPageIcon = /* @__PURE__ */ createIcon("LoadNextPageIcon", [
+  path("M12 4.5V19M6.5 13.5 12 19l5.5-5.5")
+]);
+export const LoadAllRowsIcon = /* @__PURE__ */ createIcon("LoadAllRowsIcon", [
+  path("M6.5 5 12 10.5 17.5 5M6.5 11 12 16.5 17.5 11M5 20h14")
+]);
 export const PinIcon = /* @__PURE__ */ createIcon("PinIcon", [path("M8 3h8M9 3v6l-3 5v2h12v-2l-3-5V3M12 16v6")]);
 export const UnpinIcon = /* @__PURE__ */ createIcon("UnpinIcon", [path("M8 3h8M15 3v5M6 12v4h10M12 16v6M3 3l18 18")]);
-export const WindowOpacityIcon = /* @__PURE__ */ createIcon("WindowOpacityIcon", [rect(3, 3, 13, 13), rect(9, 9, 12, 12), path("m10 10 5 5M10 14l1 1")]);
+export const WindowOpacityIcon = /* @__PURE__ */ createIcon("WindowOpacityIcon", [
+  rect(3, 3, 12, 12, 2.5, SECONDARY),
+  rect(9, 9, 12, 12, 2.5)
+]);
 export const NewWorkspaceIcon = /* @__PURE__ */ createIcon("NewWorkspaceIcon", [path("M21 10V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M3 8h18M17 13v8M13 17h8")]);
 export const RenameIcon = /* @__PURE__ */ createIcon("RenameIcon", [path("M3 8h9M3 14h5M3 20h5m10-17 3 3-9 9H9v-3ZM17 18h4M19 16v5")]);
 export const DeleteItemIcon = /* @__PURE__ */ createIcon("DeleteItemIcon", [path("M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7")]);
@@ -78,14 +150,30 @@ export const ClearCacheIcon = /* @__PURE__ */ createIcon("ClearCacheIcon", [path
 export const ClearHistoryIcon = /* @__PURE__ */ createIcon("ClearHistoryIcon", [path("M9 3H3v18h6M6 7h3M6 12h3M6 17h2M12 20l7-9 3 3-6 8ZM16 15l4 3")]);
 export const DownloadTemplateIcon = /* @__PURE__ */ createIcon("DownloadTemplateIcon", [path("M13 3H4v18h7M4 8h9M8 8v13M4 13h7M18 8v12M14 16l4 4 4-4")]);
 export const ExportConnectionsIcon = /* @__PURE__ */ createIcon("ExportConnectionsIcon", [path("M7 4H5a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h2M12 4h2a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 8h5M12 18h10M18 14l4 4-4 4")]);
-export const TestConnectionIcon = /* @__PURE__ */ createIcon("TestConnectionIcon", [path("M8 4H6a3 3 0 0 0-3 3v4a3 3 0 0 0 3 3h2M16 4h2a3 3 0 0 1 3 3v3M8 9h8m-5 9 3 3 7-7")]);
-export const ProbeConnectionIcon = /* @__PURE__ */ createIcon("ProbeConnectionIcon", [path("M6 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2M18 4h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2M5 12h3l2-5 4 10 2-5h3")]);
-export const DisconnectIcon = /* @__PURE__ */ createIcon("DisconnectIcon", [path("M7 4H5a3 3 0 0 0-3 3v4a3 3 0 0 0 3 3h2M17 10h2a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3h-2M7 7v4M17 13v4M14 3 10 21")]);
-export const EditConnectionIcon = /* @__PURE__ */ createIcon("EditConnectionIcon", [path("M8 4H6a3 3 0 0 0-3 3v4a3 3 0 0 0 3 3h2M16 4h2a3 3 0 0 1 3 3M8 9h6m4 3 3 3-7 7h-3v-3Z")]);
+export const TestConnectionIcon = /* @__PURE__ */ createIcon("TestConnectionIcon", [
+  path("M13 2.5 4.5 13.5H12l-1 8 8.5-11H12l1-8Z")
+]);
+export const ProbeConnectionIcon = /* @__PURE__ */ createIcon("ProbeConnectionIcon", [
+  path("M2.5 12h4l2.3-6.5 4.2 13 2.5-6.5h6")
+]);
+export const DisconnectIcon = /* @__PURE__ */ createIcon("DisconnectIcon", [
+  path("M10.6 7.4l2-2a4.3 4.3 0 0 1 6 6l-2 2M13.4 16.6l-2 2a4.3 4.3 0 0 1-6-6l2-2"),
+  path("M4 4l16 16")
+]);
+export const EditConnectionIcon = /* @__PURE__ */ createIcon("EditConnectionIcon", [
+  path("m14 6.5 4 4", SECONDARY),
+  path("M16.5 4a2.12 2.12 0 0 1 3 3L8 18.5l-4 1 1-4Z")
+]);
 export const AddSnippetIcon = /* @__PURE__ */ createIcon("AddSnippetIcon", [path("m7 4-4 4 4 4M13 4l4 4-4 4M3 19h6M17 13v8M13 17h8")]);
-export const ManageConnectionsIcon = /* @__PURE__ */ createIcon("ManageConnectionsIcon", [rect(3, 3, 7, 7, 1), rect(3, 14, 7, 7, 1), path("M10 6h8M10 17h8M18 3v17M15 6h6M15 17h6")]);
-export const ExpandPlanIcon = /* @__PURE__ */ createIcon("ExpandPlanIcon", [path("M4 3v17h5M4 8h5M12 6h9M12 18h9M16 10v4M13 11l3 3 3-3")]);
-export const CollapsePlanIcon = /* @__PURE__ */ createIcon("CollapsePlanIcon", [path("M4 3v17h5M4 8h5M12 6h9M12 18h9M16 10v4M13 13l3-3 3 3")]);
+export const ManageConnectionsIcon = /* @__PURE__ */ createIcon("ManageConnectionsIcon", [
+  path("M12 5v14M5 12h14")
+]);
+export const ExpandPlanIcon = /* @__PURE__ */ createIcon("ExpandPlanIcon", [
+  path("M7 9 12 4l5 5M7 15l5 5 5-5")
+]);
+export const CollapsePlanIcon = /* @__PURE__ */ createIcon("CollapsePlanIcon", [
+  path("M7 5l5 5 5-5M7 19l5-5 5 5")
+]);
 export const PlanTextIcon = /* @__PURE__ */ createIcon("PlanTextIcon", [...document, path("M8 12h8M8 16h8")]);
 export const PlanTreeIcon = /* @__PURE__ */ createIcon("PlanTreeIcon", [rect(3, 2, 8, 5, 1), rect(13, 10, 8, 5, 1), rect(13, 18, 8, 4, 1), path("M6 7v13h7M6 12h7")]);
 export const ShowPasswordIcon = /* @__PURE__ */ createIcon("ShowPasswordIcon", [path("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"), circle(12, 12, 3)]);
@@ -99,3 +187,9 @@ export const FolderIcon = /* @__PURE__ */ createIcon("FolderIcon", [path("M3 5h6
 export const FileIcon = /* @__PURE__ */ createIcon("FileIcon", [...document, path("M8 12h8M8 16h8")]);
 
 export const FolderOpenIcon = /* @__PURE__ */ createIcon("FolderOpenIcon", [path("M3 18V5h6l2 2h10v4M3 20l4-9h15l-4 9Z")]);
+export const SearchIcon = /* @__PURE__ */ createIcon("SearchIcon", [circle(11, 11, 7), path("m20 20-4.2-4.2")]);
+export const HelpCircleIcon = /* @__PURE__ */ createIcon("HelpCircleIcon", [circle(12, 12, 9), path("M9.5 9.2a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.6"), path("M12 17.2h.01")]);
+export const ViewNodeIcon = /* @__PURE__ */ createIcon("ViewNodeIcon", [rect(3, 5, 18, 14), path("M3 10h18M8 14h8")]);
+export const ColumnNodeIcon = /* @__PURE__ */ createIcon("ColumnNodeIcon", [rect(4, 4, 16, 16), path("M10 4v16M14 9h3M14 14h3")]);
+export const UploadCloudIcon = /* @__PURE__ */ createIcon("UploadCloudIcon", [path("M12 16V7m-4 4 4-4 4 4"), path("M20 16.5a4 4 0 0 0-1.2-7.8A6 6 0 0 0 7 7.5a4.5 4.5 0 0 0-.5 9")]);
+export const EmptyResultIcon = /* @__PURE__ */ createIcon("EmptyResultIcon", [...table, path("M13 13h5M13 17h3")]);

@@ -264,7 +264,7 @@
       <SqlExecutionTimer v-if="resultLoadingAnimation !== 'sql-timeline'" :started-at="executionStartedAt" />
     </div>
     <el-empty v-else class="result-empty" description="执行查询后在这里查看结果">
-      <template #image><el-icon><DataAnalysis /></el-icon></template>
+      <template #image><el-icon><EmptyResultIcon /></el-icon></template>
     </el-empty>
     <span v-if="announceTimelineSuccess" class="sql-timeline-success-announcement" role="status" aria-live="polite">
       Success: result set received
@@ -304,7 +304,7 @@
                             :column-index="largeValueEditor.columnIndex"
                             :column-name="activeResult.columns[largeValueEditor.columnIndex]"
                             @save="saveLargeValueDraft" />
-    <el-dialog :close-icon="CloseIcon" v-model="changesDialogVisible" title="结果变更清单" width="760px" append-to-body>
+    <el-dialog :close-icon="CloseIcon" v-model="changesDialogVisible" title="结果变更清单" width="min(760px, calc(100vw - 32px))" append-to-body>
       <div class="result-change-summary">
         <span>目标表：{{ activeResult?.mutationTarget?.qualifiedName || "—" }}</span>
         <span>锁策略：{{ activeResult?.mutationTarget?.lockMode || "WAIT" }}</span>
@@ -326,14 +326,13 @@
 <script setup lang="ts">
 import {
   AddRowIcon, ApplyChangesIcon, ChangeListIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon,
-  ChevronRightIcon, ClearIcon, CloseIcon, CompareRecordsIcon, CopyIcon, EditResultIcon, ExportDataIcon,
+  ChevronRightIcon, ClearIcon, CloseIcon, CompareRecordsIcon, CopyIcon, EditResultIcon, EmptyResultIcon, ExportDataIcon,
   JumpColumnIcon, RemoveRowIcon, RestoreColumnsIcon, ResultTableIcon, SingleRecordIcon, UndoDraftIcon
 } from "../icons";
 import { computed, h, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import ExecutionPlanView from "./ExecutionPlanView.vue";
 import ExecutionPlanToolbar from "./ExecutionPlanToolbar.vue";
 import { ElMessage } from "element-plus";
-import { DataAnalysis } from "@element-plus/icons-vue";
 import type { TabsInstance, TabsPaneContext } from "element-plus";
 import type { QueryColumn, QueryExecutionState, QueryResult, ResultExportFormat, ResultExportRequest,
   ExecutionTimelineStage, SelectedResultColumn } from "../types";
@@ -3034,15 +3033,15 @@ onBeforeUnmount(() => {
   background: var(--db-panel-soft);
 }
 .result-tabs { min-width: 100px; max-width: 38%; }
-.result-meta { display: inline-flex; align-items: center; gap: 7px; color: var(--db-muted); font-size: 11px; white-space: nowrap; }
+.result-meta { display: inline-flex; align-items: center; gap: 7px; color: var(--db-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .result-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
 .result-actions .el-select { width: 210px; }
 .result-actions :deep(.el-button) { width: 28px; min-height: 28px; padding: 0; }
-.result-actions :deep(.result-edit-mode) { width: auto; padding: 0 8px; font-size: 11px; }
+.result-actions :deep(.result-edit-mode) { width: auto; padding: 0 9px; font-size: 11px; }
 .result-actions :deep(.el-dropdown) { display: inline-flex; }
 .record-compare-control { display: inline-flex; align-items: center; gap: 0; }
-.result-actions :deep(.record-compare-button) { border-radius: 6px 0 0 6px; }
-.result-actions :deep(.record-compare-options) { width: 18px; border-radius: 0 6px 6px 0; }
+.result-actions :deep(.record-compare-button) { border-radius: 8px 0 0 8px; }
+.result-actions :deep(.record-compare-options) { width: 22px; border-radius: 0 8px 8px 0; }
 .result-actions :deep(.record-compare-options .el-icon) { margin: 0; font-size: 10px; }
 :global(.record-compare-menu .el-dropdown-menu__item .el-icon) { width: 14px; margin-right: 6px; }
 .result-action-divider { width: 1px; height: 18px; margin: 0 4px; background: var(--db-border-soft); }
@@ -3153,7 +3152,7 @@ onBeforeUnmount(() => {
 .result-column-title { font-size: var(--db-result-font-size); font-weight: var(--db-result-header-font-weight); font-style: var(--db-result-header-font-style); }
 .result-column-remarks { color: var(--db-muted); font-size: 10px; font-weight: 400; }
 .column-selection-count {
-  flex: none; padding: 1px 5px; border-radius: 8px; background: var(--db-accent); color: #fff; font-size: 9px;
+  flex: none; padding: 1px 5px; border-radius: 8px; background: var(--db-accent-fill); color: #fff; font-size: 10.5px; font-variant-numeric: tabular-nums;
 }
 .column-resize-handle {
   position: absolute; z-index: 3; top: 3px; right: -3px; bottom: 3px; width: 7px; cursor: col-resize;

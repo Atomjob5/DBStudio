@@ -60,24 +60,24 @@ function options(kind: Kind): EChartsCoreOption {
   main.markLine = { data: [] };
   const gc = props.metrics.lastGc;
   if (!cpu && gc && props.history.length && gc.requestedAt >= props.history[0].time) main.markLine = {
-    symbol: "none", silent: true, animation: false, label: { formatter: "GC 请求", fontSize: 9, color: c.text },
+    symbol: "none", silent: true, animation: false, label: { formatter: "GC 请求", fontSize: 10.5, color: c.text },
     lineStyle: { color: c.secondary, type: "dashed" }, data: [{ xAxis: gc.requestedAt }]
   };
   series.push(main);
   if (!cpu) series.push(line("已提交", "committed", true));
   const end = props.metrics.sampledAt;
-  // Rich time labels use SVG's font shorthand. `9px inherit` is invalid CSS;
+  // Rich time labels use SVG's font shorthand. `10.5px inherit` is invalid CSS;
   // resolve the inherited family so the browser does not fall back to 16px.
   return { animation: false, textStyle: { color: c.text, fontFamily: c.fontFamily },
     tooltip: { trigger: "axis", confine: true, transitionDuration: 0, valueFormatter: (v: unknown) =>
       v == null ? "—" : cpu ? `${Number(v).toFixed(1)}%` : `${Number(v).toFixed(1)} MiB` },
     grid: { left: cpu || heapPercent.value != null ? "37%" : "13%", right: 8, top: 12, bottom: 20 },
     xAxis: { type: "time", min: end - 300_000, max: end, splitNumber: 2,
-      axisLabel: { fontSize: 9, fontWeight: 400, lineHeight: 12, margin: 5, hideOverlap: true, color: c.text, formatter: timeLabel,
-        rich: { primary: { fontSize: 9, fontWeight: 400, lineHeight: 12 } } },
+      axisLabel: { fontSize: 10.5, fontWeight: 400, lineHeight: 14, margin: 5, hideOverlap: true, color: c.text, formatter: timeLabel,
+        rich: { primary: { fontSize: 10.5, fontWeight: 400, lineHeight: 14 } } },
       axisLine: { lineStyle: { color: c.grid } }, axisTick: { show: false } },
     yAxis: { type: "value", min: 0, max: cpu ? 100 : props.metrics.heap.max ? props.metrics.heap.max / 1024 ** 2 : null,
-      splitNumber: 2, axisLabel: { fontSize: 9, fontWeight: 400, lineHeight: 12, color: c.text, formatter: cpu ? "{value}%" : "{value}" },
+      splitNumber: 2, axisLabel: { fontSize: 10.5, fontWeight: 400, lineHeight: 14, color: c.text, formatter: cpu ? "{value}%" : "{value}" },
       splitLine: { lineStyle: { color: c.grid, opacity: .45 } } }, series };
 }
 function update(): void { for (const kind of kinds) charts[kind]?.setOption(options(kind), { replaceMerge: ['series'] }); }
@@ -100,7 +100,7 @@ watch(() => props.metrics, update, { flush: "post" });
 .jvm-chart-card { border: 1px solid var(--task-card-border, var(--db-border-soft)); border-radius: var(--task-card-radius, 10px); min-width: 0; padding: 8px 10px 5px; background: var(--task-card-bg, var(--db-surface)); }
 .jvm-chart-card header { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; color: var(--db-text); font-size: 12px; }
 .jvm-chart-card header strong { font-weight: 650; }
-.jvm-chart-card header span, .jvm-chart-caption { font-size: 10px; color: var(--db-muted); }
+.jvm-chart-card header span, .jvm-chart-caption { font-size: 10.5px; color: var(--db-muted); font-variant-numeric: tabular-nums; }
 .jvm-chart { height: 94px; width: 100%; }
 .jvm-chart-caption { text-align: center; min-height: 15px; line-height: 15px; margin-top: 2px; }
 @media (max-width: 600px) { .jvm-chart-cards { grid-template-columns: 1fr; } }
