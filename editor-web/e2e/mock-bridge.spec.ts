@@ -1,8 +1,10 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { gridClipboardHtml } from "../src/resultPaste";
-import { CURRENT_APP_VERSION, VERSION_LAST_SEEN_KEY } from "../src/versionNotice";
 
+const CURRENT_APP_VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+const VERSION_LAST_SEEN_KEY = "dbstudio.release-notes.last-seen-version";
 const completionRequestCounts = new WeakMap<Page, number>();
 
 async function installCompletionSnapshotRoute(page: Page): Promise<void> {
@@ -3371,7 +3373,7 @@ test("help center covers every topic and preserves the active query", async ({ p
   await page.setViewportSize({ width: 450, height: 680 });
   await expect(dialog.locator("li.matched")).toHaveCount(0);
   const titles = await picker.locator("option").allTextContents();
-  expect(titles).toHaveLength(61);
+  expect(titles).toHaveLength(62);
   expect(new Set(titles).size).toBe(titles.length);
   for (const title of titles) {
     await picker.selectOption({ label: title });

@@ -47,6 +47,12 @@ describe("version upgrade notice", () => {
     markVersionSeen("1.5.0");
     expect(window.localStorage.getItem(VERSION_LAST_SEEN_KEY)).toBe("1.5.0");
     expect(resolveUpgradeNotice("1.5.0")).toBeUndefined();
+
+    expect(resolveUpgradeNotice("1.5.1")).toEqual({
+      version: "1.5.1",
+      previousVersion: "1.5.0",
+      helpVersion: "v1.5"
+    });
   });
 
   it("migrates legacy per-version release notes markers cleanly", () => {
