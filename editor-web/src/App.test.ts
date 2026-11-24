@@ -13,7 +13,7 @@ import { useQueryStore } from "./stores/query";
 import { useResultEditStore } from "./stores/resultEdits";
 import { useFileStore } from "./stores/files";
 import { useSettingsStore } from "./stores/settings";
-import { CURRENT_RELEASE, RELEASE_NOTES_LAST_SEEN_VERSION_KEY, RELEASE_NOTES_RELEASES, releaseNotesStorageKey, type ReleaseNotesRelease } from "./releaseNotes";
+import { CURRENT_APP_VERSION, VERSION_LAST_SEEN_KEY } from "./versionNotice";
 import { cloneColorSchemes, DEFAULT_COLOR_SCHEMES, serializeColorSchemeSettings } from "./appearance";
 import type {
   CompletionCacheSummary,
@@ -117,7 +117,7 @@ describe("App result loading status toolbar", () => {
     setActivePinia(createPinia());
     Object.defineProperty(window, "localStorage", { configurable: true, value: window.sessionStorage });
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: window.sessionStorage });
-    window.localStorage.setItem(releaseNotesStorageKey(CURRENT_RELEASE.version), "1");
+    window.localStorage.clear();
     rpcRequest.mockReset();
     captureSqlTransformTarget.mockReset();
     applySqlTransform.mockReset().mockReturnValue("applied");
@@ -171,8 +171,7 @@ describe("App result loading status toolbar", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    RELEASE_NOTES_RELEASES.forEach((release) => window.localStorage.removeItem(releaseNotesStorageKey(release.version)));
-    window.localStorage.removeItem(RELEASE_NOTES_LAST_SEEN_VERSION_KEY);
+    window.localStorage.clear();
     restoreLocalStorage();
   });
 
@@ -212,73 +211,59 @@ describe("App result loading status toolbar", () => {
     expect(wrapper.find(".result-data-toolbar").exists()).toBe(false);
   });
 
-  it("shows the release notes once after entering a workspace and remembers dismissal", async () => {
-    window.localStorage.removeItem(releaseNotesStorageKey(CURRENT_RELEASE.version));
+  it("silently records the current version on a fresh installation without showing any upgrade prompt", async () => {
+    expect(window.localStorage.getItem(VERSION_LAST_SEEN_KEY)).toBe(CURRENT_APP_VERSION);
+    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(false);
+    expect(wrapper.get('button[aria-label="更多操作"]').classes()).not.toContain("has-upgrade-dot");
+  });
+
+  it("shows a non-blocking upgrade notice on version upgrade and opens Help Center filtered to that version", async () => {
+    window.localStorage.setItem(VERSION_LAST_SEEN_KEY, "1.1.1");
     const vm = wrapper.vm as unknown as {
       openWorkspace: (workspace: unknown) => Promise<void>;
-      releaseNotesVisible: boolean;
-      dismissReleaseNotes: () => void;
+      helpVisible: boolean;
+      helpInitialVersion: string;
     };
     await vm.openWorkspace({ id: "workspace-1", name: "测试空间", createdAt: "2026-01-01", updatedAt: "2026-01-01",
       state: "available", recoveryState: "none", unsavedEditorCount: 0, transactionCount: 0 });
     await flushPromises();
     await nextTick();
 
-    expect(vm.releaseNotesVisible).toBe(true);
-    vm.dismissReleaseNotes();
-    expect(window.localStorage.getItem(releaseNotesStorageKey(CURRENT_RELEASE.version))).toBe("1");
-    expect(vm.releaseNotesVisible).toBe(false);
+    const banner = wrapper.get(".upgrade-notice-banner");
+    expect(banner.text()).toContain(`已更新至 v${CURRENT_APP_VERSION}`);
+    expect(wrapper.get('button[aria-label="更多操作"]').classes()).toContain("has-upgrade-dot");
+
+    await banner.get(".upgrade-notice-banner__action").trigger("click");
+    await flushPromises();
+    await nextTick();
+
+    expect(vm.helpVisible).toBe(true);
+    expect(vm.helpInitialVersion).toBe("v1.5");
+    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(false);
+    expect(wrapper.get('button[aria-label="更多操作"]').classes()).not.toContain("has-upgrade-dot");
+    expect(window.localStorage.getItem(VERSION_LAST_SEEN_KEY)).toBe(CURRENT_APP_VERSION);
 
     await vm.openWorkspace({ id: "workspace-1", name: "测试空间", createdAt: "2026-01-01", updatedAt: "2026-01-01",
       state: "available", recoveryState: "none", unsavedEditorCount: 0, transactionCount: 0 });
     await flushPromises();
     await nextTick();
-    expect(vm.releaseNotesVisible).toBe(false);
+    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(false);
   });
 
-  it("merges every unread release into one batch and marks the batch together", async () => {
-    const additionalReleases: ReleaseNotesRelease[] = [
-      {
-        ...CURRENT_RELEASE,
-        version: "1.6.0",
-        publishedAt: "2026 年 10 月",
-        summary: "补充执行和对象浏览体验。",
-        items: CURRENT_RELEASE.items.slice(0, 2).map((item) => ({ ...item, id: `1.6.0-${item.id}` }))
-      },
-      {
-        ...CURRENT_RELEASE,
-        version: "1.7.0",
-        publishedAt: "2026 年 11 月",
-        summary: "让编辑和结果反馈更可靠。",
-        items: CURRENT_RELEASE.items.slice(2, 4).map((item) => ({ ...item, id: `1.7.0-${item.id}` }))
-      }
-    ];
-    const originalLength = RELEASE_NOTES_RELEASES.length;
-    RELEASE_NOTES_RELEASES.push(...additionalReleases);
-    try {
-      const vm = wrapper.vm as unknown as {
-        openWorkspace: (workspace: unknown) => Promise<void>;
-        releaseNotesVisible: boolean;
-        pendingReleaseNotes: ReleaseNotesRelease[];
-        dismissReleaseNotes: () => void;
-      };
-      await vm.openWorkspace({ id: "workspace-1", name: "测试空间", createdAt: "2026-01-01", updatedAt: "2026-01-01",
-        state: "available", recoveryState: "none", unsavedEditorCount: 0, transactionCount: 0 });
-      await flushPromises();
-      await nextTick();
+  it("dismisses the non-blocking upgrade notice and remembers dismissal across workspace re-entry", async () => {
+    window.localStorage.setItem(VERSION_LAST_SEEN_KEY, "1.1.0");
+    const vm = wrapper.vm as unknown as { openWorkspace: (workspace: unknown) => Promise<void> };
+    await vm.openWorkspace({ id: "workspace-1", name: "测试空间", createdAt: "2026-01-01", updatedAt: "2026-01-01",
+      state: "available", recoveryState: "none", unsavedEditorCount: 0, transactionCount: 0 });
+    await flushPromises();
+    await nextTick();
 
-      expect(vm.releaseNotesVisible).toBe(true);
-      expect(vm.pendingReleaseNotes.map((release) => release.version)).toEqual(["1.6.0", "1.7.0"]);
-      vm.dismissReleaseNotes();
-      expect(window.localStorage.getItem(releaseNotesStorageKey("1.6.0"))).toBe("1");
-      expect(window.localStorage.getItem(releaseNotesStorageKey("1.7.0"))).toBe("1");
-      expect(window.localStorage.getItem(RELEASE_NOTES_LAST_SEEN_VERSION_KEY)).toBe("1.7.0");
-      expect(vm.releaseNotesVisible).toBe(false);
-    } finally {
-      additionalReleases.forEach((release) => window.localStorage.removeItem(releaseNotesStorageKey(release.version)));
-      window.localStorage.removeItem(RELEASE_NOTES_LAST_SEEN_VERSION_KEY);
-      RELEASE_NOTES_RELEASES.length = originalLength;
-    }
+    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(true);
+    await wrapper.get('button[aria-label="关闭更新提示"]').trigger("click");
+    await nextTick();
+
+    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(false);
+    expect(window.localStorage.getItem(VERSION_LAST_SEEN_KEY)).toBe(CURRENT_APP_VERSION);
   });
 
   it("restores each editor's selected result and falls back when that result closes", async () => {

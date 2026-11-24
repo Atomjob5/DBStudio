@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { CURRENT_RELEASE, releaseNotesStorageKey } from "../src/releaseNotes";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 
@@ -12,7 +11,6 @@ test("measures connection spectrum idle CPU and sustained playback", async ({ pa
   page.on("pageerror", (error) => console.log("PAGE ERROR", error.message));
   page.on("console", (entry) => { if (entry.type() === "error") console.log("CONSOLE ERROR", entry.text()); });
   page.setDefaultTimeout(15_000);
-  await page.addInitScript((key) => localStorage.setItem(key, "1"), releaseNotesStorageKey(CURRENT_RELEASE.version));
   console.log("Opening performance workspace");
   await page.goto(`${process.env.SPECTRUM_PERF_ORIGIN ?? "http://127.0.0.1:4173"}/?mock=1`);
   await page.getByRole("button", { name: "创建第一个工作空间" }).click();

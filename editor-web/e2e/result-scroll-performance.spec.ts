@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { CURRENT_RELEASE, releaseNotesStorageKey } from "../src/releaseNotes";
 
 // Opt-in benchmark: simulates a low-end CPU while dragging/wheeling a large result grid.
 test.use({ viewport: { width: 1440, height: 900 }, trace: "off" });
@@ -38,7 +37,6 @@ test("measures result grid scroll smoothness under CPU throttling", async ({ pag
   test.skip(!process.env.RESULT_SCROLL_PERF_OUTPUT, "Set RESULT_SCROLL_PERF_OUTPUT to collect a report");
   test.setTimeout(180_000);
   const throttle = Number(process.env.RESULT_SCROLL_CPU_THROTTLE ?? 6);
-  await page.addInitScript((key) => localStorage.setItem(key, "1"), releaseNotesStorageKey(CURRENT_RELEASE.version));
   await page.goto("/?mock=1");
   const picker = page.getByRole("main", { name: "选择工作空间" });
   const selector = page.locator(".connection-pill input");

@@ -1,8 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CURRENT_RELEASE, releaseNotesStorageKey } from "../src/releaseNotes";
 
 async function openWorkspace(page: Page): Promise<void> {
-  await page.addInitScript((key) => localStorage.setItem(key, "1"), releaseNotesStorageKey(CURRENT_RELEASE.version));
   await page.goto("/?mock=1");
   await page.getByRole("button", { name: "创建第一个工作空间" }).click();
   await page.getByPlaceholder("例如：订单系统开发").fill("回归测试");

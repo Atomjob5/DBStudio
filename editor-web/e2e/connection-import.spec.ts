@@ -1,8 +1,6 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
-import { CURRENT_RELEASE, releaseNotesStorageKey } from "../src/releaseNotes";
 
 async function setup(page: Page, count = 205, blocked = false) {
-  await page.addInitScript((key) => localStorage.setItem(key, "1"), releaseNotesStorageKey(CURRENT_RELEASE.version));
   await page.goto("/?mock=1");
   const picker = page.getByRole("main", { name: "选择工作空间" });
   await expect(picker.or(page.locator(".connection-pill input"))).toBeVisible();

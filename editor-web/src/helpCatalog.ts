@@ -209,3 +209,13 @@ export const helpCatalog = [
       "在设置的「性能」区域启用自动内存回收，并指定行数阈值。", "达到阈值的结果释放后，后端会等待空闲再请求回收，可在任务管理器查看等待状态。"),
   ] },
 ];
+
+export const availableHelpVersions = helpVersions.filter(version => helpCatalog.some(section =>
+  section.topics.some(topic => topic.steps.some(step => step.version === version))));
+
+export function resolveHelpVersion(version: string): string {
+  const normalized = version.replace(/^v/i, "").trim();
+  if (!normalized) return "";
+  const seriesVersion = `v${normalized.split(".").slice(0, 2).join(".")}`;
+  return availableHelpVersions.includes(seriesVersion) ? seriesVersion : "";
+}

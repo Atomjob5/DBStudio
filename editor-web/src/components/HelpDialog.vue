@@ -1,6 +1,6 @@
 <template>
   <el-dialog v-model="visible" title="帮助中心" class="db-help-dialog" modal-class="db-help-backdrop"
-             :show-close="false" @opened="focusHeading" align-center append-to-body destroy-on-close @open="reset"
+             :show-close="false" @opened="focusHeading" align-center append-to-body destroy-on-close
              @closed="$emit('closed')">
     <template #header="{ titleId, titleClass, close }">
       <div class="help-heading">
@@ -47,17 +47,17 @@
   </el-dialog>
 </template>
 <script setup lang="ts">
-import { computed, ref, shallowRef } from "vue";
-import { helpCatalog, helpVersions, type HelpTopic } from "../helpCatalog";
+import { computed, ref, shallowRef, watch } from "vue";
+import { availableHelpVersions, helpCatalog, type HelpTopic } from "../helpCatalog";
 import { CloseIcon } from "../icons";
 import HelpIllustration from "./HelpIllustration.vue";
+const props = withDefaults(defineProps<{ initialVersion?: string }>(), { initialVersion: "" });
 const visible = defineModel<boolean>({ required: true });
 defineEmits<{ closed: [] }>();
 const group = shallowRef(helpCatalog[0]);
 const article = shallowRef<HelpTopic>(helpCatalog[0].topics[0]);
 const filter = ref("");
-const versions = helpVersions.filter(version => helpCatalog.some(section =>
-  section.topics.some(topic => topic.steps.some(step => step.version === version))));
+const versions = availableHelpVersions;
 const sections = computed(() => !filter.value ? helpCatalog : helpCatalog.map(section => ({
   title: section.title,
   topics: section.topics.filter(topic => topic.version === filter.value || topic.steps.some(step => step.version === filter.value)),
@@ -80,7 +80,14 @@ function focusHeading() {
     heading.value?.focus({ preventScroll: true });
   }
 }
-function reset() { filter.value = ""; choose(helpCatalog[0], helpCatalog[0].topics[0]); }
+function reset() {
+  filter.value = props.initialVersion && versions.includes(props.initialVersion) ? props.initialVersion : "";
+  const first = sections.value[0] ?? helpCatalog[0];
+  choose(first, first.topics[0]);
+}
+watch([visible, () => props.initialVersion], ([open]) => {
+  if (open) reset();
+}, { immediate: true });
 function pick(event: Event) {
   const title = (event.target as HTMLSelectElement).value;
   for (const section of sections.value) {

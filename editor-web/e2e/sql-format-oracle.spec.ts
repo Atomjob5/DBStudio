@@ -1,5 +1,4 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { CURRENT_RELEASE, releaseNotesStorageKey } from "../src/releaseNotes";
 
 test.use({ trace: "off" });
 
@@ -20,7 +19,6 @@ test("Oracle formatter preserves comments and fragments in the full document and
   test.skip(!origin || !system || !environment || !profile, "需要隔离的真实 Oracle 后端和连接配置");
   test.setTimeout(60_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: origin! });
-  await page.addInitScript((key) => localStorage.setItem(key, "1"), releaseNotesStorageKey(CURRENT_RELEASE.version));
   await page.goto(origin!);
   await page.getByRole("button", { name: "新建空间", exact: true }).click();
   await page.getByPlaceholder("例如：订单系统开发").fill(`SQL 格式化回归 ${Date.now()}`);

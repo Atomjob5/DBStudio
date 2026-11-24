@@ -117,8 +117,9 @@
 
       <span class="toolbar-spacer" />
       <el-dropdown @command="dataCommand">
-        <IconTooltip content="更多操作" placement="bottom">
-          <el-button ref="moreButton" text circle :icon="MoreIcon" aria-label="更多操作" />
+        <IconTooltip :content="upgradeNotice ? `更多操作 · 已更新至 v${upgradeNotice.version}` : '更多操作'" placement="bottom">
+          <el-button ref="moreButton" text circle :icon="MoreIcon" aria-label="更多操作"
+                     :class="{ 'has-upgrade-dot': Boolean(upgradeNotice) }" />
         </IconTooltip>
         <template #dropdown>
           <el-dropdown-menu>
@@ -126,6 +127,10 @@
             <el-dropdown-item command="history" :icon="QueryHistoryIcon"><span>查询历史</span><kbd v-if="settings.shortcuts['history.open']">{{ displayShortcut(settings.shortcuts["history.open"]) }}</kbd></el-dropdown-item>
             <el-dropdown-item command="tasks" :icon="TaskManagerIcon"><span>任务管理器</span></el-dropdown-item>
             <el-dropdown-item divided command="settings" :icon="SettingsIcon"><span>设置</span><kbd v-if="settings.shortcuts['settings.open']">{{ displayShortcut(settings.shortcuts["settings.open"]) }}</kbd></el-dropdown-item>
+            <el-dropdown-item v-if="upgradeNotice" command="whats-new" :icon="HelpIcon" class="whats-new-menu-item">
+              <span>v{{ upgradeNotice.version }} 新增功能</span>
+              <span class="whats-new-pill">新</span>
+            </el-dropdown-item>
             <el-dropdown-item command="help" :icon="HelpIcon"><span>帮助</span></el-dropdown-item>
             <el-dropdown-item divided command="exit" :icon="ExitAppIcon"><span>退出 DBStudio</span><kbd v-if="settings.shortcuts['app.exit']">{{ displayShortcut(settings.shortcuts["app.exit"]) }}</kbd></el-dropdown-item>
           </el-dropdown-menu>
@@ -353,8 +358,20 @@
                           :initial-selected-keys="completionSchemaInitialKeys" :refresh="completionSchemaRefresh"
                           @confirm="completeSchemaSelection" @cancel="cancelSchemaSelection" />
   <CsvImportDialog v-model="csvDialog" :editor-id="editors.active?.id" />
-  <HelpDialog v-if="helpMounted" v-model="helpVisible" @closed="moreButton?.$el.focus()" />
-  <ReleaseNotesDialog v-model="releaseNotesVisible" :releases="pendingReleaseNotes" @dismiss="dismissReleaseNotes" />
+  <HelpDialog v-if="helpMounted" v-model="helpVisible" :initial-version="helpInitialVersion"
+              @closed="handleHelpDialogClosed" />
+  <Transition name="floating-window">
+    <aside v-if="workspaceOpened && upgradeNotice" class="upgrade-notice-banner glass-surface"
+           role="status" aria-live="polite" aria-label="版本更新提示">
+      <span class="upgrade-notice-banner__dot" aria-hidden="true" />
+      <span class="upgrade-notice-banner__text">已更新至 v{{ upgradeNotice.version }}</span>
+      <el-button link type="primary" size="small" class="upgrade-notice-banner__action" @click="openUpgradeHelp">
+        查看新增功能
+      </el-button>
+      <el-button text circle size="small" :icon="CloseIcon" class="upgrade-notice-banner__close"
+                 aria-label="关闭更新提示" @click="dismissUpgradeNotice" />
+    </aside>
+  </Transition>
   <FileEditorDialogs ref="fileEditorDialogs" :roots="fileStore.roots" />
 </template>
 
@@ -388,7 +405,6 @@ import JdbcTaskManagerDrawer from "./components/JdbcTaskManagerDrawer.vue";
 import MonacoEditor from "./components/MonacoEditor.vue";
 import ObjectExplorer from "./components/ObjectExplorer.vue";
 import ResultPanel from "./components/ResultPanel.vue";
-import ReleaseNotesDialog from "./components/ReleaseNotesDialog.vue";
 import SettingsDrawer from "./components/SettingsDrawer.vue";
 import ShortcutSettingsDrawer from "./components/ShortcutSettingsDrawer.vue";
 import SqlSnippetSettingsDrawer from "./components/SqlSnippetSettingsDrawer.vue";
@@ -415,7 +431,7 @@ import { serializeSqlCompletionSnippets } from "./completion/snippets";
 import { createExecutionNotificationScheduler } from "./executionNotifications";
 import { QueryEventBatcher } from "./resultEventBatcher";
 import { normalizeExecutionWarningMinutes, serializeExecutionWarningMinutes } from "./executionWarningSettings";
-import { getPendingReleaseNotes, markReleaseNotesBatchSeen, RELEASE_NOTES_RELEASES, type ReleaseNotesRelease } from "./releaseNotes";
+import { markVersionSeen, resolveUpgradeNotice, type UpgradeNotice } from "./versionNotice";
 import {
   DEFAULT_SHORTCUT_BINDINGS,
   actionForShortcut,
@@ -446,6 +462,7 @@ const appearanceDrawer = ref(false); const appearanceSaving = ref(false);
 const HelpDialog = defineAsyncComponent(() => import("./components/HelpDialog.vue"));
 const helpMounted = ref(false);
 const helpVisible = ref(false);
+const helpInitialVersion = ref("");
 const moreButton = ref<{ $el: HTMLButtonElement }>();
 const shortcutDrawer = ref(false); const shortcutSaving = ref(false); const csvDialog = ref(false);
 const completionSnippetDrawer = ref(false); const completionSnippetSaving = ref(false);
@@ -494,9 +511,8 @@ const workspaceOpened = ref(false);
 const workspaceCatalog = ref<WorkspaceSummary[]>([]);
 const workspaceLoading = ref(false);
 const currentWorkspace = ref<WorkspaceSummary>();
-const releaseNotesVisible = ref(false);
-const pendingReleaseNotes = ref<ReleaseNotesRelease[]>([]);
-const releaseNotesDismissedInSession = new Set<string>();
+const upgradeNotice = ref<UpgradeNotice>();
+const upgradeDismissedInSession = new Set<string>();
 const completionSchemaDialog = ref(false);
 const completionSchemaNamespaces = ref<CompletionNamespaceDescriptor[]>([]);
 const completionSchemaInitialKeys = ref<string[]>([]);
@@ -1648,25 +1664,38 @@ async function refreshWorkspaces(): Promise<void> {
   finally { workspaceLoading.value = false; }
 }
 
-function showReleaseNotesIfNeeded(): void {
-  const pending = getPendingReleaseNotes(RELEASE_NOTES_RELEASES)
-    .filter((release) => !releaseNotesDismissedInSession.has(release.version));
-  pendingReleaseNotes.value = pending;
-  if (!pending.length) {
-    releaseNotesVisible.value = false;
+function showUpgradeNoticeIfNeeded(): void {
+  const notice = resolveUpgradeNotice();
+  if (!notice || upgradeDismissedInSession.has(notice.version)) {
+    upgradeNotice.value = undefined;
     return;
   }
-  void nextTick().then(() => {
-    if (workspaceOpened.value && pendingReleaseNotes.value.length > 0) releaseNotesVisible.value = true;
-  });
+  upgradeNotice.value = notice;
 }
 
-function dismissReleaseNotes(): void {
-  const pending = pendingReleaseNotes.value;
-  pending.forEach((release) => releaseNotesDismissedInSession.add(release.version));
-  markReleaseNotesBatchSeen(pending);
-  pendingReleaseNotes.value = [];
-  releaseNotesVisible.value = false;
+function dismissUpgradeNotice(): void {
+  const notice = upgradeNotice.value;
+  if (!notice) return;
+  upgradeDismissedInSession.add(notice.version);
+  markVersionSeen(notice.version);
+  upgradeNotice.value = undefined;
+}
+
+function openHelp(initialVersion = ""): void {
+  helpInitialVersion.value = initialVersion;
+  helpMounted.value = true;
+  helpVisible.value = true;
+}
+
+function openUpgradeHelp(): void {
+  const targetVersion = upgradeNotice.value?.helpVersion ?? "";
+  dismissUpgradeNotice();
+  openHelp(targetVersion);
+}
+
+function handleHelpDialogClosed(): void {
+  helpInitialVersion.value = "";
+  moreButton.value?.$el.focus();
 }
 
 async function createWorkspace(name: string): Promise<void> {
@@ -1708,7 +1737,7 @@ async function openWorkspace(workspace: WorkspaceSummary): Promise<void> {
     if (opened.transactionRolledBack || opened.processRestarted && (opened.recovery?.transactionCount ?? 0) > 0) {
       ElNotification.warning({ closeIcon: CloseIcon, title: "事务未恢复", message: "上次未提交事务已随数据库连接断开而回滚；SQL内容已恢复。", duration: 0 });
     }
-    showReleaseNotesIfNeeded();
+    showUpgradeNoticeIfNeeded();
   } catch (error) {
     await rpc.closeWorkspace().catch(() => undefined);
     if ((error as { code?: string }).code === "WORKSPACE_IN_USE") await refreshWorkspaces();
@@ -3548,10 +3577,8 @@ function dismissStatusTask(id: string): void {
 function dataCommand(command: string): void {
   if (command === "import" && editors.active?.connection) csvDialog.value = true;
   else if (command === "history") historyDrawer.value = true;
-  else if (command === "help") {
-    helpMounted.value = true;
-    helpVisible.value = true;
-  }
+  else if (command === "whats-new") openUpgradeHelp();
+  else if (command === "help") openHelp();
   else if (command === "tasks") jdbcTaskManagerDrawer.value = true;
   else if (command === "exit") void closeApplication();
   else settingsDrawer.value = true;
@@ -3953,6 +3980,76 @@ function message(error: unknown): string { return error instanceof Error ? error
   color: var(--db-text);
 }
 :deep(.editor-tabs .el-tabs__active-bar) { height: 2px; }
+
+:deep(.el-button.has-upgrade-dot) {
+  position: relative;
+}
+:deep(.el-button.has-upgrade-dot::after) {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--db-accent);
+  box-shadow: 0 0 0 1.5px var(--db-panel-soft);
+  pointer-events: none;
+}
+:global(.whats-new-menu-item) {
+  gap: 8px;
+}
+:global(.whats-new-pill) {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--db-accent-soft);
+  color: var(--db-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+}
+.upgrade-notice-banner {
+  position: fixed;
+  right: 16px;
+  bottom: 38px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--db-border);
+  border-radius: 12px;
+  box-shadow: var(--db-glass-highlight), var(--db-shadow-md);
+}
+.upgrade-notice-banner__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--db-accent);
+  flex: none;
+}
+.upgrade-notice-banner__text {
+  color: var(--db-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.upgrade-notice-banner__action {
+  min-height: 24px;
+  padding: 0 4px;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.upgrade-notice-banner__close {
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--db-muted);
+}
 
 @media (max-width: 1080px) {
   .app-toolbar { gap: 5px; padding-inline: 7px; }

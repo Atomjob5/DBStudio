@@ -1,6 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { DEFAULT_SHORTCUT_BINDINGS, SHORTCUT_ACTIONS, serializeShortcutBindings } from "../../src/shortcuts";
-import { CURRENT_RELEASE, releaseNotesStorageKey } from "../../src/releaseNotes";
 
 async function readBindings(request: APIRequestContext) {
   const response = await request.get("/api/v1/settings");
@@ -70,7 +69,6 @@ test("records, reloads, executes, clears and resets shortcuts through the real s
     key: "keyboard.shortcuts", value: serializeShortcutBindings(DEFAULT_SHORTCUT_BINDINGS)
   } });
   expect(reset.status()).toBe(200);
-  await page.addInitScript(key => localStorage.setItem(key, "1"), releaseNotesStorageKey(CURRENT_RELEASE.version));
   await page.goto("/");
   await page.getByRole("button", { name: "新建空间", exact: true }).click();
   await page.getByPlaceholder("例如：订单系统开发").fill("快捷键真实后端回归");

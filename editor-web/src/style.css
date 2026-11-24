@@ -553,16 +553,16 @@ textarea,
 }
 
 /* Apple-calibrated global window, drawer, menu, and floating-panel motion. */
-.dialog-fade-enter-active:not(.release-notes-overlay) {
+.dialog-fade-enter-active {
   animation: db-modal-backdrop-in 210ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
-.dialog-fade-enter-active:not(.release-notes-overlay) .el-overlay-dialog {
+.dialog-fade-enter-active .el-overlay-dialog {
   animation: db-dialog-in var(--duration-dialog-in, 250ms) var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
-.dialog-fade-leave-active:not(.release-notes-overlay) {
+.dialog-fade-leave-active {
   animation: db-modal-backdrop-out var(--duration-dialog-out, 160ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)) both;
 }
-.dialog-fade-leave-active:not(.release-notes-overlay) .el-overlay-dialog {
+.dialog-fade-leave-active .el-overlay-dialog {
   animation: db-dialog-out var(--duration-dialog-out, 160ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)) both;
 }
 @keyframes db-modal-backdrop-in {
