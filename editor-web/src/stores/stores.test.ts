@@ -171,6 +171,45 @@ describe("application stores", () => {
     expect(queries.executions["editor-1"].results[0].columnDetails?.[0].remarks).toBe("客户编号");
   });
 
+  it("applies coalesced result batches in a single execution replacement", () => {
+    const queries = useQueryStore();
+    queries.start("editor-1", "execution-batch", "replace", "data", 1000);
+    const before = queries.executions["editor-1"];
+    expect(before.statementCount).toBe(1000);
+
+    queries.applyExecutionBatch("editor-1", "execution-batch", [
+      {
+        kind: "meta",
+        result: {
+          resultIndex: 0, sql: "select 1", type: "QUERY", columns: ["id"],
+          columnDetails: [{ label: "id", name: "id", remarks: "", catalog: "", schema: "", table: "t", typeName: "INT" }],
+          rows: [], updateCount: -1, truncated: false, durationMs: 0, complete: false
+        }
+      },
+      { kind: "rows", resultIndex: 0, rows: [["1"], ["2"]], rowIds: ["r1", "r2"] },
+      { kind: "complete", resultIndex: 0, values: { durationMs: 5, truncated: false } },
+      { kind: "remarks", resultIndex: 0, remarks: [{ index: 0, remarks: "主键" }] },
+      {
+        kind: "meta",
+        result: {
+          resultIndex: 1, sql: "insert into t values (3)", type: "INSERT", columns: [],
+          rows: [], updateCount: 1, truncated: false, durationMs: 2, complete: true
+        }
+      }
+    ]);
+
+    const after = queries.executions["editor-1"];
+    expect(after).not.toBe(before);
+    expect(after.results).toHaveLength(2);
+    expect(after.results[0]).toMatchObject({
+      resultIndex: 0, rows: [["1"], ["2"]], rowIds: ["r1", "r2"], durationMs: 5, complete: true
+    });
+    expect(after.results[0].columnDetails?.[0].remarks).toBe("主键");
+    expect(after.results[1]).toMatchObject({
+      resultIndex: 1, type: "INSERT", updateCount: 1, complete: true
+    });
+  });
+
   it("marks disconnected results as historical snapshots without dropping loaded rows", () => {
     const queries = useQueryStore();
     queries.start("editor-1", "execution-1");

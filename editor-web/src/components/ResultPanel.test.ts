@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, defineComponent, nextTick } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import ElementPlus from "element-plus";
+import ElementPlus, { ElOption, ElSelect } from "element-plus";
 import ResultPanel from "./ResultPanel.vue";
+import ExecutionSummaryToolbar from "./ExecutionSummaryToolbar.vue";
 import { useAppStore } from "../stores/app";
 import { useQueryStore } from "../stores/query";
 import { useResultEditStore } from "../stores/resultEdits";
@@ -167,7 +168,9 @@ describe("ResultPanel streaming rendering", () => {
     const wrapper = mount(ResultPanel, { props: { executions: queries.executionList("e"), activeResultIndex: "plan" },
       global: { plugins: [ElementPlus] } });
     expect(wrapper.text()).toContain(`执行计划 1 · ${status === "cancelled" ? "已取消" : "失败"}`);
-    expect(wrapper.findComponent({ name: "ElTabPane" }).props("closable")).toBe(true);
+    const tab = wrapper.get('.result-tabs [role="tab"]');
+    expect(tab.classes()).toContain("is-closable");
+    expect(tab.find(".is-icon-close").exists()).toBe(true);
     expect(wrapper.find('[aria-label="结果操作"]').exists()).toBe(false);
   });
 
@@ -1934,5 +1937,107 @@ describe("ResultPanel streaming rendering", () => {
     } });
     await nextTick();
     expect(wrapper.findComponent({ name: "ResultSummaryFooter" }).exists()).toBe(false);
+  });
+
+  it("renders compact execution summary header controls, duration-only meta, and resets filters on new execution", async () => {
+    const execution = {
+      executionId: "execution-summary-layout",
+      editorId: "editor-1",
+      busy: false,
+      cancelled: false,
+      failed: true,
+      durationMs: 100,
+      results: [
+        {
+          resultIndex: 0,
+          sql: "delete from SALES_ORDER_ITEMS a where a.ID<=1000",
+          type: "DELETE",
+          columns: [],
+          rows: [],
+          updateCount: 0,
+          truncated: false,
+          durationMs: 67,
+          complete: true
+        },
+        {
+          resultIndex: 1,
+          sql: 'INSERT INTO "CBSAC"."SALES_ORDER_ITEMS" VALUES (1)',
+          type: "INSERT",
+          columns: [],
+          rows: [],
+          updateCount: -1,
+          truncated: false,
+          durationMs: 31,
+          errorMessage: "ORA-01722: 无效数字",
+          complete: true
+        }
+      ]
+    };
+
+    const wrapper = mount(ResultPanel, {
+      props: { activeResultIndex: "execution-summary-layout", execution },
+      global: { plugins: [ElementPlus] }
+    });
+
+    const header = wrapper.get(".result-header");
+    expect(header.get('.result-tabs [role="tab"]').text()).toBe("执行摘要");
+    expect(header.get(".result-meta").text()).toBe("98 ms");
+    expect(header.find('[aria-label="结果操作"]').exists()).toBe(false);
+
+    expect(header.find(".execution-summary-toolbar").exists()).toBe(true);
+    const toolbar = wrapper.getComponent(ExecutionSummaryToolbar);
+    const statusSelect = toolbar.getComponent(ElSelect);
+    expect(toolbar.find(".execution-summary__chip").exists()).toBe(false);
+    expect(toolbar.get(".execution-summary-status-text").text()).toBe("全部");
+    expect(toolbar.get(".execution-summary-status-count").text()).toBe("2");
+    expect(toolbar.findAllComponents(ElOption).map((opt) => ({
+      value: opt.props("value"),
+      label: opt.props("label"),
+      disabled: opt.props("disabled")
+    }))).toEqual([
+      { value: "all", label: "全部 2", disabled: false },
+      { value: "success", label: "成功 1", disabled: false },
+      { value: "failed", label: "失败 1", disabled: false }
+    ]);
+    expect(wrapper.find(".execution-summary__toolbar").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("影响行数");
+    expect(wrapper.text()).not.toContain("累计耗时");
+    expect(wrapper.findAll(".execution-summary__row")).toHaveLength(2);
+
+    // Filter by failed option in status dropdown
+    statusSelect.vm.$emit("update:modelValue", "failed");
+    await nextTick();
+    expect(toolbar.get(".execution-summary-status-text").text()).toBe("失败");
+    expect(toolbar.get(".execution-summary-status-count").text()).toBe("1");
+    expect(wrapper.findAll(".execution-summary__row")).toHaveLength(1);
+    expect(wrapper.text()).toContain("ORA-01722");
+
+    // Search via header search box
+    await toolbar.get(".execution-summary__search input").setValue("SALES_ORDER_ITEMS");
+    expect(wrapper.findAll(".execution-summary__row")).toHaveLength(1);
+    await toolbar.get(".execution-summary__search input").setValue("NO_MATCH");
+    expect(wrapper.findAll(".execution-summary__row")).toHaveLength(0);
+
+    // Starting a new execution resets status dropdown and search keyword
+    await wrapper.setProps({
+      activeResultIndex: "execution-summary-next",
+      execution: {
+        ...execution,
+        executionId: "execution-summary-next",
+        failed: false,
+        results: [
+          { ...execution.results[0], durationMs: 12 },
+          { ...execution.results[0], resultIndex: 1, durationMs: 18 }
+        ]
+      }
+    });
+    await nextTick();
+    expect(header.get(".result-meta").text()).toBe("30 ms");
+    expect(statusSelect.props("modelValue")).toBe("all");
+    expect(toolbar.get(".execution-summary-status-text").text()).toBe("全部");
+    expect(toolbar.get(".execution-summary-status-count").text()).toBe("2");
+    expect(toolbar.findAllComponents(ElOption)[2].props("disabled")).toBe(true);
+    expect((header.get(".execution-summary__search input").element as HTMLInputElement).value).toBe("");
+    expect(wrapper.findAll(".execution-summary__row")).toHaveLength(2);
   });
 });

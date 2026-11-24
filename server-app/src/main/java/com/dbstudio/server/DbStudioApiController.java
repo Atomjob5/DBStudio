@@ -108,6 +108,7 @@ import org.slf4j.LoggerFactory;
 public final class DbStudioApiController {
     private static final Logger LOG = LoggerFactory.getLogger(DbStudioApiController.class);
     private static final String DEFAULT_EXECUTION_WARNING_MINUTES = "[1,5]";
+    private static final int MAX_STARTED_SOURCE_STATEMENTS = 200;
     private final Object memoryReclaimSettingsLock = new Object();
     private static final List<String> SETTING_KEYS = Arrays.asList(
             "performance.autoMemoryReclaimEnabled", "performance.memoryReclaimThresholdRows",
@@ -1019,12 +1020,16 @@ public final class DbStudioApiController {
         final UUID executionId = workspace.execute(editor, statements, stopOnError, appendResult,
                 id -> {
                     executionReference.set(id);
+                    List<Map<String, Object>> startedStatements = statements.size() <= MAX_STARTED_SOURCE_STATEMENTS
+                            ? statements.stream().map(statement -> ApiPayloads.map(
+                                    "sql", statement.text(), "startOffset", statement.startOffset(),
+                                    "endOffset", statement.endOffset())).collect(java.util.stream.Collectors.toList())
+                            : Collections.<Map<String, Object>>emptyList();
                     workspace.events().emit("query.started", ApiPayloads.map(
                         "editorId", editorId, "executionId", id.toString(),
                             "resultPresentation", appendResult ? "append" : "replace",
-                            "statements", statements.stream().map(statement -> ApiPayloads.map(
-                                    "sql", statement.text(), "startOffset", statement.startOffset(),
-                                    "endOffset", statement.endOffset())).collect(java.util.stream.Collectors.toList())));
+                            "statementCount", statements.size(),
+                            "statements", startedStatements));
                     if (!appendResult) {
                         editor.retireResultChanges();
                         workspace.removeLargeValueDrafts(editorId);

@@ -710,6 +710,7 @@ export interface QueryExecutionState {
   executionId: string;
   editorId: string;
   results: QueryResult[];
+  statementCount?: number;
   busy: boolean;
   cancelled: boolean;
   failed: boolean;

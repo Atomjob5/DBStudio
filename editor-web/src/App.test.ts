@@ -2822,6 +2822,97 @@ describe("App result loading status toolbar", () => {
     expect(useEditorStore().active?.connection).toBeUndefined();
   });
 
+  it("batches thousands of DML events into one summary tab and locates clicked SQL sources", async () => {
+    const editors = useEditorStore();
+    const queries = useQueryStore();
+    editors.patch("bootstrap-editor", {
+      connection: completionProfile(), connectionState: "active",
+      busy: true, executionPhase: "running", activeExecutionId: "execution-bulk-dml"
+    });
+    rpcMock.listeners.get("query.started")?.forEach((listener) => listener({
+      editorId: "bootstrap-editor", executionId: "execution-bulk-dml",
+      resultPresentation: "replace", statementCount: 1000, statements: []
+    }));
+
+    for (let i = 0; i < 1000; i++) {
+      rpcMock.listeners.get("query.resultMeta")?.forEach((listener) => listener({
+        editorId: "bootstrap-editor", executionId: "execution-bulk-dml", resultIndex: i,
+        sql: `insert into demo values (${i})`, sourceStartOffset: i * 32, sourceEndOffset: i * 32 + 28,
+        type: "INSERT", columns: [], rows: [], updateCount: -1, truncated: false, durationMs: 0, complete: false
+      }));
+      rpcMock.listeners.get("query.resultComplete")?.forEach((listener) => listener({
+        editorId: "bootstrap-editor", executionId: "execution-bulk-dml", resultIndex: i,
+        updateCount: i === 500 ? -1 : 1, durationMs: 1,
+        errorMessage: i === 500 ? "Duplicate key" : undefined
+      }));
+    }
+    rpcMock.listeners.get("query.executionComplete")?.forEach((listener) => listener({
+      editorId: "bootstrap-editor", executionId: "execution-bulk-dml",
+      cancelled: false, failed: true, durationMs: 1000, transactionDirty: true
+    }));
+    await flushPromises();
+    await nextTick();
+
+    expect(queries.executions["bootstrap-editor"].results).toHaveLength(1000);
+    const tabs = wrapper.findAll('.result-tabs [role="tab"]');
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0].text()).toBe("执行摘要");
+    expect(wrapper.findAll(".execution-summary__row").length).toBeLessThan(60);
+
+    highlightExecutionSource.mockClear();
+    await wrapper.get(".execution-summary__row").trigger("click");
+    expect(highlightExecutionSource).toHaveBeenCalledWith(
+      "execution-bulk-dml", "insert into demo values (0)", 0, 28, { reveal: true }
+    );
+  });
+
+  it("defers column remark lookup until inactive SELECT result tabs are selected and deduplicates Oracle enrichment", async () => {
+    const connections = useConnectionStore();
+    const editors = useEditorStore();
+    const profile: SavedProfile = { ...completionProfile(), providerId: "oracle" };
+    connections.initialize([], [profile], [{ id: "system-1", name: "核心系统", revision: "1" }],
+      [{ id: "environment-dev", systemId: "system-1", name: "DEV", revision: "1" }]);
+    editors.patch("bootstrap-editor", {
+      connection: profile, connectionState: "active",
+      busy: true, executionPhase: "running", activeExecutionId: "execution-many-select"
+    });
+    completionMock.resolveResultColumnRemarks.mockResolvedValue([{ index: 0, remarks: "主键" }]);
+
+    rpcMock.listeners.get("query.started")?.forEach((listener) => listener({
+      editorId: "bootstrap-editor", executionId: "execution-many-select",
+      resultPresentation: "replace", statementCount: 10, statements: []
+    }));
+
+    for (let i = 0; i < 10; i++) {
+      rpcMock.listeners.get("query.resultMeta")?.forEach((listener) => listener({
+        editorId: "bootstrap-editor", executionId: "execution-many-select", resultIndex: i,
+        sql: "select id from CBSAC.ORDERS", type: "QUERY", columns: ["ID"],
+        columnDetails: [{ label: "ID", name: "ID", remarks: "", catalog: "", schema: "", table: "", typeName: "NUMBER" }],
+        rows: [], updateCount: -1, truncated: false, durationMs: 0, complete: false
+      }));
+      rpcMock.listeners.get("query.resultComplete")?.forEach((listener) => listener({
+        editorId: "bootstrap-editor", executionId: "execution-many-select", resultIndex: i, durationMs: 2
+      }));
+    }
+    rpcMock.listeners.get("query.executionComplete")?.forEach((listener) => listener({
+      editorId: "bootstrap-editor", executionId: "execution-many-select",
+      cancelled: false, failed: false, durationMs: 20, transactionDirty: false
+    }));
+    await flushPromises();
+    await nextTick();
+
+    // Only the active first result requested remarks; duplicate Oracle enrichment SQL was deduplicated to 1 call
+    expect(completionMock.resolveResultColumnRemarks).toHaveBeenCalledTimes(1);
+    expect(completionMock.enrichQuery).toHaveBeenCalledTimes(1);
+
+    // Switching to the 2nd SELECT result triggers on-demand remark resolution once
+    const tabs = wrapper.findAll('.result-tabs [role="tab"]');
+    expect(tabs).toHaveLength(10);
+    await tabs[1].trigger("click");
+    await flushPromises();
+    expect(completionMock.resolveResultColumnRemarks).toHaveBeenCalledTimes(2);
+  });
+
 });
 
 function seedEditableResult(withDraft: boolean) {

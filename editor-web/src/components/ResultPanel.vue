@@ -2,20 +2,15 @@
   <section class="result-panel fill">
     <template v-if="resultTabs.length">
       <div class="result-header">
-        <el-tabs ref="resultTabBar" v-model="activeIndex" class="result-tabs" @tab-remove="closeResultTab"
-                 @click.capture="handleResultArrowClick" @tab-click="emitResultTabClick" @wheel="emitTabsWheel">
-          <el-tab-pane v-for="(tab, index) in resultTabs" :key="tab.key" :name="tab.key"
-                       :closable="tab.execution.temporary === true && !tab.execution.busy" :label="tab.result?.errorMessage
-                         && tab.execution.displayType !== 'execution-plan' ? `错误 ${index + 1}` : tab.execution.displayType === 'execution-plan'
-                         ? `执行计划 ${index + 1}${tab.execution.cancelled ? ' · 已取消' : tab.execution.failed || tab.result?.errorMessage ? ' · 失败' : ''}` : `结果 ${index + 1}`" />
-        </el-tabs>
+        <ResultTabBar ref="resultTabBar" v-model="activeIndex" :tabs="resultTabs" @tab-remove="closeResultTab"
+                      @click.capture="handleResultArrowClick" @tab-click="emitResultTabClick" @wheel="emitTabsWheel" />
         <div class="result-meta" aria-live="polite">
           <span>{{ summary }}</span>
           <el-tag v-if="execution?.historical" size="small" type="info" effect="plain"
                   title="该结果仅保留本地快照，继续操作前请重新执行查询">断线前快照</el-tag>
           <el-tag v-if="activeResult?.truncated" size="small" type="warning" effect="plain">已截断</el-tag>
         </div>
-        <div v-if="!isPlan" class="result-actions" aria-label="结果操作">
+        <div v-if="!isPlan && !isSummary" class="result-actions" aria-label="结果操作">
           <template v-if="showResultEditActions">
             <Transition name="result-action-burst">
               <div v-if="resultEditUnlocked" class="result-action-burst result-edit-operations"
@@ -162,6 +157,10 @@
             </el-popconfirm>
           </div>
         </div>
+        <ExecutionSummaryToolbar v-if="isSummary && !showExecutionLoading && activeSummaryResults.length"
+                                 v-model:status-filter="summaryStatusFilter"
+                                 v-model:keyword="summaryKeyword"
+                                 :stats="activeSummaryStats" />
         <ExecutionPlanToolbar v-if="isPlan && !execution?.busy && !showExecutionLoading && activeResult?.plan"
                               :key="activeTab?.key" :plan="activeResult.plan" />
       </div>
@@ -174,6 +173,14 @@
         <img v-else class="result-loading__image" :src="executionLoadingImage" alt="" aria-hidden="true" />
         <SqlExecutionTimer v-if="resultLoadingAnimation !== 'sql-timeline'" :started-at="executionStartedAt" />
       </div>
+      <ExecutionSummaryView v-else-if="isSummary && activeSummaryResults.length"
+                            :execution-id="execution?.executionId || ''"
+                            :results="activeSummaryResults"
+                            :status-filter="summaryStatusFilter"
+                            :keyword="summaryKeyword"
+                            :zebra-stripes-enabled="settings.zebraStripesEnabled"
+                            @select-result="selectSummaryResult"
+                            @copy-text="copyText" />
       <el-alert v-else-if="activeResult?.errorMessage" :title="activeResult.errorMessage" type="error" show-icon :closable="false" />
       <div v-else-if="isPlan && !activeResult?.plan" class="plan-message">{{ execution?.cancelled ? '执行计划已取消' : '未获取到执行计划' }}</div>
       <template v-else-if="isPlan" />
@@ -332,8 +339,14 @@ import {
 import { computed, h, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import ExecutionPlanView from "./ExecutionPlanView.vue";
 import ExecutionPlanToolbar from "./ExecutionPlanToolbar.vue";
+import ExecutionSummaryToolbar from "./ExecutionSummaryToolbar.vue";
+import ExecutionSummaryView from "./ExecutionSummaryView.vue";
+import ResultTabBar from "./ResultTabBar.vue";
 import { ElMessage } from "element-plus";
-import type { TabsInstance, TabsPaneContext } from "element-plus";
+import {
+  buildResultTabs, findActiveResultTab, summarizeNonQueryResults,
+  type ExecutionSummaryStatusFilter, type ResultTabDescriptor
+} from "../resultTabs";
 import type { QueryColumn, QueryExecutionState, QueryResult, ResultExportFormat, ResultExportRequest,
   ExecutionTimelineStage, SelectedResultColumn } from "../types";
 import { matchesColumnQuery, resultColumnOptions, type ColumnOption } from "../columnFilter";
@@ -396,6 +409,7 @@ const emit = defineEmits<{
   "close-result": [executionId: string];
   "tabs-wheel": [event: WheelEvent];
   "result-tab-click": [tabKey: string | number];
+  "select-summary-result": [payload: { executionId: string; result: QueryResult }];
   "update:active-result-index": [resultIndex: string | number];
   "selected-column": [column: SelectedResultColumn | undefined];
   "selected-row-count": [count: number];
@@ -413,7 +427,7 @@ const app = useAppStore();
 const queries = useQueryStore();
 const resultEdits = useResultEditStore();
 const tableHost = ref<HTMLElement>();
-const resultTabBar = ref<TabsInstance>();
+const resultTabBar = ref<InstanceType<typeof ResultTabBar>>();
 let clickedArrow: Element | undefined;
 let arrowClicks = 0;
 let previousArrowClickTime = 0;
@@ -466,9 +480,14 @@ function emitTabsWheel(event: WheelEvent): void {
   emit("tabs-wheel", event);
 }
 
-function emitResultTabClick(tab: TabsPaneContext): void {
-  const tabKey = tab.paneName;
-  if (tabKey !== undefined) emit("result-tab-click", tabKey);
+function emitResultTabClick(tabKey: string): void {
+  emit("result-tab-click", tabKey);
+}
+
+function selectSummaryResult(result: QueryResult): void {
+  const currentExecution = execution.value;
+  if (!currentExecution) return;
+  emit("select-summary-result", { executionId: currentExecution.executionId, result });
 }
 const virtualGrid = ref<{
   getScrollPosition: () => ResultGridScrollPosition;
@@ -535,7 +554,7 @@ const activeIndex = computed({
   set: (value: string | number) => {
     const tab = resultTabs.value.find((item) => item.key === String(value));
     emit("update:active-result-index", !props.executions?.length && visibleExecutions.value.length === 1
-      ? tab?.result?.resultIndex ?? value : value);
+      && tab?.result ? tab.result.resultIndex : value);
   }
 });
 const selectedColumns = ref<Record<string, number[]>>({});
@@ -590,23 +609,22 @@ const timelineStage = computed<ExecutionTimelineStage>(() => props.executionTime
   ?? (props.executing ? "thinking" : "preparing-result"));
 const visibleExecutions = computed(() => props.executions?.length ? props.executions
   : props.execution ? [props.execution] : []);
-interface ResultTab { key: string; execution: QueryExecutionState; result?: QueryExecutionState["results"][number]; }
-const resultTabs = computed<ResultTab[]>(() => visibleExecutions.value.flatMap((item) => item.results.length
-  ? item.results.map((result) => ({ key: result.resultIndex === 0 ? item.executionId : `${item.executionId}:${result.resultIndex}`,
-    execution: item, result }))
-  : item.busy || item.displayType === "execution-plan" ? [{ key: item.executionId, execution: item }] : []));
-const activeTab = computed(() => resultTabs.value.find((item) => item.key === String(activeIndex.value))
-  ?? (visibleExecutions.value.length === 1
-    ? resultTabs.value.find((item) => item.result?.resultIndex === Number(activeIndex.value)) : undefined)
-  ?? resultTabs.value[0]);
+const resultTabs = computed<ResultTabDescriptor[]>(() => buildResultTabs(visibleExecutions.value));
+const activeTab = computed(() => findActiveResultTab(resultTabs.value, activeIndex.value,
+  visibleExecutions.value.length === 1));
 const execution = computed(() => activeTab.value?.execution);
 watch([() => execution.value?.editorId, () => settings.jumpToLastOnFiveClicks], resetArrowClicks, { flush: "sync" });
 const isPlan = computed(() => execution.value?.displayType === "execution-plan" || activeResult.value?.displayType === "execution-plan");
+const isSummary = computed(() => activeTab.value?.kind === "summary");
+const activeSummaryResults = computed(() => activeTab.value?.summaryResults ?? []);
+const activeSummaryStats = computed(() => summarizeNonQueryResults(activeSummaryResults.value));
+const summaryStatusFilter = ref<ExecutionSummaryStatusFilter>("all");
+const summaryKeyword = ref("");
 const planTabs = computed(() => resultTabs.value.filter(tab => tab.result?.plan));
 const showExecutionLoading = computed(() => props.executions?.length
   ? Boolean((isPlan.value && activeTab.value?.execution.busy) || (props.executing && !activeTab.value?.execution.busy
       && !visibleExecutions.value.some(item => item.busy && item.displayType === "execution-plan"))
-    || (activeTab.value?.execution.busy && !activeTab.value?.result))
+    || (activeTab.value?.execution.busy && !activeTab.value?.result && !activeTab.value?.summaryResults?.length))
   : Boolean(props.executing && (!props.execution?.busy || props.execution.results.length === 0)));
 const activeResult = computed(() => activeTab.value?.result);
 const announceTimelineSuccess = computed(() => resultLoadingAnimation.value === "sql-timeline"
@@ -754,7 +772,7 @@ async function jumpToColumn(sourceIndex: number): Promise<void> {
   }
 }
 function fieldVisibilityTemplateKey(currentExecution = execution.value, result = activeResult.value): string | undefined {
-  if (settings.columnLayoutScope !== "editor" || currentExecution?.temporary === true
+  if (!currentExecution || settings.columnLayoutScope !== "editor" || currentExecution.temporary === true
       || result?.sourceStartOffset === undefined) return undefined;
   return `${currentExecution.editorId}:${result.sourceStartOffset}:${result.resultIndex}`;
 }
@@ -817,6 +835,9 @@ const selectedColumnSources = computed(() => {
 });
 const summary = computed(() => {
   if (isPlan.value) return execution.value?.busy ? "正在获取执行计划…" : `估算计划 · ${activeResult.value?.durationMs ?? 0} ms`;
+  if (isSummary.value) {
+    return `${activeSummaryStats.value.durationMs} ms`;
+  }
   const result = activeResult.value;
   if (!result) return "";
   if (execution.value?.busy) return "正在执行…";
@@ -833,6 +854,8 @@ watch(() => execution.value?.executionId, () => {
   recordComparisonEnabled.value = false;
   valueDialog.value.visible = false;
   sorts.value = {}; filters.value = {};
+  summaryStatusFilter.value = "all";
+  summaryKeyword.value = "";
   columnQuery.value = "";
   exportPromptVisible.value = false;
   pendingExportFormat.value = undefined;
@@ -2933,7 +2956,7 @@ function closeResultTab(key: string | number): void {
 function emitVisibleExport(format: ResultExportFormat, rows: number[], columns: number[]): void {
   const currentExecution = execution.value;
   const result = activeResult.value;
-  if (serverExportBlocked.value || !result?.columns.length || !columns.length) return;
+  if (serverExportBlocked.value || !currentExecution || !result?.columns.length || !columns.length) return;
   emit("export-result", {
     format, scope: "visible", editorId: currentExecution.editorId,
     executionId: currentExecution.executionId, resultIndex: result.resultIndex,

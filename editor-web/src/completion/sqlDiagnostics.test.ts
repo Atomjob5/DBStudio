@@ -263,4 +263,18 @@ describe("local SQL diagnostics", () => {
       startOffset: sql.indexOf("created"), endOffset: sql.indexOf("created") + "created".length
     }));
   });
+
+  it("diagnoses scripts with thousands of statements in linear time without losing offset accuracy", () => {
+    const lines = Array.from({ length: 1200 }, (_, i) => `insert into orders (id) values (${i});`);
+    lines.push("select o.missing_col from orders o;");
+    const sql = lines.join("\n");
+    const started = performance.now();
+    const result = resolveLocalSqlDiagnostics(mysqlIndex, "mysql", sql);
+    const elapsed = performance.now() - started;
+
+    expect(elapsed).toBeLessThan(1500);
+    const diagnostic = result.diagnostics.find((value) => value.code === "SQL_UNKNOWN_QUALIFIED_COLUMN");
+    expect(diagnostic).toBeDefined();
+    expect(diagnostic?.startOffset).toBe(sql.lastIndexOf("missing_col"));
+  });
 });

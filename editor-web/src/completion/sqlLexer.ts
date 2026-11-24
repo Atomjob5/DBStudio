@@ -107,6 +107,14 @@ export function lexStatementAt(sql: string, cursorOffset: number,
   };
 }
 
+/** Tokenizes a known statement range directly without rescanning the full script from offset 0. */
+export function lexSqlRange(sql: string, start: number, end: number,
+                            dialect: SqlCompletionDialect): SqlToken[] {
+  const from = Math.max(0, Math.min(sql.length, start));
+  const to = Math.max(from, Math.min(sql.length, end));
+  return lexRange(sql, from, to, dialect);
+}
+
 /** Backward-compatible helper for callers that complete only at the end of their input. */
 export function lexCurrentStatement(sql: string, dialect: SqlCompletionDialect): SqlToken[] {
   return lexStatementAt(sql, sql.length, dialect).beforeTokens;

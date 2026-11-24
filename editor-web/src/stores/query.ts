@@ -3,6 +3,10 @@ import { ref, shallowRef } from "vue";
 import type { QueryExecutionState, QueryResult } from "../types";
 import { ResultRowsSnapshot, rowsView, snapshotFor, viewFor } from "../resultRows";
 import { resultScrollKey, type ResultGridScrollPosition, type ResultViewIdentity } from "../resultVirtualGrid";
+import type { QueryBatchOperation } from "../resultEventBatcher";
+
+const EMPTY_ROWS_VIEW = viewFor(ResultRowsSnapshot.empty<Array<string | null>>());
+const EMPTY_ROW_IDS_VIEW = viewFor(ResultRowsSnapshot.empty<string>());
 
 export const useQueryStore = defineStore("query", () => {
   // Result rows are immutable array-compatible views. Vue observes only the
@@ -52,8 +56,13 @@ export const useQueryStore = defineStore("query", () => {
   }
 
   function start(editorId: string, executionId: string, presentation: "replace" | "append" = "replace",
-                 displayType: "data" | "execution-plan" = "data"): void {
-    if (executions.value[editorId]?.executionId === executionId) return;
+                 displayType: "data" | "execution-plan" = "data", statementCount?: number): void {
+    if (executions.value[editorId]?.executionId === executionId) {
+      if (statementCount !== undefined && executions.value[editorId].statementCount !== statementCount) {
+        replaceExecution(editorId, { ...executions.value[editorId], statementCount });
+      }
+      return;
+    }
     const previous = executionList(editorId);
     if (presentation === "replace") previous.forEach(item => {
       clearColumnJumpQueries(item.executionId);
@@ -61,7 +70,7 @@ export const useQueryStore = defineStore("query", () => {
     });
     retained.value = { ...retained.value, [editorId]: presentation === "append" ? previous : [] };
     executions.value = { ...executions.value, [editorId]: {
-      executionId, editorId, results: [], busy: true, cancelled: false, failed: false, durationMs: 0,
+      executionId, editorId, results: [], statementCount, busy: true, cancelled: false, failed: false, durationMs: 0,
       temporary: presentation === "append", displayType
     } };
     activeResultKeys.value[editorId] = executionId;
@@ -73,7 +82,9 @@ export const useQueryStore = defineStore("query", () => {
       if (import.meta.env.DEV) console.warn(`Ignoring late query result for ${editorId}`);
       return;
     }
-    replaceExecution(editorId, { ...execution, results: [...execution.results, normalizeResult(result)] });
+    const results = execution.results.slice();
+    results.push(normalizeResult(result));
+    replaceExecution(editorId, { ...execution, results });
   }
 
   function appendRows(editorId: string, resultIndex: number, rows: Array<Array<string | null>>,
@@ -81,23 +92,66 @@ export const useQueryStore = defineStore("query", () => {
     const executionId = typeof executionIdOrRowIds === "string" ? executionIdOrRowIds : undefined;
     const resolvedRowIds = Array.isArray(executionIdOrRowIds) ? executionIdOrRowIds : rowIds;
     const execution = executionFor(editorId, executionId);
-    const result = execution?.results.find((item) => item.resultIndex === resultIndex);
-    if (!execution || !result) { warnLate(editorId, resultIndex); return; }
-    const ids = resolvedRowIds.length === rows.length ? resolvedRowIds
-      : rows.map(() => crypto.randomUUID());
-    const currentRows = snapshotFor(result.rows);
-    const currentIds = result.rowIds ? snapshotFor(result.rowIds) : ResultRowsSnapshot.from(
-      Array.from({ length: result.rows.length }, () => crypto.randomUUID()));
-    const updated = { ...result, rows: viewFor(currentRows.append(rows)), rowIds: viewFor(currentIds.append(ids)) };
-    replaceExecution(editorId, { ...execution, results: execution.results.map((item) => item === result ? updated : item) });
+    const position = execution ? execution.results.findIndex((item) => item.resultIndex === resultIndex) : -1;
+    if (!execution || position < 0) { warnLate(editorId, resultIndex); return; }
+    const results = execution.results.slice();
+    results[position] = appendRowsToResult(results[position], rows, resolvedRowIds);
+    replaceExecution(editorId, { ...execution, results });
   }
 
   function completeResult(editorId: string, resultIndex: number, values: Partial<QueryResult>, executionId?: string): void {
     const execution = executionFor(editorId, executionId);
-    const result = execution?.results.find((item) => item.resultIndex === resultIndex);
-    if (!execution || !result) { warnLate(editorId, resultIndex); return; }
-    const updated = normalizeResult({ ...result, ...values, complete: true });
-    replaceExecution(editorId, { ...execution, results: execution.results.map((item) => item === result ? updated : item) });
+    const position = execution ? execution.results.findIndex((item) => item.resultIndex === resultIndex) : -1;
+    if (!execution || position < 0) { warnLate(editorId, resultIndex); return; }
+    const results = execution.results.slice();
+    results[position] = normalizeResult({ ...results[position], ...values, complete: true });
+    replaceExecution(editorId, { ...execution, results });
+  }
+
+  /** Applies a coalesced frame of result metadata, rows, completions, and remarks in one store update. */
+  function applyExecutionBatch(editorId: string, executionId: string | undefined,
+                               operations: QueryBatchOperation[]): void {
+    if (!operations.length) return;
+    const execution = executionFor(editorId, executionId);
+    if (!execution) return;
+    const results = execution.results.slice();
+    const positions = new Map<number, number>();
+    for (let index = 0; index < results.length; index++) {
+      positions.set(results[index].resultIndex, index);
+    }
+    let changed = false;
+    for (const operation of operations) {
+      if (operation.kind === "meta") {
+        const normalized = normalizeResult(operation.result);
+        const existing = positions.get(normalized.resultIndex);
+        if (existing === undefined) {
+          positions.set(normalized.resultIndex, results.length);
+          results.push(normalized);
+        } else {
+          results[existing] = normalized;
+        }
+        changed = true;
+      } else if (operation.kind === "rows") {
+        const position = positions.get(operation.resultIndex);
+        if (position === undefined) { warnLate(editorId, operation.resultIndex); continue; }
+        results[position] = appendRowsToResult(results[position], operation.rows, operation.rowIds ?? []);
+        changed = true;
+      } else if (operation.kind === "complete") {
+        const position = positions.get(operation.resultIndex);
+        if (position === undefined) { warnLate(editorId, operation.resultIndex); continue; }
+        results[position] = normalizeResult({ ...results[position], ...operation.values, complete: true });
+        changed = true;
+      } else if (operation.kind === "remarks") {
+        const position = positions.get(operation.resultIndex);
+        if (position === undefined || !operation.remarks.length) continue;
+        const updated = withColumnRemarks(results[position], operation.remarks);
+        if (updated !== results[position]) {
+          results[position] = updated;
+          changed = true;
+        }
+      }
+    }
+    if (changed) replaceExecution(editorId, { ...execution, results });
   }
 
   function updateCells(editorId: string, resultIndex: number,
@@ -238,13 +292,14 @@ export const useQueryStore = defineStore("query", () => {
   function applyColumnRemarks(editorId: string, executionId: string, resultIndex: number,
                               remarks: Array<{ index: number; remarks: string }>): void {
     const execution = executionFor(editorId, executionId);
-    const result = execution?.results.find((item) => item.resultIndex === resultIndex);
-    if (!execution || execution.executionId !== executionId || !result?.columnDetails || !remarks.length) return;
-    const byIndex = new Map(remarks.map((item) => [item.index, item.remarks]));
-    const columnDetails = result.columnDetails.map((column, index) => column.remarks || !byIndex.get(index)
-      ? column : { ...column, remarks: byIndex.get(index) as string });
-    const updated = { ...result, columnDetails };
-    replaceExecution(editorId, { ...execution, results: execution.results.map((item) => item === result ? updated : item) });
+    const position = execution && execution.executionId === executionId
+      ? execution.results.findIndex((item) => item.resultIndex === resultIndex) : -1;
+    if (!execution || position < 0 || !remarks.length) return;
+    const updated = withColumnRemarks(execution.results[position], remarks);
+    if (updated === execution.results[position]) return;
+    const results = execution.results.slice();
+    results[position] = updated;
+    replaceExecution(editorId, { ...execution, results });
   }
 
   function complete(editorId: string, values: Partial<QueryExecutionState>, executionId?: string): void {
@@ -291,11 +346,39 @@ export const useQueryStore = defineStore("query", () => {
     if (import.meta.env.DEV) console.warn(`Ignoring late query rows for ${editorId}/${resultIndex}`);
   }
 
+  function appendRowsToResult(result: QueryResult, rows: Array<Array<string | null>>,
+                              resolvedRowIds: string[]): QueryResult {
+    const ids = resolvedRowIds.length === rows.length ? resolvedRowIds
+      : rows.map(() => crypto.randomUUID());
+    const currentRows = snapshotFor(result.rows);
+    const currentIds = result.rowIds ? snapshotFor(result.rowIds) : ResultRowsSnapshot.from(
+      Array.from({ length: result.rows.length }, () => crypto.randomUUID()));
+    return { ...result, rows: viewFor(currentRows.append(rows)), rowIds: viewFor(currentIds.append(ids)) };
+  }
+
+  function withColumnRemarks(result: QueryResult,
+                             remarks: Array<{ index: number; remarks: string }>): QueryResult {
+    if (!result.columnDetails || !remarks.length) return result;
+    const byIndex = new Map(remarks.map((item) => [item.index, item.remarks]));
+    let changed = false;
+    const columnDetails = result.columnDetails.map((column, index) => {
+      const next = byIndex.get(index);
+      if (column.remarks || !next) return column;
+      changed = true;
+      return { ...column, remarks: next };
+    });
+    return changed ? { ...result, columnDetails } : result;
+  }
+
   function normalizeResult(result: QueryResult): QueryResult {
-    const rows = Array.isArray(result.rows) ? viewFor(snapshotFor(result.rows)) : rowsView<Array<string | null>>([]);
-    const rowIds = result.rowIds && result.rowIds.length === rows.length
-      ? viewFor(snapshotFor(result.rowIds))
-      : rowsView(Array.from({ length: rows.length }, () => crypto.randomUUID()));
+    const rows = Array.isArray(result.rows)
+      ? (result.rows.length ? viewFor(snapshotFor(result.rows)) : EMPTY_ROWS_VIEW)
+      : EMPTY_ROWS_VIEW;
+    const rowIds = rows.length === 0
+      ? EMPTY_ROW_IDS_VIEW
+      : result.rowIds && result.rowIds.length === rows.length
+        ? viewFor(snapshotFor(result.rowIds))
+        : rowsView(Array.from({ length: rows.length }, () => crypto.randomUUID()));
     return { ...result, rows, rowIds };
   }
 
@@ -321,7 +404,7 @@ export const useQueryStore = defineStore("query", () => {
     activeResultKeys.value = {}; resultScrollPositions.value = {};
   }
   return { executions, columnJumpQueries, activeResultKeys, resultScrollPositions, rememberResultScrollPosition,
-    start, addResult, appendRows, completeResult, updateCells, applyLocalPaste, undoLocalPaste, appendDraftRow, restoreDraftRow,
+    start, addResult, appendRows, completeResult, applyExecutionBatch, updateCells, applyLocalPaste, undoLocalPaste, appendDraftRow, restoreDraftRow,
     removeRowById, applyResultPatches, replaceResultSnapshot, applyColumnRemarks,
     complete, markHistorical, clearEditor, clear, execution, executionList, removeExecution };
 });

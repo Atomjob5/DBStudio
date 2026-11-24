@@ -248,6 +248,7 @@
                              :apply-result-changes-tooltip="postResultChangesTooltip"
                              @export-result="exportResult" @close-result="closeTemporaryResult"
                              @result-tab-click="handleResultTabClick"
+                             @select-summary-result="handleSummaryResultSelect"
                              @tabs-wheel="handleResultTabsWheel"
                              @toggle-result-edit="toggleResultEdit" @apply-result-changes="postActiveResultChanges"
                              @selected-column="selectedResultColumn = $event"
@@ -412,6 +413,7 @@ import { completionClient } from "./completion/client";
 import { initialCompletionNamespaceKeys } from "./completion/schemaSelection";
 import { serializeSqlCompletionSnippets } from "./completion/snippets";
 import { createExecutionNotificationScheduler } from "./executionNotifications";
+import { QueryEventBatcher } from "./resultEventBatcher";
 import { normalizeExecutionWarningMinutes, serializeExecutionWarningMinutes } from "./executionWarningSettings";
 import { getPendingReleaseNotes, markReleaseNotesBatchSeen, RELEASE_NOTES_RELEASES, type ReleaseNotesRelease } from "./releaseNotes";
 import {
@@ -535,14 +537,30 @@ const canExplain = computed(() => canExecute.value && Boolean(connections.provid
 const activeExecution = computed(() => {
   const key = String(activeResultIndex.value);
   return activeExecutions.value.find((execution) => execution.executionId === key
-    || execution.results.some((result) => `${execution.executionId}:${result.resultIndex}` === key))
+    || key.startsWith(`${execution.executionId}:`))
     ?? queries.executions[editors.activeId ?? ""];
 });
-const activeResult = computed(() => activeExecution.value?.results.find((result) =>
-  activeExecution.value && (`${activeExecution.value.executionId}:${result.resultIndex}` === String(activeResultIndex.value)
-    || (activeExecution.value.executionId === String(activeResultIndex.value) && result.resultIndex === 0)
-    || (activeExecutions.value.length === 1 && result.resultIndex === activeResultIndex.value)))
-  ?? activeExecution.value?.results[0]);
+const activeResult = computed(() => {
+  const execution = activeExecution.value;
+  if (!execution) return undefined;
+  const key = String(activeResultIndex.value);
+  if (key === `${execution.executionId}:summary`) return undefined;
+  if (key === execution.executionId) return execution.results[0];
+  if (key.startsWith(`${execution.executionId}:`)) {
+    const rawIndex = Number(key.slice(execution.executionId.length + 1));
+    if (Number.isInteger(rawIndex)) {
+      const direct = execution.results[rawIndex];
+      if (direct?.resultIndex === rawIndex) return direct;
+      return execution.results.find((result) => result.resultIndex === rawIndex);
+    }
+  }
+  if (activeExecutions.value.length === 1 && typeof activeResultIndex.value === "number") {
+    const direct = execution.results[activeResultIndex.value];
+    if (direct?.resultIndex === activeResultIndex.value) return direct;
+    return execution.results.find((result) => result.resultIndex === activeResultIndex.value);
+  }
+  return execution.results[0];
+});
 
 type EditorTabIndicator = "dirty" | "running" | ExecutionAttentionOutcome;
 
@@ -727,6 +745,19 @@ function handleResultTabClick(tabKey: string | number): void {
   void nextTick().then(() => syncResultHighlight("explicit"));
 }
 
+function handleSummaryResultSelect(payload: { executionId: string; result: QueryResult }): void {
+  const editorId = editors.activeId;
+  const execution = queries.execution(editorId, payload.executionId);
+  if (!editorId || !execution || execution.editorId !== editorId) return;
+  const { result } = payload;
+  const outcome = monacoEditor.value?.highlightExecutionSource?.(execution.executionId, result.sql,
+    result.sourceStartOffset, result.sourceEndOffset, { reveal: true });
+  if (outcome === "highlighted") return;
+  const sourceWasProvided = result.sourceStartOffset !== undefined && result.sourceEndOffset !== undefined;
+  if (outcome !== "stale" && !(outcome === "missing" && sourceWasProvided)) return;
+  ElMessage.warning("执行后 SQL 已修改，无法定位原语句");
+}
+
 function openExecutionResult(editorId: string, executionId: string): void {
   if (!editors.tabs.some((tab) => tab.id === editorId)) return;
   editors.activeId = editorId;
@@ -746,21 +777,17 @@ interface ResultLoadingState {
   phase: "starting" | "running" | "cancelling";
   cancelRequested: boolean;
 }
-interface PendingResultBatch {
-  editorId: string;
-  resultIndex: number;
-  operationId: string;
-  resultExecutionId: string;
-  rows: Array<Array<string | null>>;
-  rowIds: string[];
-  nextOffset?: number;
-}
-const pendingResultBatches = new Map<string, PendingResultBatch>();
 const seenPageBatches = new Map<string, Set<number>>();
 const pendingLoadAll = new Map<string, { resolve: () => void; reject: (error: unknown) => void }>();
 const resultReloadRequired = new Set<string>();
-let pendingRowsFrame: number | undefined;
-let pendingRowsTimer: number | undefined;
+const resolvedRemarkKeys = new Set<string>();
+const MAX_ENRICH_QUERIES_PER_EXECUTION = 50;
+const LARGE_BATCH_RESULT_THRESHOLD = 50;
+const queryEventBatcher = new QueryEventBatcher({
+  applyBatch: (editorId, executionId, operations) => {
+    queries.applyExecutionBatch(editorId, executionId, operations);
+  }
+});
 interface AutoRefreshState {
   editorId: string;
   executionId: string;
@@ -793,94 +820,46 @@ function activeResultReloadKey(): string | undefined {
   return tab && execution && result ? resultReloadKey(tab.id, execution.executionId, result.resultIndex) : undefined;
 }
 
+function clearResolvedRemarks(editorId?: string, executionId?: string): void {
+  if (editorId === undefined) { resolvedRemarkKeys.clear(); return; }
+  const prefix = executionId ? `${editorId}:${executionId}:` : `${editorId}:`;
+  for (const key of [...resolvedRemarkKeys]) {
+    if (key.startsWith(prefix)) resolvedRemarkKeys.delete(key);
+  }
+}
+
 function enqueueResultRows(editorId: string, resultIndex: number, rows: Array<Array<string | null>>,
-                           rowIds: string[] | undefined, operationId: string,
+                           rowIds: string[] | undefined, _operationId: string,
                            resultExecutionId: string, offset?: number, publishImmediately = false): void {
   if (!rows.length) return;
-  const result = queries.execution(editorId, resultExecutionId)?.results
-    .find((item) => item.resultIndex === resultIndex);
-  const key = pendingResultKey(editorId, operationId, resultIndex);
-  const pending = pendingResultBatches.get(key);
+  const resolvedExecutionId = resultExecutionId || queries.executions[editorId]?.executionId;
+  const execution = queries.execution(editorId, resolvedExecutionId);
+  const direct = execution?.results[resultIndex];
+  const result = direct?.resultIndex === resultIndex
+    ? direct : execution?.results.find((item) => item.resultIndex === resultIndex);
+  const hasPending = queryEventBatcher.hasPending(editorId, resolvedExecutionId);
   // Publish the first visible batch immediately so the result panel can render
   // while later batches are coalesced into one frame.
-  if (!pending && result && (publishImmediately || (offset === undefined && result.rows.length === 0))) {
-    queries.appendRows(editorId, resultIndex, rows, resultExecutionId, rowIds);
-    return;
-  }
-  const ids = rowIds && rowIds.length === rows.length ? rowIds : rows.map(() => crypto.randomUUID());
-  if (pending) {
-    pending.rows.push(...rows); pending.rowIds.push(...ids);
-    if (offset !== undefined) pending.nextOffset = offset + rows.length;
-  } else {
-    pendingResultBatches.set(key, { editorId, resultIndex, operationId, resultExecutionId,
-      rows: [...rows], rowIds: [...ids], nextOffset: offset === undefined ? undefined : offset + rows.length });
-  }
-  schedulePendingRowsFlush();
+  const immediate = !hasPending && Boolean(result)
+    && (publishImmediately || (offset === undefined && (result?.rows.length ?? 0) === 0));
+  const throttled = (execution?.results.length ?? 0) >= LARGE_BATCH_RESULT_THRESHOLD
+    || (execution?.statementCount ?? 0) >= LARGE_BATCH_RESULT_THRESHOLD;
+  queryEventBatcher.enqueue(editorId, resolvedExecutionId, {
+    kind: "rows", resultIndex, rows, rowIds
+  }, { immediate, throttled });
 }
 
-function schedulePendingRowsFlush(): void {
-  if (pendingRowsFrame === undefined) {
-    const requestFrame = window.requestAnimationFrame;
-    pendingRowsFrame = requestFrame ? requestFrame(() => {
-      pendingRowsFrame = undefined;
-      flushPendingResultBatches();
-    }) : window.setTimeout(() => {
-      pendingRowsFrame = undefined;
-      flushPendingResultBatches();
-    }, 0);
-  }
-  if (pendingRowsTimer === undefined) {
-    pendingRowsTimer = window.setTimeout(() => {
-      pendingRowsTimer = undefined;
-      if (pendingRowsFrame !== undefined) {
-        window.cancelAnimationFrame?.(pendingRowsFrame);
-        window.clearTimeout(pendingRowsFrame);
-        pendingRowsFrame = undefined;
-      }
-      flushPendingResultBatches();
-    }, 50);
-  }
-}
-
-function flushPendingResultBatches(editorId?: string, operationId?: string, resultIndex?: number): void {
-  for (const [key, pending] of [...pendingResultBatches]) {
-    if (editorId !== undefined && pending.editorId !== editorId) continue;
-    if (operationId !== undefined && pending.operationId !== operationId) continue;
-    if (resultIndex !== undefined && pending.resultIndex !== resultIndex) continue;
-    pendingResultBatches.delete(key);
-    if (pending.rows.length) queries.appendRows(pending.editorId, pending.resultIndex, pending.rows,
-      pending.resultExecutionId, pending.rowIds);
-  }
-  if (!pendingResultBatches.size && pendingRowsTimer !== undefined) {
-    window.clearTimeout(pendingRowsTimer);
-    pendingRowsTimer = undefined;
-  }
+function flushPendingResultBatches(editorId?: string, executionId?: string): void {
+  queryEventBatcher.flush(editorId, executionId);
 }
 
 function clearPendingResultBatches(editorId?: string, operationId?: string, resultIndex?: number): void {
-  for (const [key, pending] of [...pendingResultBatches]) {
-    if (editorId !== undefined && pending.editorId !== editorId) continue;
-    if (operationId !== undefined && pending.operationId !== operationId) continue;
-    if (resultIndex !== undefined && pending.resultIndex !== resultIndex) continue;
-    pendingResultBatches.delete(key);
-    seenPageBatches.delete(key);
-  }
+  queryEventBatcher.clear(editorId, operationId || undefined);
   for (const key of [...seenPageBatches.keys()]) {
     const matchesEditor = editorId === undefined || key.startsWith(`${editorId}:`);
     const matchesOperation = operationId === undefined || key.includes(`:${operationId}:`);
     const matchesResult = resultIndex === undefined || key.endsWith(`:${resultIndex}`);
     if (matchesEditor && matchesOperation && matchesResult) seenPageBatches.delete(key);
-  }
-  if (!pendingResultBatches.size) {
-    if (pendingRowsFrame !== undefined) {
-      window.cancelAnimationFrame?.(pendingRowsFrame);
-      window.clearTimeout(pendingRowsFrame);
-      pendingRowsFrame = undefined;
-    }
-    if (pendingRowsTimer !== undefined) {
-      window.clearTimeout(pendingRowsTimer);
-      pendingRowsTimer = undefined;
-    }
   }
 }
 
@@ -1162,6 +1141,8 @@ onBeforeUnmount(() => {
   if (layoutSaveTimer !== undefined) window.clearTimeout(layoutSaveTimer);
   clearAutoRefreshTimer();
   clearPendingResultBatches();
+  queryEventBatcher.dispose();
+  clearResolvedRemarks();
   resultReloadRequired.clear();
   for (const pending of pendingLoadAll.values()) pending.reject(new Error("结果加载已结束"));
   pendingLoadAll.clear();
@@ -1186,12 +1167,21 @@ watch([() => app.theme, () => settings.colorSchemes], ([theme, schemes]) => {
 watch(activeExecutions, (items) => {
   const key = String(activeResultIndex.value);
   const selectedExists = items.some((execution) => execution.executionId === key
-    || execution.results.some((result) => `${execution.executionId}:${result.resultIndex}` === key));
+    || key === `${execution.executionId}:summary`
+    || (key.startsWith(`${execution.executionId}:`) && execution.results.some((result) =>
+      `${execution.executionId}:${result.resultIndex}` === key)));
   if (!selectedExists) activeResultIndex.value = items.length ? items[items.length - 1].executionId : 0;
   selectedResultColumn.value = undefined;
   selectedResultRowCount.value = 0;
   selectedResultStatusText.value = "";
 });
+watch(() => [editors.activeId, activeExecution.value?.executionId, activeResult.value?.resultIndex] as const,
+  ([editorId, executionId, resultIndex]) => {
+    if (!editorId || !executionId || resultIndex === undefined) return;
+    const result = activeResult.value;
+    if (!result || !result.columnDetails?.length) return;
+    void resolveResultColumnRemarks(editorId, executionId, resultIndex, result.sql, result.columnDetails);
+  });
 watch(() => [editors.activeId, activeObjectTreeKey.value, activeCompletionKey.value] as const, () => {
   metadata.activate(activeObjectTreeKey.value, activeCompletionKey.value);
 });
@@ -1344,7 +1334,7 @@ function installEventHandlers(): void {
   }));
   disposers.push(rpc.on("query.started", (raw) => {
     const data = raw as { editorId: string; executionId: string; resultPresentation?: "replace" | "append";
-      statements?: QueryExecutionSource[]; displayType?: "data" | "execution-plan" };
+      statementCount?: number; statements?: QueryExecutionSource[]; displayType?: "data" | "execution-plan" };
     const tab = editors.tabs.find((item) => item.id === data.editorId);
     if (tab?.activeExecutionId && tab.activeExecutionId !== data.executionId) return;
     const timelineSession = executionTimelineSessions.get(data.editorId);
@@ -1364,7 +1354,13 @@ function installEventHandlers(): void {
       resultLoading.value = undefined;
     }
     for (const key of [...resultReloadRequired]) if (key.startsWith(`${data.editorId}:`)) resultReloadRequired.delete(key);
-    clearPendingResultBatches(data.editorId);
+    if (presentation === "replace") {
+      clearPendingResultBatches(data.editorId);
+      clearResolvedRemarks(data.editorId);
+    } else {
+      clearPendingResultBatches(data.editorId, data.executionId);
+      clearResolvedRemarks(data.editorId, data.executionId);
+    }
     const autoRefresh = autoRefreshState.value;
     if (autoRefresh?.refreshing && autoRefresh.editorId === data.editorId && presentation === "replace") {
       autoRefresh.executionId = data.executionId;
@@ -1376,10 +1372,10 @@ function installEventHandlers(): void {
         monacoEditor.value?.releaseExecutionSources?.(execution.executionId);
       }
     }
-    queries.start(data.editorId, data.executionId, presentation, data.displayType);
+    queries.start(data.editorId, data.executionId, presentation, data.displayType, data.statementCount);
     if (editors.activeId === data.editorId) activeResultIndex.value = data.executionId;
-    if (data.statements?.length) {
-      monacoEditor.value?.registerExecutionSources?.(data.executionId, data.statements, data.editorId);
+    if (data.statements !== undefined || (data.statementCount ?? 0) > 0) {
+      monacoEditor.value?.registerExecutionSources?.(data.executionId, data.statements ?? [], data.editorId);
     }
     if (tab) {
       executionNotifications.start({ editorId: data.editorId, executionId: data.executionId,
@@ -1416,10 +1412,9 @@ function installEventHandlers(): void {
     const key = pendingResultKey(data.editorId, data.executionId, data.resultIndex);
     const seen = seenPageBatches.get(key) ?? new Set<number>();
     if (seen.has(data.offset)) return;
-    const pending = pendingResultBatches.get(key);
     const currentRows = queries.execution(data.editorId, data.resultExecutionId)?.results
       .find((result) => result.resultIndex === data.resultIndex)?.rows.length ?? 0;
-    const expected = currentRows + (pending?.rows.length ?? 0);
+    const expected = currentRows + queryEventBatcher.pendingRowCount(data.editorId, data.resultExecutionId, data.resultIndex);
     if (data.offset !== expected) {
       resultReloadRequired.add(resultReloadKey(loading.editorId, loading.resultExecutionId, loading.resultIndex));
       resultLoading.value = { ...loading, phase: "cancelling", cancelRequested: true };
@@ -1442,7 +1437,8 @@ function installEventHandlers(): void {
       || loading.resultIndex !== data.resultIndex || loading.resultExecutionId !== data.resultExecutionId) return;
     const reloadKey = resultReloadKey(loading.editorId, loading.resultExecutionId, loading.resultIndex);
     if (loading.phase === "cancelling" && resultReloadRequired.has(reloadKey)) {
-      clearPendingResultBatches(data.editorId, data.executionId, data.resultIndex);
+      clearPendingResultBatches(data.editorId, data.resultExecutionId, data.resultIndex);
+      seenPageBatches.delete(pendingResultKey(data.editorId, data.executionId, data.resultIndex));
       resultLoading.value = undefined;
       return;
     }
@@ -1452,7 +1448,7 @@ function installEventHandlers(): void {
       resultLoading.value = undefined;
       return;
     }
-    flushPendingResultBatches(data.editorId, data.executionId, data.resultIndex);
+    flushPendingResultBatches(data.editorId, data.resultExecutionId);
     seenPageBatches.delete(pendingResultKey(data.editorId, data.executionId, data.resultIndex));
     const hasMore = Boolean(data.cancelled || data.errorMessage || data.complete === false);
     if (!hasMore) resultReloadRequired.delete(reloadKey);
@@ -1469,7 +1465,9 @@ function installEventHandlers(): void {
   }));
   disposers.push(rpc.on("query.resultMeta", (raw) => {
     const data = raw as QueryResult & { editorId: string; executionId?: string };
-    if (data.executionId && !queries.execution(data.editorId, data.executionId)) return;
+    const resolvedExecutionId = data.executionId ?? queries.executions[data.editorId]?.executionId;
+    const execution = queries.execution(data.editorId, resolvedExecutionId);
+    if (data.executionId && !execution) return;
     const tab = editors.tabs.find((item) => item.id === data.editorId);
     if (data.executionId && tab?.activeExecutionId && tab.activeExecutionId !== data.executionId) return;
     const timelineSession = executionTimelineSessions.get(data.editorId);
@@ -1488,29 +1486,47 @@ function installEventHandlers(): void {
       clearExecutionTimelineStageTimer(data.editorId);
       if (firstResultMeta) advanceExecutionTimeline(data.editorId, "success", data.executionId);
     }
-    queries.addResult(data.editorId, { ...data, rows: [], rowIds: [], complete: false }, data.executionId);
-    void resolveResultColumnRemarks(data.editorId, data.executionId, data.resultIndex, data.sql, data.columnDetails);
+    const existingCount = execution?.results.length ?? 0;
+    const immediate = existingCount === 0 && !queryEventBatcher.hasPending(data.editorId, resolvedExecutionId);
+    const throttled = existingCount >= LARGE_BATCH_RESULT_THRESHOLD
+      || (execution?.statementCount ?? 0) >= LARGE_BATCH_RESULT_THRESHOLD;
+    queryEventBatcher.enqueue(data.editorId, resolvedExecutionId, {
+      kind: "meta",
+      result: { ...data, rows: [], rowIds: [], complete: false }
+    }, { immediate, throttled });
+    if (immediate && editors.activeId === data.editorId && data.columnDetails?.length) {
+      void resolveResultColumnRemarks(data.editorId, resolvedExecutionId, data.resultIndex, data.sql, data.columnDetails);
+    }
   }));
   disposers.push(rpc.on("query.rows", (raw) => {
     const data = raw as { editorId: string; executionId?: string; resultIndex: number;
       rows: Array<Array<string | null>>; rowIds?: string[] };
+    const resolvedExecutionId = data.executionId ?? queries.executions[data.editorId]?.executionId;
     if (data.executionId && !queries.execution(data.editorId, data.executionId)) return;
     const tab = editors.tabs.find((item) => item.id === data.editorId);
     if (data.executionId && tab?.busy && tab.activeExecutionId && tab.activeExecutionId !== data.executionId) return;
     enqueueResultRows(data.editorId, data.resultIndex, data.rows, data.rowIds,
-      data.executionId ?? "", data.executionId ?? "");
+      resolvedExecutionId ?? "", resolvedExecutionId ?? "");
   }));
   disposers.push(rpc.on("query.resultComplete", (raw) => {
     const data = raw as { editorId: string; executionId?: string; resultIndex: number } & Partial<QueryResult>;
-    if (data.executionId && !queries.execution(data.editorId, data.executionId)) return;
+    const resolvedExecutionId = data.executionId ?? queries.executions[data.editorId]?.executionId;
+    const execution = queries.execution(data.editorId, resolvedExecutionId);
+    if (data.executionId && !execution) return;
     const tab = editors.tabs.find((item) => item.id === data.editorId);
     if (data.executionId && tab?.busy && tab.activeExecutionId && tab.activeExecutionId !== data.executionId) return;
-    flushPendingResultBatches(data.editorId, data.executionId ?? "", data.resultIndex);
     if (data.errorMessage) {
       clearExecutionTimelineSession(data.editorId);
       if (tab?.executionTimelineStage === "success") editors.patch(data.editorId, { executionTimelineStage: undefined });
     }
-    queries.completeResult(data.editorId, data.resultIndex, data, data.executionId);
+    const existingCount = execution?.results.length ?? 0;
+    const hasPending = queryEventBatcher.hasPending(data.editorId, resolvedExecutionId);
+    const immediate = !hasPending && existingCount <= 1 && data.resultIndex === 0;
+    const throttled = existingCount >= LARGE_BATCH_RESULT_THRESHOLD
+      || (execution?.statementCount ?? 0) >= LARGE_BATCH_RESULT_THRESHOLD;
+    queryEventBatcher.enqueue(data.editorId, resolvedExecutionId, {
+      kind: "complete", resultIndex: data.resultIndex, values: data
+    }, { immediate, throttled });
   }));
   disposers.push(rpc.on("query.executionComplete", (raw) => {
     const data = raw as { editorId: string; executionId: string; cancelled: boolean; failed: boolean;
@@ -1539,7 +1555,7 @@ function installEventHandlers(): void {
       executionTimelineStage: undefined
     });
     if (!data.cancelled && !data.failed) {
-      for (const result of completedResults) void enrichCompletionStructure(data.editorId, data.executionId, result.resultIndex);
+      void enrichExecutionCompletionStructures(data.editorId, completedResults);
     }
     scheduleDraft(data.editorId);
     app.status = data.terminationReason === "connection-aborted" ? "连接已被任务管理器强制断开"
@@ -1778,40 +1794,62 @@ async function resolveResultColumnRemarks(editorId: string, executionId: string 
   const context = connections.completionContext(tab?.connection);
   if (!resolvedExecutionId || !tab?.connection || !context
       || !columnDetails?.some((column) => !column.remarks && column.name)) return;
+  const remarkKey = `${editorId}:${resolvedExecutionId}:${resultIndex}`;
+  if (resolvedRemarkKeys.has(remarkKey)) return;
+  resolvedRemarkKeys.add(remarkKey);
   try {
     const resolved = await completionClient.resolveResultColumnRemarks(context.key, tab.connection.providerId,
       sql, columnDetails.flatMap((column, index) => column.remarks || !column.name ? [] : [{
         index, catalog: column.catalog, schema: column.schema, table: column.table, name: column.name
       }]));
+    if (!resolved.length) return;
     queries.applyColumnRemarks(editorId, resolvedExecutionId, resultIndex, resolved);
   } catch {
+    resolvedRemarkKeys.delete(remarkKey);
     // 字段备注是可选展示信息；缓存不可用或损坏不能影响查询结果。
   }
 }
 
-async function enrichCompletionStructure(editorId: string, executionId: string, resultIndex: number): Promise<void> {
+async function enrichExecutionCompletionStructures(editorId: string, completedResults: QueryResult[]): Promise<void> {
+  if (!completedResults.length) return;
   const tab = editors.tabs.find((item) => item.id === editorId);
-  const result = queries.execution(editorId, executionId)?.results.find((item) => item.resultIndex === resultIndex);
   const context = connections.completionContext(tab?.connection);
-  if (!tab?.connection || !context || !result?.complete || result.errorMessage) return;
+  if (!tab?.connection || !context) return;
   if (tab.connection.providerId !== "oracle" && tab.connection.providerId !== "oceanbase-oracle") return;
-  try {
-    if (result.type.toUpperCase() === "DDL") {
-      await completionClient.invalidateStructure(context.key, tab.connection.providerId, result.sql);
-      return;
+
+  const seenDdl = new Set<string>();
+  const seenQueries = new Set<string>();
+  let enrichedQueries = 0;
+  for (const result of completedResults) {
+    if (!result.complete || result.errorMessage) continue;
+    const type = result.type.toUpperCase();
+    const normalizedSql = result.sql.trim();
+    if (!normalizedSql) continue;
+    if (type === "DDL") {
+      if (seenDdl.has(normalizedSql)) continue;
+      seenDdl.add(normalizedSql);
+      try {
+        await completionClient.invalidateStructure(context.key, tab.connection.providerId, result.sql);
+      } catch { /* 延迟补充失败不能影响查询结果 */ }
+      continue;
     }
-    if (result.type.toUpperCase() !== "QUERY") return;
-    await completionClient.enrichQuery({
-      cacheKey: context.key,
-      providerId: tab.connection.providerId,
-      workspaceId: rpc.activeWorkspaceId,
-      clientId: rpc.activeClientId,
-      editorId,
-      sql: result.sql,
-      columns: result.columnDetails ?? []
-    });
-  } catch {
-    // 字段类型是可延迟补充信息；失败不能影响查询结果或已有字段备注。
+    if (type !== "QUERY" || enrichedQueries >= MAX_ENRICH_QUERIES_PER_EXECUTION) continue;
+    if (seenQueries.has(normalizedSql)) continue;
+    seenQueries.add(normalizedSql);
+    enrichedQueries += 1;
+    try {
+      await completionClient.enrichQuery({
+        cacheKey: context.key,
+        providerId: tab.connection.providerId,
+        workspaceId: rpc.activeWorkspaceId,
+        clientId: rpc.activeClientId,
+        editorId,
+        sql: result.sql,
+        columns: result.columnDetails ?? []
+      });
+    } catch {
+      // 字段类型是可延迟补充信息；失败不能影响查询结果或已有字段备注。
+    }
   }
 }
 
@@ -2969,6 +3007,8 @@ async function closeTab(id: string): Promise<boolean> {
   }
   if (tab.activeExecutionId) executionNotifications.clearExecution(tab.activeExecutionId);
   executionAttention.clearEditor(id);
+  clearPendingResultBatches(id);
+  clearResolvedRemarks(id);
   for (const key of [...resultReloadRequired]) if (key.startsWith(`${id}:`)) resultReloadRequired.delete(key);
   clearExecutionTimelineSession(id);
   resultEdits.finishEditor(id); queries.clearEditor(id); editors.remove(id);
@@ -3527,7 +3567,8 @@ async function closeTemporaryResult(executionId: string): Promise<void> {
   }
   const loading = resultLoading.value;
   if (loading?.editorId === tab.id && activeExecution.value?.executionId === executionId) {
-    clearPendingResultBatches(tab.id, loading.executionId, loading.resultIndex);
+    clearPendingResultBatches(tab.id, loading.resultExecutionId, loading.resultIndex);
+    seenPageBatches.delete(pendingResultKey(tab.id, loading.executionId, loading.resultIndex));
     resultReloadRequired.delete(resultReloadKey(loading.editorId, loading.resultExecutionId, loading.resultIndex));
     rejectPendingLoadAll(tab.id, loading.executionId, new Error("结果已关闭"));
     resultLoading.value = undefined;
@@ -3543,6 +3584,8 @@ async function closeTemporaryResult(executionId: string): Promise<void> {
     const closedIndex = previous.findIndex(item => item.executionId === executionId);
     const wasActive = editors.activeId === tab.id && activeExecution.value?.executionId === executionId;
     monacoEditor.value?.releaseExecutionSources?.(executionId);
+    clearPendingResultBatches(tab.id, executionId);
+    clearResolvedRemarks(tab.id, executionId);
     resultEdits.finishExecution(tab.id, executionId);
     queries.removeExecution(tab.id, executionId);
     const remaining = queries.executionList(tab.id);

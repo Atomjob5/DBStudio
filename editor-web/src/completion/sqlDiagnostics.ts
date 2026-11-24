@@ -10,7 +10,7 @@ import {
 } from "../sqlCompletion";
 import type { CompletionIndex, CompletionSource } from "../sqlCompletion";
 import { completionDialect } from "./sqlDialect";
-import { lexStatementAt, scanSqlStructure } from "./sqlLexer";
+import { lexSqlRange, scanSqlStructure } from "./sqlLexer";
 import type { SqlStatementRange, SqlToken } from "./sqlLexer";
 
 const COLUMN_CLAUSES = new Set(["select", "where", "on", "group", "order", "having", "set", "returning"]);
@@ -105,9 +105,7 @@ function structureDiagnostics(issues: ReturnType<typeof scanSqlStructure>["issue
 function diagnoseStatement(index: CompletionIndex, metadataAvailable: boolean, providerId: string, sql: string,
                            range: SqlStatementRange, diagnostics: SqlDiagnostic[], quickFixes: SqlQuickFix[]): void {
   const dialect = completionDialect(providerId);
-  const cursor = Math.max(range.start, range.end - 1);
-  const statement = lexStatementAt(sql, cursor, dialect);
-  const tokens = statement.tokens.filter((token) => token.start >= range.start && token.end <= range.end);
+  const tokens = lexSqlRange(sql, range.start, range.end, dialect);
   if (!tokens.length) return;
   const rootKind = statementKind(tokens, 0, 0);
   if (!rootKind) return;

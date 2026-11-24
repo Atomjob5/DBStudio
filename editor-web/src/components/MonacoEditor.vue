@@ -78,8 +78,10 @@ const models = new Map<string, monaco.editor.ITextModel>();
 const modelKeys = new WeakMap<monaco.editor.ITextModel, string>();
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
 const mirrorListeners = new Map<string, monaco.IDisposable>();
+const MAX_TRACKED_SOURCE_DECORATIONS = 200;
 interface SourceAnchor extends QueryExecutionSource { modelKey: string; decorationId: string; }
 const sourceAnchors = new Map<string, Map<string, SourceAnchor>>();
+const lightweightSourceExecutions = new Map<string, string>();
 let resultHighlight: { executionId: string; modelKey: string; decorationId: string } | undefined;
 const modelSynchronizer = new CompletionModelSynchronizer(completionClient);
 let contentListener: monaco.IDisposable | undefined;
@@ -636,10 +638,16 @@ function registerExecutionSources(executionId: string, sources: QueryExecutionSo
   releaseExecutionSources(executionId);
   const model = models.get(key);
   if (!model) return;
+  if (!sources.length || sources.length > MAX_TRACKED_SOURCE_DECORATIONS) {
+    lightweightSourceExecutions.set(executionId, key);
+    return;
+  }
+  const text = model.getValue();
+  const textLength = text.length;
   const valid = sources.filter((source) => Number.isInteger(source.startOffset)
     && Number.isInteger(source.endOffset) && source.startOffset >= 0
-    && source.endOffset > source.startOffset && source.endOffset <= model.getValue().length
-    && model.getValue().slice(source.startOffset, source.endOffset) === source.sql);
+    && source.endOffset > source.startOffset && source.endOffset <= textLength
+    && text.slice(source.startOffset, source.endOffset) === source.sql);
   if (!valid.length) return;
   const decorations = valid.map((source) => {
     const start = model.getPositionAt(source.startOffset);
@@ -661,25 +669,36 @@ function registerExecutionSources(executionId: string, sources: QueryExecutionSo
 }
 
 function releaseExecutionSources(executionId: string): void {
+  lightweightSourceExecutions.delete(executionId);
   const anchors = sourceAnchors.get(executionId);
-  if (!anchors) return;
-  const byModel = new Map<string, string[]>();
-  anchors.forEach((anchor) => byModel.set(anchor.modelKey,
-    [...(byModel.get(anchor.modelKey) ?? []), anchor.decorationId]));
-  byModel.forEach((ids, key) => models.get(key)?.deltaDecorations(ids, []));
-  sourceAnchors.delete(executionId);
+  if (anchors) {
+    const byModel = new Map<string, string[]>();
+    anchors.forEach((anchor) => {
+      const ids = byModel.get(anchor.modelKey);
+      if (ids) ids.push(anchor.decorationId);
+      else byModel.set(anchor.modelKey, [anchor.decorationId]);
+    });
+    byModel.forEach((ids, key) => models.get(key)?.deltaDecorations(ids, []));
+    sourceAnchors.delete(executionId);
+  }
   if (resultHighlight?.executionId === executionId) clearResultHighlight();
 }
 
 function releaseEditorSources(key = props.modelKey): void {
+  for (const [executionId, modelKey] of lightweightSourceExecutions) {
+    if (modelKey === key) lightweightSourceExecutions.delete(executionId);
+  }
   for (const [executionId, anchors] of sourceAnchors) {
-    const ids = [...anchors.values()].filter((anchor) => anchor.modelKey === key)
-      .map((anchor) => anchor.decorationId);
+    const ids: string[] = [];
+    for (const [anchorKey, anchor] of anchors) {
+      if (anchor.modelKey === key) {
+        ids.push(anchor.decorationId);
+        anchors.delete(anchorKey);
+      }
+    }
     if (!ids.length) continue;
     models.get(key)?.deltaDecorations(ids, []);
-    const remaining = new Map([...anchors].filter(([, anchor]) => anchor.modelKey !== key));
-    if (remaining.size) sourceAnchors.set(executionId, remaining);
-    else sourceAnchors.delete(executionId);
+    if (!anchors.size) sourceAnchors.delete(executionId);
   }
   if (resultHighlight?.modelKey === key) clearResultHighlight();
 }
@@ -803,12 +822,24 @@ function highlightExecutionSource(executionId: string, sql: string, startOffset?
                                   endOffset?: number, options: { reveal?: boolean } = {}): "highlighted" | "stale" | "missing" {
   clearResultHighlight();
   if (startOffset === undefined || endOffset === undefined) return "missing";
+  const model = models.get(props.modelKey);
+  if (!model) return "missing";
+  let range: monaco.Range | null = null;
   const anchors = sourceAnchors.get(executionId);
   const anchor = anchors?.get(sourceKey({ sql, startOffset, endOffset }));
-  if (!anchor) return "missing";
-  const model = models.get(props.modelKey);
-  const range = model?.getDecorationRange(anchor.decorationId);
-  if (!model || !range) return "missing";
+  if (anchor) {
+    range = model.getDecorationRange(anchor.decorationId);
+    if (!range) return "missing";
+  } else if (lightweightSourceExecutions.get(executionId) === props.modelKey) {
+    if (!Number.isInteger(startOffset) || !Number.isInteger(endOffset)
+        || startOffset < 0 || endOffset <= startOffset) return "missing";
+    if (endOffset > model.getValueLength()) return "stale";
+    const start = model.getPositionAt(startOffset);
+    const end = model.getPositionAt(endOffset);
+    range = new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
+  } else {
+    return "missing";
+  }
   if (model.getValueInRange(range) !== sql) return "stale";
   const ids = model.deltaDecorations([], [{ range, options: {
     className: "dbstudio-sql-result-highlight",
@@ -917,9 +948,14 @@ onBeforeUnmount(() => {
   mirrorListeners.clear();
   modelSynchronizer.releaseAll();
   clearResultHighlight();
+  lightweightSourceExecutions.clear();
+  const byModel = new Map<string, string[]>();
   sourceAnchors.forEach((anchors) => anchors.forEach((anchor) => {
-    models.get(anchor.modelKey)?.deltaDecorations([anchor.decorationId], []);
+    const ids = byModel.get(anchor.modelKey);
+    if (ids) ids.push(anchor.decorationId);
+    else byModel.set(anchor.modelKey, [anchor.decorationId]);
   }));
+  byModel.forEach((ids, key) => models.get(key)?.deltaDecorations(ids, []));
   sourceAnchors.clear();
   viewStates.clear();
   instance.value?.dispose();
