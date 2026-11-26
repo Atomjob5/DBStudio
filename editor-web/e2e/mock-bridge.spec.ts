@@ -3296,25 +3296,32 @@ test("help center covers every topic and preserves the active query", async ({ p
   const version = dialog.getByRole("combobox", { name: "筛选功能版本" });
   const close = dialog.getByRole("button", { name: "关闭帮助中心" });
   async function checkHeader() {
-    const selectRect = (await version.boundingBox())!;
-    const closeRect = (await close.boundingBox())!;
-    expect(Math.abs(selectRect.y + selectRect.height / 2 - closeRect.y - closeRect.height / 2)).toBeLessThan(1);
-    expect(closeRect.x - selectRect.x - selectRect.width).toBeCloseTo(8, 0);
+    await expect.poll(async () => {
+      const selectRect = await version.boundingBox();
+      const closeRect = await close.boundingBox();
+      if (!selectRect || !closeRect) return false;
+      const centerDiff = Math.abs(selectRect.y + selectRect.height / 2 - closeRect.y - closeRect.height / 2);
+      const gap = closeRect.x - selectRect.x - selectRect.width;
+      return centerDiff < 1 && Math.abs(gap - 8) < 0.5;
+    }).toBe(true);
   }
   await openHelp();
   await expect(dialog.getByRole("heading", { name: "帮助中心" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(version).toBeFocused();
   await version.press("v");
-  await expect(version).toHaveValue("v1.5");
+  await expect(version).toHaveValue("v1.6");
   await version.selectOption("");
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
   await checkHeader();
   await expect(dialog.locator("nav details")).toHaveCount(12);
   await dialog.screenshot({ path: testInfo.outputPath("help-workspace-light.png") });
-  await dialog.locator("summary", { hasText: "结果集" }).click();
-  await dialog.getByRole("button", { name: "SQL 生成", exact: true }).click();
+  const sqlGenButton = dialog.getByRole("button", { name: "SQL 生成", exact: true });
+  if (!(await sqlGenButton.isVisible())) {
+    await dialog.locator("summary", { hasText: "结果集" }).click();
+  }
+  await sqlGenButton.click();
   await expect(dialog.locator("article li").last()).toContainText("v1.1");
   await expect(dialog.getByLabel("SQL 生成操作示意")).toContainText("复制为 SELECT 语句");
   const diagram = dialog.locator(".help-demo");
@@ -3392,8 +3399,9 @@ test("help center covers every topic and preserves the active query", async ({ p
   const picker = dialog.getByRole("combobox", { name: "目录", exact: true });
   await expect(picker).toBeVisible();
   await checkHeader();
-  await expect(version.locator("option")).toHaveText(["全部版本", "v1.5", "v1.1", "v1.0"]);
+  await expect(version.locator("option")).toHaveText(["全部版本", "v1.6", "v1.5", "v1.1", "v1.0"]);
   for (const [release, title, step] of [
+    ["v1.6", "复制格式", "按原文输出"], ["v1.6", "结果编辑", "SELECT a.field"],
     ["v1.5", "结果编辑", "批量粘贴"], ["v1.5", "连接导入", "Navicat"], ["v1.1", "SQL 生成", "SELECT"],
     ["v1.0", "SQL 生成", "IN 条件"],
   ]) {
@@ -3417,7 +3425,7 @@ test("help center covers every topic and preserves the active query", async ({ p
   await page.setViewportSize({ width: 450, height: 680 });
   await expect(dialog.locator("li.matched")).toHaveCount(0);
   const titles = await picker.locator("option").allTextContents();
-  expect(titles).toHaveLength(62);
+  expect(titles).toHaveLength(63);
   expect(new Set(titles).size).toBe(titles.length);
   for (const title of titles) {
     await picker.selectOption({ label: title });

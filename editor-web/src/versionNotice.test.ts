@@ -25,6 +25,7 @@ describe("version upgrade notice", () => {
 
   it("compares semantic versions numerically", () => {
     expect(compareReleaseVersions("1.10.0", "1.3.0")).toBeGreaterThan(0);
+    expect(compareReleaseVersions("1.5.2", "1.5.1")).toBeGreaterThan(0);
     expect(compareReleaseVersions("1.5.1", "1.5.0")).toBeGreaterThan(0);
     expect(compareReleaseVersions("v1.5.0", "1.5.0")).toBe(0);
     expect(compareReleaseVersions("1.4.9", "1.5.0")).toBeLessThan(0);
@@ -51,6 +52,13 @@ describe("version upgrade notice", () => {
     expect(resolveUpgradeNotice("1.5.1")).toEqual({
       version: "1.5.1",
       previousVersion: "1.5.0",
+      helpVersion: "v1.5"
+    });
+
+    markVersionSeen("1.5.1");
+    expect(resolveUpgradeNotice("1.5.2")).toEqual({
+      version: "1.5.2",
+      previousVersion: "1.5.1",
       helpVersion: "v1.5"
     });
   });
