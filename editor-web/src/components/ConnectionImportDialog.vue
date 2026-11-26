@@ -113,9 +113,10 @@ import {
   HidePasswordIcon, ShowPasswordIcon, StatusSuccessIcon as CircleCheckFilled, UploadCloudIcon as UploadFilled
 } from "../icons";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessageBox } from "element-plus";
 import type { UploadFile } from "element-plus";
 import { rpc } from "../bridge/rpc";
+import { notify } from "../notifications";
 import ConnectionImportClassification from "./ConnectionImportClassification.vue";
 import type {
   ConnectionField, ConnectionImportPreview, ConnectionImportResult, ConnectionImportRow,
@@ -159,8 +160,8 @@ async function refreshCatalog(): Promise<void> {
     refreshedCatalog.value = fresh;
     reclassifyRows();
     rows.value.forEach((row) => { row.testStatus = "untested"; row.testMessage = ""; });
-    ElMessage.success("目录已刷新，请重新检查新增和修改结果");
-  } catch (error) { if (currentSession === session) ElMessage.error(errorMessage(error)); }
+    notify.success("目录已刷新，请重新检查新增和修改结果");
+  } catch (error) { if (currentSession === session) notify.error(errorMessage(error)); }
   finally { if (currentSession === session) refreshingCatalog.value = false; }
 }
 
@@ -200,7 +201,7 @@ function formatFileSize(size: number): string {
 async function downloadTemplate(): Promise<void> {
   templateDownloading.value = true;
   try { await rpc.downloadConnectionTemplate(); }
-  catch (error) { ElMessage.error(errorMessage(error)); }
+  catch (error) { notify.error(errorMessage(error)); }
   finally { templateDownloading.value = false; }
 }
 async function previewFile(): Promise<void> {
@@ -219,7 +220,7 @@ async function previewFile(): Promise<void> {
   } catch (error) {
     if (currentSession !== session) return;
     uploadError.value = errorMessage(error);
-    ElMessage.error(uploadError.value);
+    notify.error(uploadError.value);
   }
   finally { if (currentSession === session) previewing.value = false; }
 }
@@ -381,9 +382,9 @@ async function commitImport(): Promise<void> {
     if (editForm.value) editForm.value.password = "";
     selectedFile.value = undefined; credentialsFile.value = undefined;
     emit("imported", result); emit("update:modelValue", false);
-    ElMessage.success(`导入完成：新增 ${result.createdProfiles} 个，更新 ${result.updatedProfiles} 个连接`);
+    notify.success(`导入完成：新增 ${result.createdProfiles} 个，更新 ${result.updatedProfiles} 个连接`);
     reset();
-  } catch (error) { ElMessage.error(errorMessage(error)); }
+  } catch (error) { notify.error(errorMessage(error)); }
   finally { committing.value = false; }
 }
 function reclassifyRows(editedRowId = "", draft = rows.value): void {

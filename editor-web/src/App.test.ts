@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, nextTick } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import ElementPlus, { ElMessage, ElMessageBox } from "element-plus";
+import ElementPlus, { ElMessageBox } from "element-plus";
 import App from "./App.vue";
+import { notify, resetNotifications } from "./notifications";
 import { useConnectionStore } from "./stores/connection";
 import { useAppStore } from "./stores/app";
 import { useEditorStore } from "./stores/editor";
@@ -115,6 +116,7 @@ describe("App result loading status toolbar", () => {
 
   beforeEach(async () => {
     setActivePinia(createPinia());
+    resetNotifications();
     Object.defineProperty(window, "localStorage", { configurable: true, value: window.sessionStorage });
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: window.sessionStorage });
     window.localStorage.clear();
@@ -168,6 +170,7 @@ describe("App result loading status toolbar", () => {
     ElMessageBox.close();
     document.body.querySelectorAll(".el-overlay").forEach((element) => element.remove());
     wrapper.unmount();
+    resetNotifications();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -213,7 +216,7 @@ describe("App result loading status toolbar", () => {
 
   it("silently records the current version on a fresh installation without showing any upgrade prompt", async () => {
     expect(window.localStorage.getItem(VERSION_LAST_SEEN_KEY)).toBe(CURRENT_APP_VERSION);
-    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(false);
+    expect(wrapper.find('.app-toast-card[data-notification-id="system:upgrade"]').exists()).toBe(false);
     expect(wrapper.get('button[aria-label="更多操作"]').classes()).not.toContain("has-upgrade-dot");
   });
 
@@ -229,17 +232,17 @@ describe("App result loading status toolbar", () => {
     await flushPromises();
     await nextTick();
 
-    const banner = wrapper.get(".upgrade-notice-banner");
+    const banner = wrapper.get('.app-toast-card[data-notification-id="system:upgrade"]');
     expect(banner.text()).toContain(`已更新至 v${CURRENT_APP_VERSION}`);
     expect(wrapper.get('button[aria-label="更多操作"]').classes()).toContain("has-upgrade-dot");
 
-    await banner.get(".upgrade-notice-banner__action").trigger("click");
+    await banner.get(".app-toast-card__action").trigger("click");
     await flushPromises();
     await nextTick();
 
     expect(vm.helpVisible).toBe(true);
     expect(vm.helpInitialVersion).toBe("v1.5");
-    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(false);
+    expect(wrapper.find('.app-toast-card[data-notification-id="system:upgrade"]').exists()).toBe(false);
     expect(wrapper.get('button[aria-label="更多操作"]').classes()).not.toContain("has-upgrade-dot");
     expect(window.localStorage.getItem(VERSION_LAST_SEEN_KEY)).toBe(CURRENT_APP_VERSION);
 
@@ -247,7 +250,7 @@ describe("App result loading status toolbar", () => {
       state: "available", recoveryState: "none", unsavedEditorCount: 0, transactionCount: 0 });
     await flushPromises();
     await nextTick();
-    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(false);
+    expect(wrapper.find('.app-toast-card[data-notification-id="system:upgrade"]').exists()).toBe(false);
   });
 
   it("dismisses the non-blocking upgrade notice and remembers dismissal across workspace re-entry", async () => {
@@ -258,11 +261,12 @@ describe("App result loading status toolbar", () => {
     await flushPromises();
     await nextTick();
 
-    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(true);
-    await wrapper.get('button[aria-label="关闭更新提示"]').trigger("click");
+    expect(wrapper.find('.app-toast-card[data-notification-id="system:upgrade"]').exists()).toBe(true);
+    const card = wrapper.get('.app-toast-card[data-notification-id="system:upgrade"]');
+    await card.get('button[aria-label="关闭通知"]').trigger("click");
     await nextTick();
 
-    expect(wrapper.find(".upgrade-notice-banner").exists()).toBe(false);
+    expect(wrapper.find('.app-toast-card[data-notification-id="system:upgrade"]').exists()).toBe(false);
     expect(window.localStorage.getItem(VERSION_LAST_SEEN_KEY)).toBe(CURRENT_APP_VERSION);
   });
 
@@ -432,7 +436,7 @@ describe("App result loading status toolbar", () => {
   });
 
   it("defers a stale source warning until the result tab is clicked", async () => {
-    const warning = vi.spyOn(ElMessage, "warning").mockImplementation(() => undefined as never);
+    const warning = vi.spyOn(notify, "warning").mockImplementation(() => "");
     const editors = useEditorStore();
     const queries = useQueryStore();
     editors.add({ id: "editor-stale-source", title: "查询 4", content: "SELECT 1", dirty: false,
@@ -552,7 +556,7 @@ describe("App result loading status toolbar", () => {
     const editors = useEditorStore();
     rpcMock.saveEditorDraft.mockRejectedValueOnce(new Error("draft failed"));
     vi.spyOn(ElMessageBox, "prompt").mockResolvedValue({ value: "新名称", action: "confirm" } as never);
-    const messageSpy = vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    const messageSpy = vi.spyOn(notify, "error").mockImplementation(() => "");
 
     const vm = wrapper.vm as unknown as { handleEditorTabCommand: (command: string, id: string) => Promise<void> };
     await vm.handleEditorTabCommand("rename", "bootstrap-editor");
@@ -749,7 +753,7 @@ describe("App result loading status toolbar", () => {
     edits.stage("bootstrap-editor", "execution-edit", 0, 0, 1, "NEW", "UNKNOWN");
     const errorMessage = "确认结果修改失败：order_status 不在允许的枚举值中";
     rpcRequest.mockRejectedValueOnce(new Error(errorMessage));
-    const error = vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    const error = vi.spyOn(notify, "error").mockImplementation(() => "");
     await nextTick();
 
     const post = wrapper.get('button[aria-label="应用更改"]');
@@ -778,7 +782,7 @@ describe("App result loading status toolbar", () => {
     rpcRequest.mockRejectedValueOnce(Object.assign(new Error("批量应用失败"), {
       details: { operationId: "update:row-1", columnIndex: 1 }
     }));
-    vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    vi.spyOn(notify, "error").mockImplementation(() => "");
     await nextTick(); await wrapper.get('button[aria-label="应用更改"]').trigger("click"); await flushPromises();
     expect(edits.canUndo("bootstrap-editor", "execution-edit", 0)).toBe(true);
     expect(edits.session("bootstrap-editor", "execution-edit", 0)?.cells.find(cell => cell.columnIndex === 1)?.error)
@@ -858,7 +862,7 @@ describe("App result loading status toolbar", () => {
       if (type === "query.execute") return { executionId: "must-not-run" };
       return {};
     });
-    const error = vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    const error = vi.spyOn(notify, "error").mockImplementation(() => "");
 
     const execution = executeFromApp(wrapper);
     await expectResultDecision("未应用的数据修改");
@@ -903,7 +907,7 @@ describe("App result loading status toolbar", () => {
 
   it("keeps edit mode open until pending drafts are applied or undone", async () => {
     const edits = seedEditableResult(true);
-    const warning = vi.spyOn(ElMessage, "warning").mockImplementation(() => undefined as never);
+    const warning = vi.spyOn(notify, "warning").mockImplementation(() => "");
     await nextTick();
 
     await wrapper.get('button[aria-label="切换结果编辑模式"]').trigger("click");
@@ -1020,7 +1024,7 @@ describe("App result loading status toolbar", () => {
     expect(rpcRequest).toHaveBeenLastCalledWith("settings.update", {
       key: "result.seniorModeFontSize", value: "34"
     });
-    const error = vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    const error = vi.spyOn(notify, "error").mockImplementation(() => "");
     rpcRequest.mockRejectedValueOnce(new Error("保存失败"));
     await vm.updateSeniorModeFontSize(28);
     expect(settings.seniorModeFontSize).toBe(34);
@@ -1117,7 +1121,7 @@ describe("App result loading status toolbar", () => {
     await vm.updateColumnJumpPanelPinned(true);
     expect(settings.columnJumpPanelPinned).toBe(true);
     expect(rpcRequest).toHaveBeenLastCalledWith("settings.update", { key: "result.columnJumpPanelPinned", value: "true" });
-    const error = vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    const error = vi.spyOn(notify, "error").mockImplementation(() => "");
     rpcRequest.mockRejectedValueOnce(new Error("保存失败"));
     await vm.updateColumnJumpPanelPinned(false);
     expect(settings.columnJumpPanelPinned).toBe(true);
@@ -1591,8 +1595,8 @@ describe("App result loading status toolbar", () => {
     editors.patch("bootstrap-editor", { content: "UPDATE orders SET status = 'closed'", connection: completionProfile(),
       connectionState: "active", busy: false, executionPhase: "idle" });
     rpcRequest.mockRejectedValueOnce(Object.assign(new Error("risk"), { code: "RISK_REEXECUTION_REQUIRED" }));
-    const warning = vi.spyOn(ElMessage, "warning").mockImplementation(() => undefined as never);
-    const error = vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    const warning = vi.spyOn(notify, "warning").mockImplementation(() => "");
+    const error = vi.spyOn(notify, "error").mockImplementation(() => "");
 
     await executeFromApp(wrapper);
 
@@ -2299,10 +2303,11 @@ describe("App result loading status toolbar", () => {
     await nextTick();
     expect(wrapper.get(".status-execution-zone").text()).toBe("已选中 3 行");
     expect(wrapper.get(".status-execution-zone").text()).not.toContain("执行完成");
-    expect(wrapper.get(".status-system-zone").text()).toContain("未选择链接");
+    expect(wrapper.get(".status-system-zone").text().trim()).toBe("");
+    expect(wrapper.get('button[aria-label="系统状态和通知"]').classes()).toContain("is-icon-only");
   });
 
-  it("shows the configured auto-commit mode in the system status", async () => {
+  it("omits permanent idle session status in the status bar while surfacing abnormal session alerts", async () => {
     const connections = useConnectionStore();
     const editors = useEditorStore();
     const settings = useSettingsStore();
@@ -2313,7 +2318,80 @@ describe("App result loading status toolbar", () => {
     settings.autoCommit = true;
     await nextTick();
 
-    expect(wrapper.get(".status-system-zone").text()).toContain("链接正常 · 自动提交开启");
+    expect(wrapper.get(".status-system-zone").text().trim()).toBe("");
+
+    editors.patch("bootstrap-editor", { connectionState: "credentials-required" });
+    await nextTick();
+    expect(wrapper.get(".status-system-zone").text()).toContain("需要重新输入密码");
+
+    editors.patch("bootstrap-editor", { connectionState: "unbound" });
+    await nextTick();
+    expect(wrapper.get(".status-system-zone").text()).toContain("链接配置不可用");
+  });
+
+  it("does not raise transport offline alerts on the startup chooser before opening a workspace", async () => {
+    wrapper.unmount();
+    setActivePinia(createPinia());
+    resetNotifications();
+    wrapper = mount(App, {
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          ConnectionDialog: true, ConnectionManagerPanel: true, CsvImportDialog: true, HistoryDrawer: true,
+          MonacoEditor: MonacoEditorStub, ObjectExplorer: true, SettingsDrawer: true, WorkspaceChooser: true
+        }
+      }
+    });
+    await flushPromises();
+    const app = useAppStore();
+    app.setTransportState("offline");
+    await nextTick();
+
+    expect(wrapper.find('.app-toast-card[data-notification-id="system:transport"]').exists()).toBe(false);
+    expect(wrapper.find(".status-system-zone .notification-badge").exists()).toBe(false);
+
+    const vm = wrapper.vm as unknown as { openWorkspace: (workspace: unknown) => Promise<void> };
+    await vm.openWorkspace({ id: "workspace-1", name: "测试空间", createdAt: "2026-01-01", updatedAt: "2026-01-01",
+      state: "available", recoveryState: "none", unsavedEditorCount: 0, transactionCount: 0 });
+    await flushPromises();
+    app.setTransportState("offline");
+    await nextTick();
+
+    const transportToast = wrapper.get('.app-toast-card[data-notification-id="system:transport"]');
+    expect(transportToast.text()).toContain("事件通道不可用");
+  });
+
+  it("opens the frosted glass notification drawer from the status bar with unified time-grouped entries and marks all read", async () => {
+    notify.error("无法连接数据库", { title: "连接失败" });
+    await nextTick();
+
+    expect(wrapper.find('.app-toast-card[data-tone="error"]').exists()).toBe(true);
+    expect(wrapper.get(".status-system-zone .notification-badge").text()).toBe("1");
+
+    await wrapper.get('button[aria-label="系统状态和通知"]').trigger("click");
+    await flushPromises();
+    await nextTick();
+
+    const drawer = document.body.querySelector(".notification-center-drawer");
+    expect(drawer).not.toBeNull();
+    expect(drawer?.textContent).toContain("刚刚");
+    expect(drawer?.textContent).not.toContain("未选择链接");
+    expect(drawer?.textContent).not.toContain("链接正常");
+    expect(drawer?.textContent).toContain("无法连接数据库");
+
+    // Floating toast stack hides while drawer is open
+    expect(wrapper.find(".app-notification-stack").exists()).toBe(false);
+
+    (drawer?.querySelector(".notification-drawer__mark-read") as HTMLButtonElement | null)?.click();
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.find(".status-system-zone .notification-badge").exists()).toBe(false);
+    expect(drawer?.querySelector(".notification-card__unread-dot")).toBeNull();
+
+    (drawer?.querySelector('button[aria-label="关闭通知中心"]') as HTMLButtonElement | null)?.click();
+    await flushPromises();
+    await nextTick();
   });
 
   it("uses tab colors for dirty, running and unread execution states", async () => {

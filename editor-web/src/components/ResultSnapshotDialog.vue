@@ -107,8 +107,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
 import { CheckIcon, CloseIcon, CopyIcon, ExportDataIcon, MoonIcon, RefreshIcon, SunIcon } from "../icons";
+import { notify } from "../notifications";
 import { copySnapshotPng, defaultSnapshotOptions, downloadSnapshotPng, resultSnapshotPng,
   type ResultSnapshotSource } from "../resultSnapshot";
 
@@ -164,13 +164,13 @@ async function exportImage(kind: "clipboard" | "file"): Promise<void> {
       await copySnapshotPng(render);
       copied.value = true;
       feedbackTimer = setTimeout(clearFeedback, 2000);
-      ElMessage.success("已复制图片到剪贴板");
+      notify.success("已复制图片到剪贴板");
     } else {
       downloadSnapshotPng(await render(), options.value.title);
-      ElMessage.success("已开始下载 PNG");
+      notify.success("已开始下载 PNG");
     }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "截图失败，请重试");
+    notify.error(error instanceof Error ? error.message : "截图失败，请重试");
   } finally { exporting.value = false; }
 }
 </script>

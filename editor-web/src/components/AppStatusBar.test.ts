@@ -169,23 +169,65 @@ describe("AppStatusBar", () => {
     wrapper.unmount();
   });
 
-  it("rotates multiple system items every three seconds and pauses while the popover is shown", async () => {
+  it("rotates multiple system items every three seconds, pauses when drawer is open, emits toggle, and displays unread severity badge", async () => {
     vi.useFakeTimers();
     const systemItems: StatusBarSystemItem[] = [
       { id: "one", label: "导入一", message: "任务一", tone: "running", updatedAt: 1 },
       { id: "two", label: "导入二", message: "任务二", tone: "running", updatedAt: 2 }
     ];
-    const wrapper = mount(AppStatusBar, { props: { ...baseProps, systemItems },
-      global: { plugins: [ElementPlus], stubs: { teleport: true } } });
+    const wrapper = mount(AppStatusBar, {
+      props: {
+        ...baseProps,
+        systemItems,
+        notificationUnreadCount: 0,
+        notificationUnreadSeverity: null,
+        notificationDrawerOpen: false
+      },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } }
+    });
+    expect(wrapper.find(".notification-badge").exists()).toBe(false);
     expect(wrapper.get(".system-status-summary").text()).toContain("任务二");
-    vi.advanceTimersByTime(3_000); await wrapper.vm.$nextTick();
+    vi.advanceTimersByTime(3_000);
+    await wrapper.vm.$nextTick();
     expect(wrapper.get(".system-status-summary").text()).toContain("任务一");
 
-    wrapper.findComponent({ name: "ElPopover" }).vm.$emit("show");
+    await wrapper.setProps({
+      notificationDrawerOpen: true,
+      notificationUnreadCount: 2,
+      notificationUnreadSeverity: "error"
+    });
+    vi.advanceTimersByTime(6_000);
     await wrapper.vm.$nextTick();
-    vi.advanceTimersByTime(6_000); await wrapper.vm.$nextTick();
     expect(wrapper.get(".system-status-summary").text()).toContain("任务一");
-    expect(wrapper.findAll(".status-system-row")).toHaveLength(2);
+    expect(wrapper.get(".notification-badge").text()).toBe("2");
+    expect(wrapper.get(".notification-badge").classes()).toContain("severity-error");
+
+    await wrapper.setProps({ notificationUnreadCount: 1, notificationUnreadSeverity: "warning" });
+    expect(wrapper.get(".notification-badge").classes()).toContain("severity-warning");
+
+    await wrapper.get('button[aria-label="系统状态和通知"]').trigger("click");
+    expect(wrapper.emitted("toggle-notifications")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("renders a compact icon-only bell button when no active system alerts or unread notifications exist", async () => {
+    const wrapper = mount(AppStatusBar, {
+      props: {
+        ...baseProps,
+        systemItems: [],
+        notificationUnreadCount: 0,
+        notificationUnreadSeverity: null
+      },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } }
+    });
+    const summary = wrapper.get(".system-status-summary");
+    expect(summary.classes()).toContain("is-icon-only");
+    expect(summary.text().trim()).toBe("");
+    expect(summary.find(".notification-bell-icon").exists()).toBe(true);
+
+    await wrapper.setProps({ notificationUnreadCount: 2, notificationUnreadSeverity: "error" });
+    expect(summary.classes()).not.toContain("is-icon-only");
+    expect(summary.get(".notification-badge").text()).toBe("2");
     wrapper.unmount();
   });
 });

@@ -51,10 +51,10 @@ import {
   ChevronDownIcon, ClearIcon, CloseIcon, FileIcon as Document
 } from "../icons";
 import { computed, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
 import { rpc } from "../bridge/rpc";
 import { tasks } from "../bridge/tasks";
 import { chooseCsvFile } from "../files/browserFiles";
+import { notify } from "../notifications";
 import type { CsvPreview } from "../types";
 
 const props = defineProps<{ modelValue: boolean; editorId?: string }>();
@@ -72,7 +72,7 @@ async function choose(): Promise<void> {
     const selected = await rpc.uploadCsv(file);
     preview.value = { uploadId: selected.uploadId, name: selected.name ?? file.name, delimiter: selected.delimiter ?? ",", charset: charset.value, headers: [], rows: [] };
     delimiter.value = preview.value.delimiter;
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+  } catch (error) { notify.error(error instanceof Error ? error.message : String(error)); }
 }
 function rejectBrowserUpload(): boolean { return false; }
 async function loadPreview(): Promise<void> {
@@ -83,7 +83,7 @@ async function loadPreview(): Promise<void> {
     mappingRows.value = preview.value.headers.map((source) => ({ source, target: source }));
     step.value = 1;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : String(error));
+    notify.error(error instanceof Error ? error.message : String(error));
   } finally { loading.value = false; }
 }
 async function runImport(): Promise<void> {
@@ -94,10 +94,10 @@ async function runImport(): Promise<void> {
     if (!props.editorId) throw new Error("当前编辑标签尚未选择数据库链接");
     const result = await tasks.request<{ rows: number }>("csv.import", { editorId: props.editorId, uploadId: preview.value.uploadId, charset: charset.value, delimiter: delimiter.value, table: table.value.trim(), mapping });
     if (!result) return;
-    ElMessage.success(`成功导入 ${result.rows} 行`);
+    notify.success(`成功导入 ${result.rows} 行`);
     emit("imported", result.rows); emit("update:modelValue", false);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : String(error));
+    notify.error(error instanceof Error ? error.message : String(error));
   } finally { importing.value = false; }
 }
 </script>

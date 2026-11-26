@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, watch, type Ref } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessageBox } from "element-plus";
 import type { RpcClient } from "../bridge/rpc";
+import { notify } from "../notifications";
 import { useEditorStore } from "../stores/editor";
 import { useFileStore } from "../stores/files";
 import type { EditorTab } from "../types";
@@ -43,7 +44,7 @@ export function useFileEditors(options: {
   }
   async function save(tab: EditorTab, saveAs = false, overwrite = false): Promise<boolean> {
     const ref = tab.fileReference; if (!ref) return false;
-    if (moving(tab)) { ElMessage.warning("文件正在移动或移动待恢复，暂时无法保存"); return false; }
+    if (moving(tab)) { notify.warning("文件正在移动或移动待恢复，暂时无法保存"); return false; }
     const workspace = rpc.activeWorkspaceId, content = options.getContent(tab);
     const create = saveAs || tab.fileMissing || !files.roots.some(root => root.id === ref.rootId);
     const target = create
@@ -54,7 +55,7 @@ export function useFileEditors(options: {
       const root = files.roots.find(root => root.id === target.rootId);
       const identity = root ? joinDiskPath(root.directory, target.path) : "";
       if (editors.tabs.some(other => other.id !== tab.id && other.fileReference && pathSuffix(other.fileReference.identity, identity) === "")) {
-        ElMessage.warning("目标文件已在其他标签打开"); return false;
+        notify.warning("目标文件已在其他标签打开"); return false;
       }
     }
     try {
@@ -99,12 +100,12 @@ export function useFileEditors(options: {
       if (workspace !== rpc.activeWorkspaceId || tab.fileReference !== ref) return;
       if (doc.reference.version !== ref.version) {
         if (tab.dirty) {
-          if (!tab.fileConflict) ElMessage.warning("磁盘文件已修改，保存时请选择冲突处理方式");
+          if (!tab.fileConflict) notify.warning("磁盘文件已修改，保存时请选择冲突处理方式");
           editors.patch(tab.id, { fileConflict: true, fileMissing: false });
         } else {
           options.setContent(tab, doc.content);
           editors.patch(tab.id, { content: doc.content, fileReference: doc.reference, dirty: false, fileConflict: false, fileMissing: false });
-          await options.persist(tab.id, true); ElMessage.info("已重新加载磁盘上的文件修改");
+          await options.persist(tab.id, true); notify.info("已重新加载磁盘上的文件修改");
         }
       } else editors.patch(tab.id, { fileMissing: false, fileConflict: false });
     } catch (error) {

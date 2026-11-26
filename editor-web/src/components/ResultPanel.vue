@@ -342,7 +342,7 @@ import ExecutionPlanToolbar from "./ExecutionPlanToolbar.vue";
 import ExecutionSummaryToolbar from "./ExecutionSummaryToolbar.vue";
 import ExecutionSummaryView from "./ExecutionSummaryView.vue";
 import ResultTabBar from "./ResultTabBar.vue";
-import { ElMessage } from "element-plus";
+import { notify } from "../notifications";
 import {
   buildResultTabs, findActiveResultTab, summarizeNonQueryResults,
   type ExecutionSummaryStatusFilter, type ResultTabDescriptor
@@ -1613,7 +1613,7 @@ function restoreLayout(): void {
   if (singleRecordView.value) singleRecordView.value.resetLayout();
   else if (singleRecordLayoutDirty.value) resetStoredSingleRecordLayout();
   singleRecordLayoutDirty.value = false;
-  ElMessage.success("已复原列布局");
+  notify.success("已复原列布局");
 }
 
 function filterColumns(query: string): void { columnQuery.value = query; }
@@ -2132,9 +2132,9 @@ async function copyCurrentSelection(includeHeaders = false): Promise<void> {
   if (singleRecordMode.value) { await copyText(selectedCopyText(includeHeaders), "已复制数据"); return; }
   try {
     const full = await writeGridClipboard(selectedCopyText(includeHeaders), gridClipboardHtml(copyGridData(includeHeaders)));
-    if (full) ElMessage.success(includeHeaders ? "已复制列名和数据" : "已复制数据");
-    else ElMessage.warning("仅复制文本，NULL 类型信息未保留");
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : "复制失败"); }
+    if (full) notify.success(includeHeaders ? "已复制列名和数据" : "已复制数据");
+    else notify.warning("仅复制文本，NULL 类型信息未保留");
+  } catch (error) { notify.error(error instanceof Error ? error.message : "复制失败"); }
 }
 
 function inPredicate(): string | undefined {
@@ -2329,11 +2329,11 @@ function dataMenuCommand(command: DataMenuCommand): void {
 
 function applySum(result: DecimalSumResult): void {
   if (!result.valid) {
-    ElMessage.warning(`无法求和：包含非数字值${result.invalidValue ? `“${result.invalidValue}”` : ""}`);
+    notify.warning(`无法求和：包含非数字值${result.invalidValue ? `“${result.invalidValue}”` : ""}`);
     return;
   }
   if (!result.count) {
-    ElMessage.warning("没有可求和的数字");
+    notify.warning("没有可求和的数字");
     return;
   }
   sumSummary.value = { total: result.total, count: result.count };
@@ -2500,10 +2500,10 @@ async function cloneSelectedResultRows(): Promise<void> {
     selectedRowSources.value = seeds.map((_, index) => firstRowIndex + index);
     selectionMode.value = "rows";
     rowAnchor.value = selectedRowSources.value[0];
-    ElMessage.success(`已克隆 ${seeds.length} 行`);
+    notify.success(`已克隆 ${seeds.length} 行`);
   } catch (error) {
     await cleanupPreparedCloneValues(currentExecution.editorId, currentExecution.executionId, result.resultIndex, prepared);
-    ElMessage.error(error instanceof Error ? error.message : String(error));
+    notify.error(error instanceof Error ? error.message : String(error));
   } finally {
     cloneBusy.value = false;
   }
@@ -2616,7 +2616,7 @@ const pasteSignature = computed(() => JSON.stringify({ key: resultKey.value, mod
   cells: selectedCellsInView.value.map(cell => [cell.sourceRow, cell.sourceColumn, cell.row, cell.column]),
   columns: visibleColumnOptions.value.map(column => column.index) }));
 watch([pasteSignature, displayRows], () => { if (pasteDialog.value) closePaste(false); nextPasteDelimited = false; pasteRequest++; });
-watch(() => resultEdits.historyTruncated, () => ElMessage.info("撤销历史已达上限，最旧的操作已移除"));
+watch(() => resultEdits.historyTruncated, () => notify.info("撤销历史已达上限，最旧的操作已移除"));
 function pasteContext(): PasteContext {
   if (singleRecordMode.value || !resultEditUnlocked.value || selectionMode.value !== "cells") throw new Error("请选择目标单元格");
   return { rows: displayRows.value.map(row => ({ ...row, rowId: resultRowId(row.sourceIndex) })),
@@ -2696,7 +2696,7 @@ function applyPasteCells(plan: PastePlan): void {
     if (first) { cellAnchor.value = { row: first.row, column: first.column }; focusCellAt(cellAnchor.value); }
     tableHost.value?.focus({ preventScroll: true });
   });
-  ElMessage.success(`已粘贴 ${changed.length} 个单元格${plan.inserts.length ? `，新增 ${plan.inserts.length} 行` : ""}，尚未应用`);
+  notify.success(`已粘贴 ${changed.length} 个单元格${plan.inserts.length ? `，新增 ${plan.inserts.length} 行` : ""}，尚未应用`);
 }
 function confirmPaste(options: PasteOptions): void {
   try { applyPasteCells(preparePaste(options)); }
@@ -2726,7 +2726,7 @@ function tablePaste(event: ClipboardEvent): void {
   event.preventDefault();
   const force = nextPasteDelimited; nextPasteDelimited = false;
   void receivePaste(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html"), force)
-    .catch(error => ElMessage.warning(error.message));
+    .catch(error => notify.warning(error.message));
 }
 async function pasteFromMenu(delimited: boolean): Promise<void> {
   const request = ++pasteRequest;
@@ -2738,8 +2738,8 @@ async function pasteFromMenu(delimited: boolean): Promise<void> {
   } catch (error) {
     if (error instanceof DOMException || error instanceof TypeError) {
       nextPasteDelimited = delimited; tableHost.value?.focus({ preventScroll: true });
-      ElMessage.info("无法读取剪贴板，请在表格按 Ctrl/Cmd+V");
-    } else ElMessage.warning((error as Error).message);
+      notify.info("无法读取剪贴板，请在表格按 Ctrl/Cmd+V");
+    } else notify.warning((error as Error).message);
   }
 }
 watch(() => pasteDialog.value?.id, () => {
@@ -2755,7 +2755,7 @@ function startEditCell(rowIndex: number, columnIndex: number): void {
   const result = activeResult.value;
   if (!resultEditUnlocked.value || !result) return;
   if (!isCellEditable(rowIndex, columnIndex)) {
-    ElMessage.warning("该字段类型或行唯一键不支持直接修改");
+    notify.warning("该字段类型或行唯一键不支持直接修改");
     return;
   }
   const family = result.mutationTarget?.columns.find((item) => item.resultIndex === columnIndex)?.typeFamily;
@@ -2942,9 +2942,9 @@ function restoreScrollPosition(position: ResultGridScrollPosition): void {
 async function copyText(text: string, successMessage: string): Promise<void> {
   try {
     await writeClipboardText(text);
-    ElMessage.success(successMessage);
+    notify.success(successMessage);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "复制失败");
+    notify.error(error instanceof Error ? error.message : "复制失败");
   }
 }
 

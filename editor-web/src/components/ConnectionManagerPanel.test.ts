@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus, { ElDropdown, ElDropdownItem, ElTree } from "element-plus";
 import ConnectionManagerPanel from "./ConnectionManagerPanel.vue";
+import { resetNotifications, visibleToastNotifications } from "../notifications";
 
 const rpcRequest = vi.hoisted(() => vi.fn());
 const exportConnections = vi.hoisted(() => vi.fn());
@@ -40,6 +41,7 @@ describe("ConnectionManagerPanel", () => {
   let wrapper: VueWrapper;
 
   beforeEach(() => {
+    resetNotifications();
     rpcRequest.mockReset();
     exportConnections.mockReset();
     rpcRequest.mockResolvedValue({});
@@ -53,6 +55,7 @@ describe("ConnectionManagerPanel", () => {
 
   afterEach(() => {
     wrapper.unmount();
+    resetNotifications();
     document.body.innerHTML = "";
   });
 
@@ -151,7 +154,7 @@ describe("ConnectionManagerPanel", () => {
       passwordStatus: "not-remembered" });
     await flushPromises();
     expect(wrapper.emitted("changed")).toHaveLength(1);
-    expect(document.body.textContent).toContain("已克隆为“订单库 - 副本”");
+    expect(visibleToastNotifications.value.some((item) => item.message.includes("已克隆为“订单库 - 副本”"))).toBe(true);
   });
 
   it("密码不可复制时提示副本需要补充密码", async () => {
@@ -166,7 +169,7 @@ describe("ConnectionManagerPanel", () => {
     (profileMenu!.vm as { $emit: (event: string, value: string) => void }).$emit("command", "clone");
     await flushPromises();
 
-    expect(document.body.textContent).toContain("原密码不可用，请在使用前补充密码");
+    expect(visibleToastNotifications.value.some((item) => item.message.includes("原密码不可用，请在使用前补充密码"))).toBe(true);
   });
 
   it("将新增、批量导入和批量导出统一放在原下拉菜单", async () => {

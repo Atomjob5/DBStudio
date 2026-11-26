@@ -110,9 +110,11 @@ async function replaceSql(page: Page, sql: string): Promise<void> {
 }
 
 async function expectCompletionUpdated(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "系统状态和通知", exact: true }).hover();
-  await expect(page.getByLabel("所有系统状态和通知")).toContainText("补全已更新");
-  await page.mouse.move(720, 420);
+  await page.getByRole("button", { name: "系统状态和通知", exact: true }).click();
+  const list = page.getByLabel("所有系统状态和通知");
+  await expect(list).toContainText("补全已更新");
+  await page.getByRole("button", { name: "关闭通知中心", exact: true }).click();
+  await expect(list).toBeHidden();
 }
 
 async function resultTypography(page: Page) {
@@ -261,8 +263,9 @@ test("shows execution plans as independent result tabs", async ({ page, context 
 
 test("shows a non-blocking upgrade prompt after upgrading and jumps to Help Center for that version", async ({ page }) => {
   test.setTimeout(45_000);
-  const banner = page.locator(".upgrade-notice-banner");
+  const banner = page.locator('.app-toast-card[data-notification-id="system:upgrade"]');
   await expect(banner).toHaveCount(0);
+  await expect(page.locator('.app-toast-card[data-notification-id="system:transport"]')).toHaveCount(0);
   await ensureMockWorkspace(page);
 
   await expect(banner).toBeVisible();
@@ -499,12 +502,53 @@ test("notifies when a background editor execution completes and returns on click
   await page.getByRole("button", { name: "执行", exact: true }).click();
   await page.getByRole("button", { name: "新建查询", exact: true }).click();
 
-  const notification = page.locator(".el-notification").filter({ hasText: "[查询 1]执行成功" });
+  const notification = page.locator(".app-toast-card").filter({ hasText: "[查询 1]执行成功" });
   await expect(notification).toBeVisible();
   await expect(notification).toContainText("耗时 38ms，点击查看");
   await notification.click();
   await expect(page.locator(".editor-tabs .el-tabs__item.is-active .editor-tab-title")).toHaveText("查询 1");
   await expect(notification).toBeHidden();
+});
+
+test("opens frosted notification center drawer grouped by time, marks all read, and dismisses entries manually", async ({ page }) => {
+  await connectMock(page);
+  const trigger = page.getByRole("button", { name: "系统状态和通知", exact: true });
+  await expect(trigger).not.toContainText("链接正常");
+  await expect(trigger).not.toContainText("自动提交");
+  await replaceSql(page, "select /*notify_delay*/ 1");
+  await page.getByRole("button", { name: "执行", exact: true }).click();
+  await page.getByRole("button", { name: "新建查询", exact: true }).click();
+
+  const toast = page.locator(".app-toast-card").filter({ hasText: "[查询 1]执行成功" });
+  await expect(toast).toBeVisible();
+
+  await expect(trigger.locator(".notification-badge")).toHaveText("1");
+  await expect(trigger).not.toContainText("链接已暂停");
+  await trigger.click();
+
+  // Floating toast stack hides while drawer is open
+  await expect(page.locator(".app-notification-stack")).toHaveCount(0);
+
+  const drawer = page.locator(".notification-center-drawer");
+  await expect(drawer).toBeVisible();
+  const backdrop = await drawer.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return style.backdropFilter || (style as unknown as { webkitBackdropFilter?: string }).webkitBackdropFilter || "";
+  });
+  expect(backdrop).toContain("blur(");
+
+  const recentGroup = drawer.getByRole("region", { name: "刚刚" });
+  await expect(recentGroup).toContainText("[查询 1]执行成功");
+  await expect(recentGroup).not.toContainText("链接已暂停");
+  await expect(recentGroup).not.toContainText("链接正常");
+
+  await drawer.getByRole("button", { name: "全部已读", exact: true }).click();
+  await expect(trigger.locator(".notification-badge")).toHaveCount(0);
+  await expect(drawer.locator(".notification-card__unread-dot")).toHaveCount(0);
+
+  const executionCard = drawer.locator(".notification-card").filter({ hasText: "[查询 1]执行成功" });
+  await executionCard.getByRole("button", { name: "关闭通知", exact: true }).click();
+  await expect(executionCard).toHaveCount(0);
 });
 
 test("manages global JDBC slots, execution history, probing, abort and cleanup", async ({ page }) => {

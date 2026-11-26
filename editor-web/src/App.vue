@@ -276,6 +276,9 @@
                   :selected-status-text="selectedResultStatusText"
                   :selected-column="selectedResultColumn"
                   :show-selected-column-remarks="settings.showSelectedColumnRemarks" :system-items="systemStatusItems"
+                  :notification-unread-count="unreadNotificationCount"
+                  :notification-unread-severity="highestUnreadNotificationSeverity"
+                  :notification-drawer-open="notificationDrawerOpen"
                   :can-load-more="canLoadMore" :loading-mode="activeResultLoading?.mode"
                   :can-auto-refresh="canToggleAutoRefresh" :auto-refresh-enabled="autoRefreshEnabled"
                   :auto-refresh-interval-seconds="settings.autoRefreshIntervalSeconds"
@@ -283,7 +286,8 @@
                   :next-page-tooltip="nextPageTooltip" :all-rows-tooltip="allRowsTooltip"
                   @toggle-auto-refresh="toggleAutoRefresh"
                   @update-auto-refresh-interval="updateAutoRefreshInterval"
-                  @load-next="loadNextResultPage" @load-all="loadAllResultRows" @dismiss-task="dismissStatusTask" />
+                  @load-next="loadNextResultPage" @load-all="loadAllResultRows"
+                  @toggle-notifications="notificationDrawerOpen = !notificationDrawerOpen" />
   </el-container>
 
   <ConnectionDialog v-model="connectionDialog" :providers="connections.providers" :systems="connections.systems"
@@ -360,18 +364,8 @@
   <CsvImportDialog v-model="csvDialog" :editor-id="editors.active?.id" />
   <HelpDialog v-if="helpMounted" v-model="helpVisible" :initial-version="helpInitialVersion"
               @closed="handleHelpDialogClosed" />
-  <Transition name="floating-window">
-    <aside v-if="workspaceOpened && upgradeNotice" class="upgrade-notice-banner glass-surface"
-           role="status" aria-live="polite" aria-label="版本更新提示">
-      <span class="upgrade-notice-banner__dot" aria-hidden="true" />
-      <span class="upgrade-notice-banner__text">已更新至 v{{ upgradeNotice.version }}</span>
-      <el-button link type="primary" size="small" class="upgrade-notice-banner__action" @click="openUpgradeHelp">
-        查看新增功能
-      </el-button>
-      <el-button text circle size="small" :icon="CloseIcon" class="upgrade-notice-banner__close"
-                 aria-label="关闭更新提示" @click="dismissUpgradeNotice" />
-    </aside>
-  </Transition>
+  <AppNotificationStack />
+  <NotificationCenterDrawer v-model="notificationDrawerOpen" />
   <FileEditorDialogs ref="fileEditorDialogs" :roots="fileStore.roots" />
 </template>
 
@@ -384,7 +378,7 @@ import {
   StopExecutionIcon, SunIcon, TaskManagerIcon
 } from "./icons";
 import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus";
+import { ElButton, ElMessageBox } from "element-plus";
 import ConnectionSpectrum from "./components/ConnectionSpectrum.vue";
 import type { CascaderProps } from "element-plus";
 import { rpc } from "./bridge/rpc";
@@ -408,7 +402,9 @@ import ResultPanel from "./components/ResultPanel.vue";
 import SettingsDrawer from "./components/SettingsDrawer.vue";
 import ShortcutSettingsDrawer from "./components/ShortcutSettingsDrawer.vue";
 import SqlSnippetSettingsDrawer from "./components/SqlSnippetSettingsDrawer.vue";
+import AppNotificationStack from "./components/AppNotificationStack.vue";
 import AppStatusBar from "./components/AppStatusBar.vue";
+import NotificationCenterDrawer from "./components/NotificationCenterDrawer.vue";
 import WorkspaceChooser from "./components/WorkspaceChooser.vue";
 import { useAppStore } from "./stores/app";
 import { useConnectionStore } from "./stores/connection";
@@ -432,6 +428,13 @@ import { createExecutionNotificationScheduler } from "./executionNotifications";
 import { QueryEventBatcher } from "./resultEventBatcher";
 import { normalizeExecutionWarningMinutes, serializeExecutionWarningMinutes } from "./executionWarningSettings";
 import { markVersionSeen, resolveUpgradeNotice, type UpgradeNotice } from "./versionNotice";
+import {
+  dismissNotificationToast,
+  highestUnreadNotificationSeverity,
+  notify,
+  setNotificationDrawerOpen,
+  unreadNotificationCount
+} from "./notifications";
 import {
   DEFAULT_SHORTCUT_BINDINGS,
   actionForShortcut,
@@ -513,6 +516,7 @@ const workspaceLoading = ref(false);
 const currentWorkspace = ref<WorkspaceSummary>();
 const upgradeNotice = ref<UpgradeNotice>();
 const upgradeDismissedInSession = new Set<string>();
+const notificationDrawerOpen = ref(false);
 const completionSchemaDialog = ref(false);
 const completionSchemaNamespaces = ref<CompletionNamespaceDescriptor[]>([]);
 const completionSchemaInitialKeys = ref<string[]>([]);
@@ -753,7 +757,7 @@ function syncResultHighlight(mode: "passive" | "explicit" = "passive"): void {
   if (outcome === "highlighted" || mode !== "explicit") return;
   const sourceWasProvided = result.sourceStartOffset !== undefined && result.sourceEndOffset !== undefined;
   if (outcome !== "stale" && !(outcome === "missing" && sourceWasProvided)) return;
-  ElMessage.warning("执行后 SQL 已修改，无法定位原语句");
+  notify.warning("执行后 SQL 已修改，无法定位原语句");
 }
 
 function handleResultTabClick(tabKey: string | number): void {
@@ -771,7 +775,7 @@ function handleSummaryResultSelect(payload: { executionId: string; result: Query
   if (outcome === "highlighted") return;
   const sourceWasProvided = result.sourceStartOffset !== undefined && result.sourceEndOffset !== undefined;
   if (outcome !== "stale" && !(outcome === "missing" && sourceWasProvided)) return;
-  ElMessage.warning("执行后 SQL 已修改，无法定位原语句");
+  notify.warning("执行后 SQL 已修改，无法定位原语句");
 }
 
 function openExecutionResult(editorId: string, executionId: string): void {
@@ -1018,11 +1022,6 @@ const postResultChangesTooltip = computed(() => canPostResultChanges.value
 const transportStatusText = computed(() => app.transportState === "recovering" ? "正在恢复浏览器工作区…"
   : app.transportState === "connecting" ? "正在建立事件通道…"
     : app.transportState === "offline" ? "事件通道不可用" : "事件通道重连中…");
-const connectionSessionText = computed(() => editors.active?.connectionState === "unbound" && editors.active?.connection ? "链接配置不可用"
-    : !activeConnected.value ? "未选择链接"
-    : editors.active?.connectionState === "credentials-required" ? "需要重新输入密码"
-      : editors.active?.connectionState === "suspended" ? "链接已暂停"
-        : `链接正常 · 自动提交${settings.autoCommit ? "开启" : "关闭"}`);
 const activeExecutionText = computed(() => {
   const execution = activeExecution.value;
   if (activeResultLoading.value?.phase === "cancelling") return "正在取消…";
@@ -1033,23 +1032,19 @@ const activeExecutionText = computed(() => {
   if (!execution) return "尚未执行 SQL";
   return `${execution.cancelled ? "执行已取消" : execution.failed ? "执行失败" : "执行完成"} · ${execution.durationMs} ms`;
 });
-const activeTransactionText = computed(() => editors.active?.transactionState === "disconnected-protected" ? "事务断连保护中"
-  : editors.active?.transactionDirty ? "未提交事务"
-    : editors.active?.transactionState === "auto-rolled-back" ? "上次事务已回滚"
-      : editors.active?.transactionState === "lost" ? "上次事务状态未知" : undefined);
 const systemStatusItems = computed<StatusBarSystemItem[]>(() => {
+  if (!workspaceOpened.value) return [];
+  const values: StatusBarSystemItem[] = [];
   const connectionState = editors.active?.connectionState;
-  const values: StatusBarSystemItem[] = [{
-    id: "system:session",
-    label: "数据库会话",
-    message: connectionSessionText.value,
-    tone: connectionState === "unbound" && editors.active?.connection ? "error"
-      : connectionState === "credentials-required" || connectionState === "suspended" ? "warning"
-        : activeConnected.value ? "success" : "neutral",
-    updatedAt: 0
-  }];
-  if (activeTransactionText.value) {
-    values.push({ id: "system:transaction", label: "事务状态", message: activeTransactionText.value,
+  if (connectionState === "unbound" && editors.active?.connection) {
+    values.push({ id: "system:session", label: "数据库会话", message: "链接配置不可用",
+      tone: "error", updatedAt: 0 });
+  } else if (connectionState === "credentials-required") {
+    values.push({ id: "system:session", label: "数据库会话", message: "需要重新输入密码",
+      tone: "warning", updatedAt: 0 });
+  }
+  if (editors.active?.transactionState === "disconnected-protected") {
+    values.push({ id: "system:transaction", label: "事务状态", message: "事务断连保护中",
       tone: "warning", updatedAt: 1 });
   }
   for (const task of Object.values(statusBar.tasks)) {
@@ -1085,7 +1080,24 @@ const executionNotifications = createExecutionNotificationScheduler({
     return Boolean(tab?.busy && tab.activeExecutionId === executionId);
   },
   getEditorTitle: (editorId) => editors.tabs.find((item) => item.id === editorId)?.title,
-  notify: (request) => ElNotification({ ...{ ...request, closeIcon: CloseIcon } , closeIcon: CloseIcon }),
+  notify: (request) => {
+    const id = notify.push({
+      title: request.title,
+      message: request.message,
+      tone: request.type,
+      priority: "important",
+      persist: true,
+      read: false,
+      toast: true,
+      durationMs: 0,
+      onClick: request.onClick,
+      action: {
+        label: "查看",
+        onClick: request.onClick
+      }
+    });
+    return { close: () => dismissNotificationToast(id) };
+  },
   openExecution: openExecutionResult
 });
 let confirmedShortcutBindings: ShortcutBindings = { ...DEFAULT_SHORTCUT_BINDINGS };
@@ -1106,6 +1118,39 @@ watch(leftWidth, (value) => {
   const width = numericPanelWidth(value);
   if (width > 0) lastLeftWidth.value = width;
 });
+watch(notificationDrawerOpen, (open) => {
+  setNotificationDrawerOpen(open);
+}, { immediate: true });
+watch(systemStatusItems, (items) => {
+  notify.syncStatuses(items.map((item) => ({
+    ...item,
+    onDismiss: item.dismissible || item.id.startsWith("completion:") ? () => dismissStatusTask(item.id) : undefined
+  })));
+}, { immediate: true });
+watch([workspaceOpened, upgradeNotice], ([opened, notice]) => {
+  if (!opened || !notice) {
+    notify.remove("system:upgrade");
+    return;
+  }
+  notify.upsertStatus({
+    id: "system:upgrade",
+    title: "版本更新",
+    label: "版本更新",
+    message: `已更新至 v${notice.version}`,
+    tone: "info",
+    priority: "important",
+    read: false,
+    toast: true,
+    durationMs: 0,
+    dismissOnToastClose: true,
+    action: {
+      label: "查看新增功能",
+      onClick: openUpgradeHelp,
+      removeOnClick: true
+    },
+    onDismiss: dismissUpgradeNotice
+  });
+}, { immediate: true });
 watch(resultContentPanel, async () => {
   await nextTick();
   observeResultContentPanel();
@@ -1142,7 +1187,7 @@ onMounted(async () => {
     await refreshWorkspaces();
   } catch (error) {
     app.status = "启动失败";
-    ElNotification.error({ closeIcon: CloseIcon, title: "DBStudio 启动失败", message: message(error), duration: 0 });
+    notify.error(message(error), { title: "DBStudio 启动失败" });
   } finally { workspaceLoading.value = false; }
   window.addEventListener("pagehide", flushDrafts);
   window.addEventListener("resize", measureResultContentOffset);
@@ -1282,7 +1327,7 @@ watch([leftWidth, editorHeight], () => {
     void Promise.all([
       rpc.request("settings.update", { key: "layout.leftWidth", value: String(leftWidth.value) }),
       rpc.request("settings.update", { key: "layout.editorHeight", value: String(editorHeight.value) })
-    ]).catch((error) => ElMessage.error(message(error)));
+    ]).catch((error) => notify.error(message(error)));
   }, 400);
 });
 
@@ -1437,7 +1482,7 @@ function installEventHandlers(): void {
       rejectPendingLoadAll(data.editorId, data.executionId,
         new Error("结果加载位置已变化，请重新执行查询"));
       void rpc.request("query.cancel", { editorId: data.editorId, executionId: data.executionId }).catch(() => { });
-      ElMessage.warning("结果加载位置已变化，请重新执行查询");
+      notify.warning("结果加载位置已变化，请重新执行查询");
       return;
     }
     const publishImmediately = seen.size === 0;
@@ -1615,8 +1660,10 @@ function installEventHandlers(): void {
       transactionOperation: "idle", transactionDirty: false, resultChangesDirty: false,
       transactionState: data.transactionLost ? "lost" : "none", connectionState: "ready" });
     scheduleDraft(data.editorId);
-    ElNotification.warning({ closeIcon: CloseIcon, title: "JDBC 连接已强制断开",
-      message: data.message ?? "旧连接已丢弃，下次执行时将建立新连接" });
+    notify.warning(data.message ?? "旧连接已丢弃，下次执行时将建立新连接", {
+      title: "JDBC 连接已强制断开",
+      priority: "important"
+    });
   }));
   disposers.push(rpc.on("transaction.status", (raw) => {
     const data = raw as { editorId: string; dirty: boolean; resultChangesDirty?: boolean; message: string };
@@ -1654,7 +1701,10 @@ function installEventHandlers(): void {
       editors.patch(tab.id, { transactionDirty: false, transactionState: "auto-rolled-back" });
       scheduleDraft(tab.id);
     }
-    ElNotification.warning({ closeIcon: CloseIcon, title: "事务已自动回滚", message: data.message ?? "断连事务已超过保护时间并自动回滚" });
+    notify.warning(data.message ?? "断连事务已超过保护时间并自动回滚", {
+      title: "事务已自动回滚",
+      priority: "important"
+    });
   }));
 }
 
@@ -1735,7 +1785,10 @@ async function openWorkspace(workspace: WorkspaceSummary): Promise<void> {
     workspaceOpened.value = true;
     await bootstrapWorkspace(opened.editors ?? []);
     if (opened.transactionRolledBack || opened.processRestarted && (opened.recovery?.transactionCount ?? 0) > 0) {
-      ElNotification.warning({ closeIcon: CloseIcon, title: "事务未恢复", message: "上次未提交事务已随数据库连接断开而回滚；SQL内容已恢复。", duration: 0 });
+      notify.warning("上次未提交事务已随数据库连接断开而回滚；SQL内容已恢复。", {
+        title: "事务未恢复",
+        priority: "important"
+      });
     }
     showUpgradeNoticeIfNeeded();
   } catch (error) {
@@ -1973,7 +2026,7 @@ function requestSqlTransform(mode: "format" | "compact"): void {
 async function transformActiveSql(mode: "format" | "compact"): Promise<void> {
   const tab = editors.active;
   if (!tab) return;
-  if (!tab.connection) { ElMessage.warning("请先为当前编辑标签选择数据库链接"); return; }
+  if (!tab.connection) { notify.warning("请先为当前编辑标签选择数据库链接"); return; }
   const target = monacoEditor.value?.captureSqlTransformTarget(tab.id);
   if (!target) return;
   const result = await rpc.request<{ text: string }>(`sql.${mode}`, {
@@ -1982,7 +2035,7 @@ async function transformActiveSql(mode: "format" | "compact"): Promise<void> {
   });
   const applied = monacoEditor.value?.applySqlTransform(target, result.text) ?? "missing";
   if (applied === "stale" || applied === "missing") {
-    ElMessage.warning("SQL 内容已发生变化，请重试");
+    notify.warning("SQL 内容已发生变化，请重试");
     return;
   }
   if (applied === "unchanged") return;
@@ -1996,7 +2049,7 @@ function toggleResultEdit(): void {
   if (!tab || !execution || !result || !canToggleResultEdit.value) return;
   if (resultEditUnlocked.value && activeResultEditSession.value
       && resultEdits.operations(activeResultEditSession.value).length > 0) {
-    ElMessage.warning("仍有未应用的修改，请先应用或撤销后再退出编辑模式");
+    notify.warning("仍有未应用的修改，请先应用或撤销后再退出编辑模式");
     return;
   }
   resultEdits.setUnlocked(tab.id, execution.executionId, result.resultIndex, !resultEditUnlocked.value);
@@ -2011,7 +2064,7 @@ async function postActiveResultChanges(): Promise<void> {
     const details = (error as { details?: { operationId?: string; columnIndex?: number } }).details;
     if (details?.operationId) resultEdits.setOperationError(session.editorId, session.executionId,
       session.resultIndex, details.operationId, details.columnIndex, message(error));
-    ElMessage.error(message(error));
+    notify.error(message(error));
   }
 }
 async function postResultEditSession(session: ResultEditSession): Promise<void> {
@@ -2142,13 +2195,13 @@ function clearAutoRefreshTimer(): void {
   autoRefreshTimer = undefined;
 }
 
-function stopAutoRefresh(reason?: string, notify = false): void {
+function stopAutoRefresh(reason?: string, shouldNotify = false): void {
   if (!autoRefreshState.value) return;
   clearAutoRefreshTimer();
   autoRefreshEpoch += 1;
   autoRefreshState.value = undefined;
   app.status = reason ? `定时刷新已停止 · ${reason}` : "定时刷新已关闭";
-  if (reason && notify) ElMessage.info(`定时刷新已停止：${reason}`);
+  if (reason && shouldNotify) notify.info(`定时刷新已停止：${reason}`);
 }
 
 function scheduleAutoRefresh(): void {
@@ -2274,7 +2327,7 @@ async function executeCurrentInNewTab(selectedText = "", cursorOffset = 0, selec
   const source = editors.active;
   if (!source || source.busy || resultLoading.value?.editorId === source.id) return;
   if (!source.connection || source.connectionState === "unbound") {
-    ElMessage.warning(source.connection ? "原数据库链接已不可用，请重新选择链接" : "请先为当前编辑标签选择数据库链接");
+    notify.warning(source.connection ? "原数据库链接已不可用，请重新选择链接" : "请先为当前编辑标签选择数据库链接");
     return;
   }
   try {
@@ -2282,7 +2335,7 @@ async function executeCurrentInNewTab(selectedText = "", cursorOffset = 0, selec
     if (!await ensureEditorCredentials(source)) return;
     await executeActive("current", selectedText, cursorOffset, false, "append", selectionStartOffset);
   } catch (error) {
-    ElMessage.error(message(error));
+    notify.error(message(error));
   }
 }
 async function executeActive(scope: "current" | "script", selectedText = "", cursorOffset = 0,
@@ -2291,7 +2344,7 @@ async function executeActive(scope: "current" | "script", selectedText = "", cur
   const tab = editors.active;
   if (!tab || tab.busy || resultLoading.value?.editorId === tab.id) return;
   if (!tab.connection || tab.connectionState === "unbound") {
-    ElMessage.warning(tab.connection ? "原数据库链接已不可用，请重新选择链接" : "请先为当前编辑标签选择数据库链接");
+    notify.warning(tab.connection ? "原数据库链接已不可用，请重新选择链接" : "请先为当前编辑标签选择数据库链接");
     return;
   }
   const requestFailureId = executionRequestFailureKey(tab.id);
@@ -2353,14 +2406,14 @@ async function executeActive(scope: "current" | "script", selectedText = "", cur
       return;
     }
     if ((error as { code?: string }).code === "RISK_REEXECUTION_REQUIRED") {
-      ElMessage.warning("当前语句未包含 WHERE，可能影响大量数据；请再次执行以继续");
+      notify.warning("当前语句未包含 WHERE，可能影响大量数据；请再次执行以继续");
       return;
     }
     if (executionAttempted && current) {
       if (editors.activeId === tab.id) executionAttention.clearExecution(tab.id, requestFailureId);
       else executionAttention.markUnread(tab.id, requestFailureId, "error");
     }
-    ElMessage.error(message(error));
+    notify.error(message(error));
   }
 }
 async function ensureEditorCredentials(tab: EditorTab): Promise<boolean> {
@@ -2385,7 +2438,7 @@ async function cancelActive(): Promise<void> {
         editorId: loading.editorId, executionId: loading.executionId
       });
     } catch (error) {
-      ElMessage.error(message(error));
+      notify.error(message(error));
     }
     return;
   }
@@ -2409,14 +2462,14 @@ async function cancelActive(): Promise<void> {
         advanceExecutionTimelineQueue(tab.id, timelineSession.attemptId, executionId);
       }
     }
-    ElMessage.error(message(error));
+    notify.error(message(error));
   }
 }
 async function commitActive(): Promise<void> {
   const tab = editors.active;
   if (!tab?.connection || !canOperateTransaction.value) return;
   if (resultEdits.hasPending(tab.id)) {
-    ElMessage.warning("结果中有尚未应用的本地草稿，请先点击“应用更改”");
+    notify.warning("结果中有尚未应用的本地草稿，请先点击“应用更改”");
     return;
   }
   editors.patch(tab.id, { transactionOperation: "committing" });
@@ -2428,7 +2481,7 @@ async function commitActive(): Promise<void> {
       transactionState: response.dirty ? "active" : "none" });
     app.status = response.message;
   } catch (error) {
-    ElMessage.error(message(error));
+    notify.error(message(error));
   } finally {
     editors.patch(tab.id, { transactionOperation: "idle" });
   }
@@ -2450,7 +2503,7 @@ async function rollbackActive(): Promise<void> {
       transactionState: response.dirty ? "active" : "none" });
     app.status = response.message;
   } catch (error) {
-    ElMessage.error(message(error));
+    notify.error(message(error));
   } finally {
     editors.patch(tab.id, { transactionOperation: "idle" });
   }
@@ -2620,7 +2673,7 @@ async function performCompletionLoad(profile: SavedProfile, source: { profileId?
     const response = await rpc.request<CompletionNamespacesResponse>("metadata.completionNamespaces", source, 60_000);
     namespaces = response.namespaces;
   } catch (error) {
-    ElMessage.error(message(error));
+    notify.error(message(error));
     return;
   }
   const initialKeys = initialCompletionNamespaceKeys(namespaces, cached?.selectedNamespaceKeys, force);
@@ -2638,7 +2691,7 @@ async function performCompletionLoad(profile: SavedProfile, source: { profileId?
       body: { loadId, ...source, selectedNamespaces: selected.map((item) => ({ catalog: item.catalog, schema: item.schema })) }
     });
     if (!metadata.completeCompletion(context.key, loadId, summary)) return;
-    if (summary.warning) ElMessage.warning(summary.warning);
+    if (summary.warning) notify.warning(summary.warning);
     await refreshCompletionStats();
     const existing = completionNoticeTimers.get(context.key);
     if (existing !== undefined) window.clearTimeout(existing);
@@ -2721,8 +2774,12 @@ async function refreshConnectionCatalog(): Promise<void> {
       environmentId: current?.environmentId ?? tab.connection.environmentId, unavailable, stale } });
     if (newlyChanged && tab.id === editors.activeId) {
       app.status = unavailable ? "链接配置已删除，当前会话仍可继续使用" : "配置已更新，重新选择链接后生效";
-      ElNotification.warning({ closeIcon: CloseIcon, title: unavailable ? "链接配置已删除" : "链接配置已更新",
-        message: unavailable ? "当前编辑标签继续使用原连接快照；该链接不能再绑定到新标签。" : "当前编辑标签继续使用旧配置，重新选择该链接后生效。" });
+      notify.warning(unavailable
+        ? "当前编辑标签继续使用原连接快照；该链接不能再绑定到新标签。"
+        : "当前编辑标签继续使用旧配置，重新选择该链接后生效。", {
+        title: unavailable ? "链接配置已删除" : "链接配置已更新",
+        priority: "important"
+      });
     }
   }
 }
@@ -3197,7 +3254,7 @@ async function openHistory(entry: HistoryEntry): Promise<void> {
     const database = profile?.settings[profile.providerId === "oracle" ? "service" : "database"] ?? "";
     if (!profile || entry.contextSource !== "snapshot" || profile.providerId !== entry.providerId
         || database !== (entry.catalog ?? "") || (profile.settings.schema ?? "") !== (entry.schema ?? "")) {
-      ElMessage.warning("已载入 SQL，原链接不可用或数据库上下文已变化，请重新选择链接");
+      notify.warning("已载入 SQL，原链接不可用或数据库上下文已变化，请重新选择链接");
       return;
     }
     const bound = await rpc.request<{ connection: EditorConnectionBinding; connectionState: EditorConnectionState }>(
@@ -3206,14 +3263,14 @@ async function openHistory(entry: HistoryEntry): Promise<void> {
     if (bound.connection.providerId !== entry.providerId || boundDatabase !== (entry.catalog ?? "")
         || (bound.connection.settings.schema ?? "") !== (entry.schema ?? "")) {
       await rpc.request("editor.unbind", { editorId: tab.id });
-      ElMessage.warning("已载入 SQL，原链接的数据库上下文已变化，请重新选择链接");
+      notify.warning("已载入 SQL，原链接的数据库上下文已变化，请重新选择链接");
       return;
     }
     editors.patch(tab.id, { connection: bound.connection, connectionState: bound.connectionState });
     scheduleDraft(tab.id);
     void ensureCompletionForEditor({ ...tab, connection: bound.connection, connectionState: bound.connectionState });
   } catch {
-    ElMessage.warning("已载入 SQL，原链接暂时无法绑定，请重新选择链接");
+    notify.warning("已载入 SQL，原链接暂时无法绑定，请重新选择链接");
   }
 }
 
@@ -3231,7 +3288,7 @@ async function saveColorSchemes(value: ColorSchemeSettings): Promise<void> {
       value: serializeColorSchemeSettings(value),
     });
     appearanceDrawer.value = false;
-    ElMessage.success("配色方案已保存");
+    notify.success("配色方案已保存");
   } catch (error) {
     settings.setColorSchemes(previous);
     reportError(error);
@@ -3568,7 +3625,7 @@ async function clearCompletionCaches(): Promise<void> {
   metadata.clearCompletions();
   metadata.clearTreeCaches();
   objectExplorer.value?.resetTree();
-  ElMessage.success(`已清理约 ${size} 的补全缓存和已加载对象树`);
+  notify.success(`已清理约 ${size} 的补全缓存和已加载对象树`);
 }
 function dismissStatusTask(id: string): void {
   if (id.startsWith("completion:")) metadata.dismissNotice(id.slice("completion:".length));
@@ -3589,7 +3646,7 @@ async function closeTemporaryResult(executionId: string): Promise<void> {
   const hasPending = Object.values(resultEdits.sessions).some((session) => session.editorId === tab.id
     && session.executionId === executionId && resultEdits.operations(session).length > 0);
   if (hasPending) {
-    ElMessage.warning("该结果还有未应用的本地草稿，请先应用或撤销后再关闭");
+    notify.warning("该结果还有未应用的本地草稿，请先应用或撤销后再关闭");
     return;
   }
   const loading = resultLoading.value;
@@ -3623,7 +3680,7 @@ async function closeTemporaryResult(executionId: string): Promise<void> {
       activeResultIndex.value = neighbor ? index === 0 ? neighbor.executionId : `${neighbor.executionId}:${index}` : 0;
     }
   } catch (error) {
-    ElMessage.error(message(error));
+    notify.error(message(error));
   }
 }
 
@@ -3643,21 +3700,21 @@ function handleResultTabsWheel(event: WheelEvent): void {
 }
 async function exportResult(request: ResultExportRequest): Promise<void> {
   if (!editors.active || activeExecution.value?.historical) {
-    ElMessage.warning(request.scope === "full" ? "断线前快照不能重新执行完整导出" : "断线前快照不能通过服务端导出，可继续复制已加载内容");
+    notify.warning(request.scope === "full" ? "断线前快照不能重新执行完整导出" : "断线前快照不能通过服务端导出，可继续复制已加载内容");
     return;
   }
   if (resultEdits.hasChanges(editors.active.id) || editors.active.resultChangesDirty) {
-    ElMessage.warning("请先确认并提交或回滚结果修改后再导出");
+    notify.warning("请先确认并提交或回滚结果修改后再导出");
     return;
   }
   try {
     await rpc.downloadResultExport({ ...request, executionId: request.executionId, resultIndex: request.resultIndex });
-    ElMessage.success(request.scope === "full" ? "已开始流式导出完整结果" : "已开始下载当前可见结果");
+    notify.success(request.scope === "full" ? "已开始流式导出完整结果" : "已开始下载当前可见结果");
   } catch (error) {
     reportError(error);
   }
 }
-function reportError(error: unknown): void { ElMessage.error(message(error)); }
+function reportError(error: unknown): void { notify.error(message(error)); }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 </script>
 
@@ -4008,47 +4065,6 @@ function message(error: unknown): string { return error instanceof Error ? error
   font-size: 10px;
   font-weight: 600;
   line-height: 15px;
-}
-.upgrade-notice-banner {
-  position: fixed;
-  right: 16px;
-  bottom: 38px;
-  z-index: 30;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  max-width: calc(100vw - 32px);
-  padding: 7px 8px 7px 12px;
-  border: 1px solid var(--db-border);
-  border-radius: 12px;
-  box-shadow: var(--db-glass-highlight), var(--db-shadow-md);
-}
-.upgrade-notice-banner__dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--db-accent);
-  flex: none;
-}
-.upgrade-notice-banner__text {
-  color: var(--db-text);
-  font-size: 12.5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.upgrade-notice-banner__action {
-  min-height: 24px;
-  padding: 0 4px;
-  font-size: 12.5px;
-  font-weight: 550;
-}
-.upgrade-notice-banner__close {
-  width: 24px;
-  min-height: 24px;
-  height: 24px;
-  padding: 0;
-  color: var(--db-muted);
 }
 
 @media (max-width: 1080px) {

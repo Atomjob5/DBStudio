@@ -63,9 +63,10 @@ import {
   ExportConnectionsIcon, FolderIcon, ManageConnectionsIcon, SearchIcon
 } from "../icons";
 import { computed, ref, watch } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessageBox } from "element-plus";
 import type { AllowDragFunction, AllowDropFunction, ElTree } from "element-plus";
 import { rpc } from "../bridge/rpc";
+import { notify } from "../notifications";
 import IconTooltip from "./IconTooltip.vue";
 import ConnectionImportDialog from "./ConnectionImportDialog.vue";
 import type {
@@ -115,8 +116,8 @@ function clearDragHint():void{dragTargetPath.value="";}
 async function moveProfile(draggingNode:Parameters<AllowDragFunction>[0],dropNode:Parameters<AllowDragFunction>[0]):Promise<void>{
   clearDragHint();const source=catalogNode(draggingNode);const environmentId=dropEnvironmentId(catalogNode(dropNode));
   if(source?.kind!=="profile"||!environmentId||environmentId===source.environmentId){emit("changed");return;}
-  try{await rpc.request("connection.profile.move",{id:source.id,environmentId});emit("changed");ElMessage.success(`链接已移动到 ${environmentPath(environmentId)}`);}
-  catch(error){emit("changed");ElMessage.error(error instanceof Error?error.message:String(error));}
+  try{await rpc.request("connection.profile.move",{id:source.id,environmentId});emit("changed");notify.success(`链接已移动到 ${environmentPath(environmentId)}`);}
+  catch(error){emit("changed");notify.error(error instanceof Error?error.message:String(error));}
 }
 function managerCommand(command:string):void {
   if(command==="system")void createSystem();
@@ -134,8 +135,8 @@ function cancelExportSelection():void{exportSelecting.value=false;selectedExport
 function exportSelected():void{if(selectedExportIds.value.length)void runExport("selected",selectedExportIds.value);}
 async function runExport(scope:"all"|"selected",profileIds:string[]):Promise<void>{
   exporting.value=true;
-  try{await rpc.exportConnections(scope,profileIds);ElMessage.success(scope==="all"?"已导出全部数据库链接":`已导出 ${profileIds.length} 个数据库链接`);cancelExportSelection();}
-  catch(error){ElMessage.error(error instanceof Error?error.message:String(error));}
+  try{await rpc.exportConnections(scope,profileIds);notify.success(scope==="all"?"已导出全部数据库链接":`已导出 ${profileIds.length} 个数据库链接`);cancelExportSelection();}
+  catch(error){notify.error(error instanceof Error?error.message:String(error));}
   finally{exporting.value=false;}
 }
 function importCompleted(_result:ConnectionImportResult):void{emit("changed");}
@@ -159,15 +160,15 @@ async function cloneProfile(profile:SavedProfile):Promise<void>{
     const result=await rpc.request<ConnectionCloneResult>("connection.profile.clone",{id:profile.id},60_000);
     emit("changed");
     if(result.passwordStatus==="unavailable"){
-      ElMessage.warning(`已克隆为“${result.profile.name}”，原密码不可用，请在使用前补充密码`);
+      notify.warning(`已克隆为“${result.profile.name}”，原密码不可用，请在使用前补充密码`);
     }else{
-      ElMessage.success(`已克隆为“${result.profile.name}”`);
+      notify.success(`已克隆为“${result.profile.name}”`);
     }
-  }catch(error){ElMessage.error(error instanceof Error?error.message:String(error));}
+  }catch(error){notify.error(error instanceof Error?error.message:String(error));}
   finally{cloningProfileId.value="";}
 }
 async function promptName(title:string,placeholder:string,value=""):Promise<string|undefined>{try{const result=await ElMessageBox.prompt(placeholder,title,{ closeIcon: CloseIcon,inputValue:value,inputValidator:(raw)=>Boolean(raw.trim())||"名称不能为空",confirmButtonText:"确定",cancelButtonText:"取消"});return result.value.trim();}catch{return undefined;}}
-async function run(type:string,payload:Record<string,unknown>):Promise<void>{try{await rpc.request(type,payload);emit("changed");ElMessage.success("连接目录已更新");}catch(error){ElMessage.error(error instanceof Error?error.message:String(error));}}
+async function run(type:string,payload:Record<string,unknown>):Promise<void>{try{await rpc.request(type,payload);emit("changed");notify.success("连接目录已更新");}catch(error){notify.error(error instanceof Error?error.message:String(error));}}
 </script>
 
 <style scoped>

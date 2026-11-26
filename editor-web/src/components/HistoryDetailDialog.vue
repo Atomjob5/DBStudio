@@ -45,9 +45,9 @@ import {
   CloseIcon
 } from "../icons";
 import { onBeforeUnmount, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
 import { rpc } from "../bridge/rpc";
 import { writeClipboardText } from "../clipboard";
+import { notify } from "../notifications";
 import { formatHistoryTime } from "../historyTime";
 import { historyCategoryLabel, historyStatusLabel, historyStatusType } from "../history";
 import type { HistoryEntry } from "../types";
@@ -72,14 +72,14 @@ watch(() => [props.modelValue, props.entryId], () => {
 }, { immediate: true });
 onBeforeUnmount(() => { requestId++; });
 async function copy(value: string): Promise<void> {
-  try { await writeClipboardText(value); ElMessage.success("已复制"); }
-  catch { ElMessage.error("复制失败，请重试"); }
+  try { await writeClipboardText(value); notify.success("已复制"); }
+  catch { notify.error("复制失败，请重试"); }
 }
 async function openQuery(): Promise<void> {
   if (!entry.value || opening.value) return;
   opening.value = true;
   try { await props.loadQuery(entry.value); emit("update:modelValue", false); emit("loaded"); }
-  catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : "载入失败，请重试"); }
+  catch (cause) { notify.error(cause instanceof Error ? cause.message : "载入失败，请重试"); }
   finally { opening.value = false; }
 }
 </script>

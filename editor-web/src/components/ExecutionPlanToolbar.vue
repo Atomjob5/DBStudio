@@ -34,9 +34,9 @@ import {
   CollapsePlanIcon, CopyIcon, ExpandPlanIcon, PlanTextIcon, PlanTreeIcon
 } from "../icons";
 import { toRefs } from "vue";
-import { ElMessage } from "element-plus";
 import type { ExecutionPlan } from "../types";
 import { writeClipboardText } from "../clipboard";
+import { notify } from "../notifications";
 import { planViewState } from "../planViewState";
 import IconTooltip from "./IconTooltip.vue";
 
@@ -60,9 +60,9 @@ function toggleMode(): void {
 async function copy(): Promise<void> {
   try {
     await writeClipboardText(props.plan.rawText);
-    ElMessage.success("已复制完整计划");
+    notify.success("已复制完整计划");
   } catch {
-    ElMessage.error("复制失败");
+    notify.error("复制失败");
   }
 }
 </script>

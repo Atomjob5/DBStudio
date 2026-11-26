@@ -117,8 +117,9 @@ import {
   ChevronRightIcon, ClearHistoryIcon, ClearIcon, CloseIcon, DisconnectIcon, ProbeConnectionIcon, RefreshIcon, SearchIcon
 } from "../icons";
 import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessageBox } from "element-plus";
 import { rpc } from "../bridge/rpc";
+import { notify } from "../notifications";
 import type { JdbcConnectionSlotSnapshot, JdbcConnectionSlotsResponse, JdbcConnectionState,
   JdbcExecutionDetail, JdbcExecutionState, JdbcExecutionSummary } from "../types";
 
@@ -172,7 +173,7 @@ async function load(showLoading = true): Promise<void> {
     activeCount.value = response.activeCount ?? 0;
     overLimitCount.value = response.overLimitCount ?? 0;
   } catch (error) {
-    ElMessage.error(errorMessage(error));
+    notify.error(errorMessage(error));
   } finally {
     loading.value = false;
   }
@@ -196,7 +197,7 @@ async function loadExecutions(slotId: string, showLoading: boolean): Promise<voi
       "jdbc.connections.executions", { slotId });
     histories[slotId] = response.executions ?? [];
   } catch (error) {
-    ElMessage.error(errorMessage(error));
+    notify.error(errorMessage(error));
   } finally {
     historyLoadingIds.delete(slotId);
   }
@@ -209,9 +210,9 @@ async function probe(slot: JdbcConnectionSlotSnapshot): Promise<void> {
       slotId: slot.slotId, stateVersion: slot.stateVersion
     }, 5_000);
     replace(response.slot);
-    ElMessage.success(response.slot.state === "idle" ? "连接探活成功" : response.slot.message || "探活已完成");
+    notify.success(response.slot.state === "idle" ? "连接探活成功" : response.slot.message || "探活已完成");
   } catch (error) {
-    ElMessage.error(errorMessage(error)); await load(false);
+    notify.error(errorMessage(error)); await load(false);
   } finally {
     actionId.value = "";
   }
@@ -228,9 +229,9 @@ async function abortSlot(slot: JdbcConnectionSlotSnapshot): Promise<void> {
   try {
     const response = await rpc.request<{ accepted: boolean; slot: JdbcConnectionSlotSnapshot }>(
       "jdbc.connections.abort", { slotId: slot.slotId, stateVersion: slot.stateVersion });
-    replace(response.slot); ElMessage.warning("已提交强制断开请求");
+    replace(response.slot); notify.warning("已提交强制断开请求");
   } catch (error) {
-    ElMessage.error(errorMessage(error)); await load(false);
+    notify.error(errorMessage(error)); await load(false);
   } finally {
     actionId.value = "";
   }
@@ -245,9 +246,9 @@ async function cleanup(): Promise<void> {
   actionId.value = "cleanup";
   try {
     const response = await rpc.request<{ clearedExecutions: number }>("jdbc.connections.cleanup");
-    await refreshVisible(); ElMessage.success(`已清理 ${response.clearedExecutions ?? 0} 条执行记录`);
+    await refreshVisible(); notify.success(`已清理 ${response.clearedExecutions ?? 0} 条执行记录`);
   } catch (error) {
-    ElMessage.error(errorMessage(error));
+    notify.error(errorMessage(error));
   } finally {
     actionId.value = "";
   }
@@ -261,7 +262,7 @@ async function viewSql(slot: JdbcConnectionSlotSnapshot, execution: JdbcExecutio
     });
     sqlDetail.value = response.execution;
   } catch (error) {
-    sqlDialogVisible.value = false; ElMessage.error(errorMessage(error));
+    sqlDialogVisible.value = false; notify.error(errorMessage(error));
   } finally {
     sqlLoading.value = false;
   }

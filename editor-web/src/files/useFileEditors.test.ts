@@ -9,8 +9,9 @@ import type { EditorTab } from "../types";
 import type { RpcClient } from "../bridge/rpc";
 import type FileEditorDialogs from "../components/FileEditorDialogs.vue";
 import type { FileReference } from "./workspaceFiles";
+import { resetNotifications } from "../notifications";
 
-vi.mock("element-plus", () => ({ ElMessage: { warning: vi.fn(), info: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }));
+vi.mock("element-plus", () => ({ ElMessageBox: { confirm: vi.fn() } }));
 const reference: FileReference = { rootId: "root", path: "a.sql", identity: "/scripts/a.sql", version: "v1", bom: false, eol: "\n" };
 function tab(values: Partial<EditorTab> = {}): EditorTab {
   return { id: "editor", title: "a.sql", content: "select 1", fileReference: { ...reference }, dirty: false,
@@ -30,7 +31,7 @@ function setup(request: ReturnType<typeof vi.fn>, chooseConflict = vi.fn(), choo
   return { api, editors, files, wrapper, persist, report, newEditor };
 }
 describe("workspace file editor integration", () => {
-  beforeEach(() => { setActivePinia(createPinia()); vi.clearAllMocks(); });
+  beforeEach(() => { setActivePinia(createPinia()); resetNotifications(); vi.clearAllMocks(); });
   it("locates an already open physical file through another root", async () => {
     const request = vi.fn().mockResolvedValue({ content: "select 1", reference: { ...reference, rootId: "overlap" } });
     const state = setup(request); state.editors.add(tab());

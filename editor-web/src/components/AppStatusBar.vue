@@ -46,30 +46,22 @@
     </div>
 
     <div class="status-system-zone">
-      <el-popover v-if="sortedSystemItems.length" placement="top-end" trigger="hover" :width="360"
-                  popper-class="status-system-popover"
-                  @show="systemPopoverVisible = true" @hide="systemPopoverVisible = false">
-        <template #reference>
-          <button class="system-status-summary" type="button" aria-label="系统状态和通知"
-                  @focus="systemPopoverVisible = true" @blur="systemPopoverVisible = false">
-            <component :is="systemActionIcon(currentSystemItem)"
-                       :class="{ 'is-loading': currentSystemItem?.tone === 'running' }" />
-            <span>{{ currentSystemItem?.message }}</span>
-            <small v-if="sortedSystemItems.length > 1">
-              {{ currentSystemItemIndex + 1 }}/{{ sortedSystemItems.length }}
-            </small>
-          </button>
+      <button class="system-status-summary" type="button" aria-label="系统状态和通知"
+              :aria-expanded="Boolean(notificationDrawerOpen)"
+              :class="{ 'is-active': notificationDrawerOpen, 'is-icon-only': !currentSystemItem && unreadCount === 0 }"
+              @click="$emit('toggle-notifications')">
+        <template v-if="currentSystemItem">
+          <component :is="systemActionIcon(currentSystemItem)"
+                     class="system-status-icon"
+                     :class="[`tone-${currentSystemItem.tone}`, { 'is-loading': currentSystemItem.tone === 'running' }]" />
+          <span class="system-status-text">{{ currentSystemItem.message }}</span>
         </template>
-        <div class="status-system-list" aria-label="所有系统状态和通知">
-          <div v-for="item in sortedSystemItems" :key="item.id"
-               class="status-system-row" :class="item.tone">
-            <component :is="systemIcon(item)" :class="{ 'is-loading': item.tone === 'running' }" />
-            <div><strong>{{ item.label }}</strong><span>{{ item.message }}</span></div>
-            <el-button v-if="item.dismissible" text size="small" aria-label="关闭系统消息"
-                       @click="$emit('dismiss-task', item.id)">关闭</el-button>
-          </div>
-        </div>
-      </el-popover>
+        <NotificationIcon class="notification-bell-icon" />
+        <span v-if="unreadCount > 0"
+              class="notification-badge"
+              :class="badgeSeverityClass"
+              :aria-label="`${unreadCount} 条未读通知`">{{ badgeText }}</span>
+      </button>
     </div>
 
     <el-dialog :close-icon="CloseIcon" v-model="remarksDialog" title="字段备注" width="min(520px, calc(100vw - 32px))" append-to-body>
@@ -89,13 +81,14 @@
 
 <script setup lang="ts">
 import {
-  AutoRefreshIcon, CheckIcon, CloseIcon, CopyIcon, LoadAllRowsIcon, LoadNextPageIcon, StatusErrorIcon,
-  StatusInfoIcon, StatusSuccessIcon, StatusWarningIcon
+  AutoRefreshIcon, CheckIcon, CloseIcon, CopyIcon, LoadAllRowsIcon, LoadNextPageIcon, NotificationIcon,
+  StatusErrorIcon, StatusInfoIcon, StatusSuccessIcon, StatusWarningIcon
 } from "../icons";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessageBox } from "element-plus";
 import { Loading } from "@element-plus/icons-vue";
 import { writeClipboardText } from "../clipboard";
+import { notify, type UnreadNotificationSeverity } from "../notifications";
 import IconTooltip from "./IconTooltip.vue";
 import type { SelectedResultColumn, StatusBarSystemItem } from "../types";
 
@@ -109,6 +102,9 @@ const props = defineProps<{
   selectedColumn?: SelectedResultColumn;
   showSelectedColumnRemarks: boolean;
   systemItems: StatusBarSystemItem[];
+  notificationUnreadCount?: number;
+  notificationUnreadSeverity?: UnreadNotificationSeverity | null;
+  notificationDrawerOpen?: boolean;
   canLoadMore: boolean;
   canAutoRefresh: boolean;
   autoRefreshEnabled: boolean;
@@ -121,14 +117,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   "load-next": [];
   "load-all": [];
-  "dismiss-task": [id: string];
+  "toggle-notifications": [];
   "toggle-auto-refresh": [];
   "update-auto-refresh-interval": [seconds: number];
 }>();
 
 const remarksDialog = ref(false);
 const autoRefreshMenuVisible = ref(false);
-const systemPopoverVisible = ref(false);
 const currentSystemItemIndex = ref(0);
 const MIN_EXECUTION_ZONE_WIDTH = 240;
 const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -169,10 +164,16 @@ const sortedSystemItems = computed(() => [...props.systemItems].sort((left, righ
 }));
 const currentSystemItem = computed(() =>
   sortedSystemItems.value[Math.min(currentSystemItemIndex.value, sortedSystemItems.value.length - 1)]);
+const unreadCount = computed(() => Math.max(0, props.notificationUnreadCount ?? 0));
+const badgeText = computed(() => (unreadCount.value > 99 ? "99+" : String(unreadCount.value)));
+const badgeSeverityClass = computed(() => {
+  const severity = props.notificationUnreadSeverity ?? "info";
+  return `severity-${severity}`;
+});
 
 watch([
   () => sortedSystemItems.value.map((item) => `${item.id}:${item.updatedAt}:${item.message}`).join("|"),
-  systemPopoverVisible
+  () => props.notificationDrawerOpen
 ], scheduleRotation, { immediate: true });
 watch(visibleColumnRemarks, (visible) => { if (!visible) remarksDialog.value = false; });
 onBeforeUnmount(stopRotation);
@@ -182,7 +183,7 @@ onBeforeUnmount(() => window.removeEventListener("click", closeAutoRefreshMenu))
 function scheduleRotation(): void {
   stopRotation();
   if (currentSystemItemIndex.value >= sortedSystemItems.value.length) currentSystemItemIndex.value = 0;
-  if (reducedMotion || systemPopoverVisible.value || sortedSystemItems.value.length < 2) return;
+  if (reducedMotion || props.notificationDrawerOpen || sortedSystemItems.value.length < 2) return;
   rotationTimer = window.setInterval(() => {
     currentSystemItemIndex.value = (currentSystemItemIndex.value + 1) % sortedSystemItems.value.length;
   }, 3_000);
@@ -201,14 +202,6 @@ function systemActionIcon(item?: StatusBarSystemItem) {
   return StatusInfoIcon;
 }
 
-function systemIcon(item?: StatusBarSystemItem) {
-  if (item?.tone === "error") return StatusErrorIcon;
-  if (item?.tone === "warning") return StatusWarningIcon;
-  if (item?.tone === "running") return Loading;
-  if (item?.tone === "success") return StatusSuccessIcon;
-  return StatusInfoIcon;
-}
-
 function remarksKeydown(event: KeyboardEvent): void {
   if (event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
@@ -219,9 +212,9 @@ async function copyRemarks(): Promise<void> {
   if (!props.selectedColumn?.remarks) return;
   try {
     await writeClipboardText(props.selectedColumn.remarks);
-    ElMessage.success("已复制字段备注");
+    notify.success("已复制字段备注");
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "复制失败");
+    notify.error(error instanceof Error ? error.message : "复制失败");
   }
 }
 
@@ -395,16 +388,69 @@ async function openCustomAutoRefreshInterval(): Promise<void> {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
+  height: 20px;
   align-items: center;
-  gap: 6px;
-  cursor: default;
+  gap: 5px;
+  padding: 0 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background-color 140ms var(--db-ease), color 140ms var(--db-ease);
 }
-.system-status-summary span {
+.system-status-summary:hover,
+.system-status-summary.is-active {
+  background: var(--db-control-bg);
+  color: var(--db-text);
+}
+.system-status-summary.is-icon-only {
+  padding: 0 5px;
+  gap: 0;
+}
+.system-status-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.system-status-summary small { color: var(--db-muted); }
+.system-status-icon.tone-error { color: var(--db-danger); }
+.system-status-icon.tone-warning { color: var(--db-warning); }
+.system-status-icon.tone-success { color: var(--db-success); }
+.system-status-icon.tone-running { color: var(--db-accent); }
+.system-status-icon.tone-neutral { color: var(--db-muted); }
+.notification-bell-icon {
+  margin-left: 1px;
+  color: var(--db-muted);
+}
+.system-status-summary.is-icon-only .notification-bell-icon {
+  margin-left: 0;
+}
+.system-status-summary:hover .notification-bell-icon,
+.system-status-summary.is-active .notification-bell-icon {
+  color: var(--db-text-secondary);
+}
+.notification-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.notification-badge.severity-error {
+  background: var(--db-danger-fill);
+}
+.notification-badge.severity-warning {
+  background: var(--db-warning-fill);
+  color: var(--db-warning-ink);
+}
+.notification-badge.severity-info {
+  background: var(--db-accent-fill);
+}
 .status-result-actions {
   height: 18px;
   display: inline-flex;
@@ -436,30 +482,4 @@ async function openCustomAutoRefreshInterval(): Promise<void> {
 .column-remarks-detail dt { color: var(--db-muted); }
 .column-remarks-detail dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .column-remarks-detail .full-remarks { max-height: 260px; overflow: auto; white-space: pre-wrap; }
-</style>
-
-<style>
-.status-system-list {
-  display: flex;
-  max-height: 300px;
-  flex-direction: column;
-  gap: 8px;
-  overflow: auto;
-}
-.status-system-row {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: 8px;
-}
-.status-system-row > svg { width: 13px; height: 13px; flex: none; margin-top: 2px; }
-.status-system-row > div { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
-.status-system-row strong { font-size: 11px; }
-.status-system-row span { color: var(--db-text-secondary); font-size: 11px; overflow-wrap: anywhere; }
-.status-system-row.error > svg { color: var(--db-danger); }
-.status-system-row.warning > svg { color: var(--db-warning); }
-.status-system-row.success > svg { color: var(--db-success); }
-.status-system-row.running > svg { color: var(--db-accent); }
-.status-system-row.neutral > svg { color: var(--db-muted); }
-.status-system-row .is-loading { animation: rotating 1.4s linear infinite; }
 </style>

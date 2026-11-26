@@ -26,8 +26,8 @@ import {
   CloseIcon
 } from "../icons";
 import { computed, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
 import { rpc } from "../bridge/rpc";
+import { notify } from "../notifications";
 import type { ResultMutationValue } from "../stores/resultEdits";
 
 const props = defineProps<{
@@ -76,7 +76,7 @@ watch([() => props.modelValue, () => props.textDraft], async ([visible]) => {
       : `0x${Array.from(new Uint8Array(await blob.arrayBuffer())).map(value => value.toString(16).padStart(2, "0")).join("")}`;
     if (sequence === loadSequence && props.modelValue) textValue.value = original;
   } catch (error) {
-    if (sequence === loadSequence) ElMessage.error(error instanceof Error ? error.message : String(error));
+    if (sequence === loadSequence) notify.error(error instanceof Error ? error.message : String(error));
   } finally {
     if (sequence === loadSequence) loadingOriginal.value = false;
   }
@@ -88,7 +88,7 @@ function fileChanged(event: Event): void {
 
 async function save(): Promise<void> {
   if (props.family === "clob" && props.textDraft && !selectedFile.value) {
-    if (textBytes.value > props.maxBytes) { ElMessage.error("内容超过可编辑大字段上限"); return; }
+    if (textBytes.value > props.maxBytes) { notify.error("内容超过可编辑大字段上限"); return; }
     emit("save", props.textDraft.value === null && textValue.value === ""
       ? { kind: "null" } : { kind: "text", value: textValue.value });
     emit("update:modelValue", false);
@@ -97,22 +97,22 @@ async function save(): Promise<void> {
   const uploadFile = selectedFile.value ?? (props.family === "clob"
     ? new File([textValue.value], `${props.columnName}.txt`, { type: "text/plain;charset=utf-8" }) : undefined);
   if (uploadFile) {
-    if (uploadFile.size > props.maxBytes) { ElMessage.error("文件超过可编辑大字段上限"); return; }
+    if (uploadFile.size > props.maxBytes) { notify.error("文件超过可编辑大字段上限"); return; }
     saving.value = true;
     try {
       const uploaded = await rpc.uploadResultLargeValue(props.editorId, props.executionId,
         props.resultIndex, props.columnIndex, uploadFile);
       emit("save", { kind: "largeValueToken", value: uploaded.token });
       emit("update:modelValue", false);
-    } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { notify.error(error instanceof Error ? error.message : String(error)); }
     finally { saving.value = false; }
     return;
   }
-  if (props.family === "blob") { ElMessage.warning("请先选择要导入的 BLOB 文件"); return; }
-  if (textBytes.value > props.maxBytes) { ElMessage.error("内容超过可编辑大字段上限"); return; }
+  if (props.family === "blob") { notify.warning("请先选择要导入的 BLOB 文件"); return; }
+  if (textBytes.value > props.maxBytes) { notify.error("内容超过可编辑大字段上限"); return; }
   if (props.family === "raw" && !/^(?:0x)?[0-9a-fA-F]*$/.test(textValue.value)
       || props.family === "raw" && textValue.value.replace(/^0x/i, "").length % 2 !== 0) {
-    ElMessage.error("RAW 必须是偶数位十六进制内容"); return;
+    notify.error("RAW 必须是偶数位十六进制内容"); return;
   }
   emit("save", { kind: "text", value: props.family === "raw" && !/^0x/i.test(textValue.value)
     ? `0x${textValue.value}` : textValue.value });
@@ -124,7 +124,7 @@ async function download(): Promise<void> {
   try {
     await rpc.downloadResultLargeValue(props.editorId, props.executionId, props.resultIndex,
       props.rowId, props.columnIndex, `${props.columnName}.${props.family === "clob" ? "txt" : "bin"}`);
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+  } catch (error) { notify.error(error instanceof Error ? error.message : String(error)); }
 }
 
 function formatBytes(bytes: number): string {

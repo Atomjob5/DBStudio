@@ -52,9 +52,9 @@ import {
   ChevronDownIcon, ChevronUpIcon, ClearIcon, CloseIcon, HidePasswordIcon, ShowPasswordIcon
 } from "../icons";
 import { computed, reactive, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
 import type { CascaderProps, FormInstance, FormRules } from "element-plus";
 import { rpc } from "../bridge/rpc";
+import { notify } from "../notifications";
 import type { ConnectionEnvironment, ConnectionInput, ConnectionSystem, ProviderInfo, SavedProfile } from "../types";
 
 const props = defineProps<{ modelValue: boolean; providers: ProviderInfo[]; systems: ConnectionSystem[];
@@ -89,7 +89,7 @@ async function validate(): Promise<boolean> {
   for (const field of activeProvider.value?.fields ?? []) {
     const value = field.type === "PASSWORD" ? form.password : form.settings[field.key];
     if (field.required && !value && !(field.type === "PASSWORD" && props.profile?.rememberPassword)) {
-      ElMessage.warning(`请输入${field.label}`); return false;
+      notify.warning(`请输入${field.label}`); return false;
     }
   }
   return true;
@@ -107,8 +107,8 @@ async function testConnection(): Promise<void> {
 async function save(): Promise<void> {
   if (!await validate()) return; saving.value = true;
   try { const saved = await rpc.request<SavedProfile>(props.profile ? "connection.profile.update" : "connection.profile.create", payload(), 60_000);
-    emit("saved", saved); emit("update:modelValue", false); form.password = ""; ElMessage.success("数据库链接已保存");
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : String(error)); }
+    emit("saved", saved); emit("update:modelValue", false); form.password = ""; notify.success("数据库链接已保存");
+  } catch (error) { notify.error(error instanceof Error ? error.message : String(error)); }
   finally { saving.value = false; }
 }
 </script>

@@ -93,7 +93,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ElMessage, ElMessageBox, type ButtonInstance } from "element-plus";
+import { ElMessageBox, type ButtonInstance } from "element-plus";
+import { notify } from "../notifications";
 import FileManagerMenu from "./FileManagerMenu.vue";
 import FileTypeIcon from "./FileTypeIcon.vue";
 import FolderColorField from "./FolderColorField.vue";
@@ -149,7 +150,7 @@ async function runMenuCommand(command: string): Promise<void> {
 }
 const fileDrag = useFileTreeDrag({ rpc: props.rpc, tree, region: treeRegion,
   select: node => { selected.value = { ...node, key: `${node.rootId}:${node.path}` }; },
-  task: task => emit('task', task), error: error => { failure.value = errorText(error); ElMessage.error(failure.value); } });
+  task: task => emit('task', task), error: error => { failure.value = errorText(error); notify.error(failure.value); } });
 let revealing = false;
 watch(() => files.tasks, async () => {
   if (revealing) return;
@@ -159,7 +160,7 @@ watch(() => files.tasks, async () => {
       const request = files.moveReveals.find(item => files.tasks.some(task => task.id === item.taskId && task.status === 'complete'));
       if (!request) break;
       files.moveReveals = files.moveReveals.filter(item => item.taskId !== request.taskId);
-      if (!await reveal(request.rootId, request.path) && !disposed) ElMessage.info('文件已移动，当前筛选条件下未显示');
+      if (!await reveal(request.rootId, request.path) && !disposed) notify.info('文件已移动，当前筛选条件下未显示');
     }
   } catch (error) { if (!disposed) failure.value = errorText(error); }
   finally { revealing = false; }
@@ -301,7 +302,7 @@ async function run(command: string, node?: Node): Promise<void> {
       emit("task", task); return;
     }
     if (command === "move") { moveSource.value = { ...node }; moveTarget.value = undefined; dialogFailure.value = ""; moveTreeKey.value++; moveOpen.value = true; }
-  } catch (e) { if (e !== "cancel" && e !== "close") { failure.value = errorText(e); ElMessage.error(failure.value); } }
+  } catch (e) { if (e !== "cancel" && e !== "close") { failure.value = errorText(e); notify.error(failure.value); } }
 }
 async function saveColor(): Promise<void> {
   const node = colorTarget.value; if (!node || busy.value) return;
