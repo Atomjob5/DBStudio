@@ -44,6 +44,7 @@ import com.dbstudio.spi.DatabaseObject;
 import com.dbstudio.spi.DatabaseObjectType;
 import com.dbstudio.spi.DatabaseProvider;
 import com.dbstudio.spi.DatabaseSession;
+import com.dbstudio.spi.FieldType;
 import com.dbstudio.spi.MetadataPage;
 import com.dbstudio.spi.ObjectIndexColumnInfo;
 import com.dbstudio.spi.ObjectIndexInfo;
@@ -58,6 +59,7 @@ import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
@@ -2324,8 +2326,11 @@ public final class DbStudioApiController {
             EditorSession editor = workspace.editors().require(editorId);
             DatabaseContext context = workspace.requireEditorDatabase(editor);
             try (DatabaseSession session = context.openEditorSession()) {
+                String catalog = "sqlite".equals(context.profile().providerId())
+                        ? (session.currentCatalog().isEmpty() ? "main" : session.currentCatalog())
+                        : context.profile().setting("database");
                 long rows = csv.importFile(session, context.provider().dialect(),
-                        context.profile().setting("database"), context.profile().setting("schema"), table,
+                        catalog, context.profile().setting("schema"), table,
                         workspace.requireUpload(uploadId),
                         charset, delimiter, mapping, count -> workspace.events().emit("task.progress",
                                 ApiPayloads.map("taskId", id, "message", "已导入 " + count + " 行", "rows", count)));
@@ -2476,7 +2481,7 @@ public final class DbStudioApiController {
         if (historyContext == null) return;
         try {
             String error = failure == null ? firstError(execution) : safeMessage(failure);
-            history.add(new QueryHistoryEntry(context.profile().id(), ("oracle".equals(context.profile().providerId()) ? context.profile().setting("service") : context.profile().setting("database")), submittedSql,
+            history.add(new QueryHistoryEntry(context.profile().id(), profileDatabaseDisplay(context.profile()), submittedSql,
                     Instant.now(), duration, cancelled ? "CANCELLED" : failed ? "FAILED" : "SUCCESS",
                     execution == null ? 0 : execution.affectedRows(), error), historyContext);
             workspace.events().emit("history.changed", ApiPayloads.map("executionId", executionId.toString()));
@@ -2600,9 +2605,28 @@ public final class DbStudioApiController {
     }
 
     private char[] passwordFor(Map<String, Object> body, ConnectionProfile profile) throws Exception {
+        if (!providerUsesPassword(profile.providerId())) return new char[0];
         String supplied = ApiPayloads.text(body, "password");
         if (!supplied.isEmpty()) return supplied.toCharArray();
         return secrets.load(profile.secretRef()).orElse(new char[0]);
+    }
+
+    private boolean providerUsesPassword(String providerId) {
+        for (ConnectionField field : providers.require(providerId).connectionFields()) {
+            if (field.type() == FieldType.PASSWORD) return true;
+        }
+        return false;
+    }
+
+    private static String profileDatabaseDisplay(ConnectionProfile profile) {
+        if ("oracle".equals(profile.providerId())) return profile.setting("service");
+        if ("sqlite".equals(profile.providerId())) {
+            String path = profile.setting("filePath");
+            if (path == null || path.isEmpty()) return "";
+            Path name = Paths.get(path).getFileName();
+            return name == null ? path : name.toString();
+        }
+        return profile.setting("database");
     }
 
     private Map<String, Object> saveConnectionProfile(String workspaceId, String forcedId,
@@ -2615,15 +2639,18 @@ public final class DbStudioApiController {
         if (!catalog.findEnvironment(environmentId).isPresent()) {
             throw new ApiException("ENVIRONMENT_NOT_FOUND", "连接环境不存在或已删除");
         }
-        boolean remember = ApiPayloads.bool(values, "rememberPassword", false);
-        char[] password = passwordForWorkspace(workspace, values, profile, false);
+        boolean usesPassword = providerUsesPassword(profile.providerId());
+        boolean remember = usesPassword && ApiPayloads.bool(values, "rememberPassword", false);
+        char[] password = usesPassword ? passwordForWorkspace(workspace, values, profile, false) : new char[0];
         try {
             profiles.save(profile, remember, environmentId);
-            if (remember && password != null) secrets.save(profile.secretRef(), password);
-            else if (!remember) {
-                try { secrets.delete(profile.secretRef()); } catch (Exception ignored) { }
+            if (usesPassword) {
+                if (remember && password != null) secrets.save(profile.secretRef(), password);
+                else if (!remember) {
+                    try { secrets.delete(profile.secretRef()); } catch (Exception ignored) { }
+                }
+                if (password != null) workspace.cachePassword(profile.id(), password);
             }
-            if (password != null) workspace.cachePassword(profile.id(), password);
         } finally {
             if (password != null) Arrays.fill(password, '\0');
         }
@@ -2641,16 +2668,19 @@ public final class DbStudioApiController {
         String key = Workspace.bindingKey(saved);
         DatabaseContext context = workspace.context(key);
         if (context == null) {
-            char[] password = passwordForWorkspace(workspace, body, saved.profile(), true);
+            boolean usesPassword = providerUsesPassword(saved.profile().providerId());
+            char[] password = usesPassword ? passwordForWorkspace(workspace, body, saved.profile(), true) : new char[0];
             if (password == null) throw new ApiException("PASSWORD_REQUIRED", "该链接需要输入数据库密码");
             DatabaseContext created = null;
             try {
                 created = new DatabaseContext(providers.require(saved.profile().providerId()), saved.profile(), password);
                 context = workspace.registerContext(key, created);
                 created = null;
-                workspace.cachePassword(id, password);
-                if (ApiPayloads.bool(body, "rememberPassword", saved.rememberPassword())) {
-                    secrets.save(saved.profile().secretRef(), password);
+                if (usesPassword) {
+                    workspace.cachePassword(id, password);
+                    if (ApiPayloads.bool(body, "rememberPassword", saved.rememberPassword())) {
+                        secrets.save(saved.profile().secretRef(), password);
+                    }
                 }
             } catch (SQLException exception) {
                 throw new ApiException("CONNECTION_FAILED", "连接数据库失败：" + safeMessage(exception));
@@ -3083,6 +3113,7 @@ public final class DbStudioApiController {
     }
 
     private char[] completionPassword(Workspace workspace, SavedProfile saved) throws Exception {
+        if (!providerUsesPassword(saved.profile().providerId())) return new char[0];
         char[] password = workspace.cachedPassword(saved.profile().id());
         if (password == null) password = secrets.load(saved.profile().secretRef()).orElse(null);
         if (password == null) throw new ApiException("PASSWORD_REQUIRED", "获取补全信息需要数据库密码");

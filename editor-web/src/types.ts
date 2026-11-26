@@ -1,4 +1,4 @@
-export type FieldType = "TEXT" | "NUMBER" | "PASSWORD" | "BOOLEAN" | "SELECT";
+export type FieldType = "TEXT" | "NUMBER" | "PASSWORD" | "BOOLEAN" | "SELECT" | "FILE";
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 export type ExecutionTimelineStage = "thinking" | "planning" | "preparing-result" | "success";
@@ -307,7 +307,7 @@ export interface ConnectionImportRow {
   sourceId?: string;
   sourceFolder?: string;
   sourceType?: string;
-  credentialStatus?: "recovered" | "missing" | "unsupported" | "failed";
+  credentialStatus?: "recovered" | "missing" | "unsupported" | "failed" | "none";
   issues?: ConnectionImportIssue[];
   rowId: string;
   sourceRow: number;

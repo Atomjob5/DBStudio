@@ -52,6 +52,38 @@ class ResultExportServiceTest {
         assertTrue(!text.contains("catalog") && !text.contains("schema"));
     }
 
+    @Test
+    void writesSqliteSqlWhenForUpdateUnsupportedAndFormatsHexBlobLiteral() throws Exception {
+        List<ResultMutationTarget.Column> columns = Arrays.asList(
+                new ResultMutationTarget.Column(0, "id", "\"id\"", Types.INTEGER),
+                new ResultMutationTarget.Column(1, "payload", "\"payload\"", Types.BLOB));
+        ResultMutationTarget target = new ResultMutationTarget("\"main\".\"sample\"", columns,
+                Collections.<ResultMutationTarget.Key>emptyList(), false, "readOnly",
+                "FOR_UPDATE_UNSUPPORTED", "SQLite 不支持 FOR UPDATE，结果集保持只读",
+                "NONE", false, false, null, false);
+        StatementResult result = new StatementResult("select", StatementType.QUERY,
+                Arrays.asList("id", "payload"), Collections.emptyList(), target,
+                Collections.singletonList(Arrays.asList("1", "0xABCD")),
+                -1, false, Duration.ZERO, null);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        service.writeLoaded(result, output, "sql", Collections.singletonList(0), Arrays.asList(0, 1), sqliteDialect());
+
+        String text = new String(output.toByteArray(), StandardCharsets.UTF_8);
+        assertEquals("insert into sample(id, payload) values(1, X'ABCD');\n", text);
+    }
+
+    private SqlDialect sqliteDialect() {
+        return new SqlDialect() {
+            @Override public String id() { return "sqlite"; }
+            @Override public String quoteIdentifier(String identifier) { return "\"" + identifier + "\""; }
+            @Override public Set<String> keywords() { return Collections.emptySet(); }
+            @Override public List<SqlStatement> split(String script) { return Collections.emptyList(); }
+            @Override public Optional<SqlStatement> currentStatement(String script, int cursorOffset) { return Optional.empty(); }
+            @Override public StatementType classify(String sql) { return StatementType.OTHER; }
+            @Override public String format(String sql) { return sql; }
+        };
+    }
+
     private StatementResult result() {
         List<ResultMutationTarget.Column> columns = Arrays.asList(
                 new ResultMutationTarget.Column(0, "id", "`id`", Types.BIGINT),

@@ -315,6 +315,7 @@ function providerLabel(providerId: string): string {
   if (providerId === "mysql") return "MySQL";
   if (providerId === "oracle") return "Oracle";
   if (providerId === "oceanbase-oracle") return "OceanBase Oracle";
+  if (providerId === "sqlite") return "SQLite";
   return providerId;
 }
 function databaseLabel(slot: JdbcConnectionSlotSnapshot): string {

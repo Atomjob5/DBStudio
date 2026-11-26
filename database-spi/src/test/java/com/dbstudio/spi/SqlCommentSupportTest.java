@@ -52,4 +52,16 @@ class SqlCommentSupportTest {
         assertFalse(SqlCommentSupport.cursorLine("/*! ordinary in Oracle */", 5,
                 SqlCommentSupport.Dialect.ORACLE).hasExecutableContent());
     }
+
+    @Test
+    void handlesSqliteCommentsQuotesAndBracketIdentifiers() {
+        assertFalse(SqlCommentSupport.hasExecutableContent("--note\n/* block */", SqlCommentSupport.Dialect.SQLITE));
+        assertTrue(SqlCommentSupport.hasExecutableContent("# not a comment", SqlCommentSupport.Dialect.SQLITE));
+        assertTrue(SqlCommentSupport.hasExecutableContent("SELECT [from] FROM [select]", SqlCommentSupport.Dialect.SQLITE));
+        assertTrue(SqlCommentSupport.hasExecutableContent("SELECT '-- not a comment' FROM t", SqlCommentSupport.Dialect.SQLITE));
+        assertFalse(SqlCommentSupport.isCommentOffset("SELECT [/* not comment */] FROM t",
+                "SELECT [/* not comment */] FROM t".indexOf("not"), SqlCommentSupport.Dialect.SQLITE));
+        assertFalse(SqlCommentSupport.cursorLine("/*! ordinary in SQLite */", 5,
+                SqlCommentSupport.Dialect.SQLITE).hasExecutableContent());
+    }
 }

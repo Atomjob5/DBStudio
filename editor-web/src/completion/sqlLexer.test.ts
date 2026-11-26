@@ -50,6 +50,16 @@ describe("SQL completion lexer", () => {
     expect(oracle.tokens.map((token) => token.lower)).toContain("orders");
   });
 
+  it("handles SQLite bracket/double-quote/backtick identifiers and preserves semicolons inside [ident]", () => {
+    const sql = "select [odd;col], \"a\"\"b\", `c``d` from [main].[users]; select 2";
+    const statement = lexStatementAt(sql, sql.indexOf("[users]"), completionDialect("sqlite"));
+    expect(sql.slice(statement.start, statement.end).trim()).toBe("select [odd;col], \"a\"\"b\", `c``d` from [main].[users]");
+    expect(statement.tokens.filter((token) => token.quoted).map((token) => token.value))
+      .toEqual(["odd;col", "a\"b", "c`d", "main", "users"]);
+    const noBackslash = lexStatementAt("select 'a\\'; select b.id from b", 24, completionDialect("sqlite"));
+    expect(noBackslash.tokens.map((token) => token.lower)).toContain("b");
+  });
+
   it("tolerates unfinished strings, comments, and parentheses", () => {
     expect(() => lexStatementAt("select 'unfinished", 18, completionDialect("mysql"))).not.toThrow();
     expect(() => lexStatementAt("select /* unfinished", 20, completionDialect("mysql"))).not.toThrow();

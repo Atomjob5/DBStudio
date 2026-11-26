@@ -934,7 +934,7 @@ class LocalServerSecurityTest {
         ConnectionCatalogRepository.SystemEntry system = connectionCatalog.createSystem("诊断系统-" + workspaceId);
         ConnectionCatalogRepository.EnvironmentEntry environment = connectionCatalog.createEnvironment(
                 system.id(), "诊断环境");
-        for (String providerId : Arrays.asList("mysql", "oracle", "oceanbase-oracle")) {
+        for (String providerId : Arrays.asList("mysql", "oracle", "oceanbase-oracle", "sqlite")) {
             UUID profileId = UUID.randomUUID();
             ConnectionProfile profile = new ConnectionProfile(profileId, providerId, "诊断-" + providerId,
                     Collections.<String, String>emptyMap(), "dbstudio/" + profileId);
@@ -962,7 +962,7 @@ class LocalServerSecurityTest {
             assertTrue(diagnostics.stream().anyMatch(value -> "SQL_SYNTAX_ERROR".equals(value.get("code"))));
             assertTrue(!editor.hasContext(), "诊断不能激活 JDBC：" + providerId);
 
-            String validTailCommentSql = "mysql".equals(providerId)
+            String validTailCommentSql = ("mysql".equals(providerId) || "sqlite".equals(providerId))
                     ? "SELECT 1; -- asd\nSELECT 2; /* test */"
                     : "SELECT 1 FROM dual; -- asd\nSELECT 2 FROM dual; /* test */";
             request.put("text", validTailCommentSql);

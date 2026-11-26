@@ -215,9 +215,13 @@ public final class MetadataResultColumnResolver implements ResultColumnResolver 
                             key.name(), key.primary(), indices));
                 }
                 boolean editable = source.editableForUpdate() && !keys.isEmpty();
-                String reasonCode = !source.editableForUpdate() ? "FOR_UPDATE_REQUIRED"
+                String planReasonCode = plan.reasonCode() == null ? "" : plan.reasonCode().trim();
+                String planReason = plan.reason() == null ? "" : plan.reason().trim();
+                String reasonCode = !source.editableForUpdate()
+                        ? (planReasonCode.isEmpty() ? "FOR_UPDATE_REQUIRED" : planReasonCode)
                         : keys.isEmpty() ? "NO_SAFE_ROW_KEY" : "";
-                String reason = !source.editableForUpdate() ? "需要显式执行单表 FOR UPDATE 查询"
+                String reason = !source.editableForUpdate()
+                        ? (planReason.isEmpty() ? "需要显式执行单表 FOR UPDATE 查询" : planReason)
                         : keys.isEmpty() ? "结果必须包含完整的主键或非空唯一键" : "";
                 return new ResultMutationTarget(qualified(catalog, schema, table), targetColumns, keys,
                         editable, editable ? "editable" : "readOnly", reasonCode, reason,

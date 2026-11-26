@@ -64,4 +64,23 @@ class DirectoryBrowserServiceTest {
             assertThrows(AccessDeniedException.class,() -> browser.browseDirectories(locked.toString(),false));
         } finally { Files.setPosixFilePermissions(locked,original); }
     }
+    @Test @SuppressWarnings("unchecked") void browsesDirectoriesAndFilteredFilesBeforeListingHiddenAndSymlinkRules() throws Exception {
+        Path sub=Files.createDirectory(home.resolve("sub")),db=Files.write(home.resolve("app.DB"),new byte[]{1,2,3});
+        Files.write(home.resolve("notes.txt"),new byte[]{4}); Files.write(home.resolve(".hidden.sqlite"),new byte[]{5});
+        Map<String,Object> result=browser.browseFiles(home.toString(),false,Arrays.asList(".db",".sqlite"));
+        List<Map<String,Object>> entries=(List<Map<String,Object>>)result.get("entries");
+        assertEquals(2,entries.size());
+        assertEquals("sub",entries.get(0).get("name")); assertEquals("directory",entries.get(0).get("kind"));
+        assertEquals(true,entries.get(0).get("selectable"));
+        assertEquals("app.DB",entries.get(1).get("name")); assertEquals("file",entries.get(1).get("kind"));
+        assertEquals(true,entries.get(1).get("selectable")); assertEquals(3L,((Number)entries.get(1).get("size")).longValue());
+        assertEquals(db.toString(),entries.get(1).get("path"));
+        List<Map<String,Object>> withHidden=(List<Map<String,Object>>)browser.browseFiles(home.toString(),true,Arrays.asList("db","sqlite")).get("entries");
+        assertEquals(3,withHidden.size());
+        Path link=home.resolve("link.sqlite");
+        try { Files.createSymbolicLink(link,db); } catch(UnsupportedOperationException | IOException e) { return; }
+        List<Map<String,Object>> afterLink=(List<Map<String,Object>>)browser.browseFiles(home.toString(),false,Arrays.asList(".db",".sqlite")).get("entries");
+        Map<String,Object> linked=afterLink.stream().filter(e -> "link.sqlite".equals(e.get("name"))).findFirst().get();
+        assertEquals("file",linked.get("kind")); assertEquals(false,linked.get("selectable")); assertEquals(true,linked.get("symlink"));
+    }
 }

@@ -472,6 +472,7 @@ final class WorkspaceJdbcPool implements AutoCloseable {
         com.dbstudio.spi.ConnectionProfile profile = context.profile();
         long disconnectedAt = state == State.DISCONNECTED || state == State.ERROR ? System.currentTimeMillis() : 0L;
         String databaseName = "oracle".equals(profile.providerId()) ? profile.setting("service")
+                : "sqlite".equals(profile.providerId()) ? sqliteFileName(profile.setting("filePath"))
                 : profile.setting("database");
         return new Snapshot(entry.slotId, entry.connectionId, entry.stateVersion, profile.id().toString(), profile.name(),
                 profile.providerId(), databaseName, profile.setting("schema"), state, entry.editorId,
@@ -498,5 +499,11 @@ final class WorkspaceJdbcPool implements AutoCloseable {
     private static String sanitize(String message) {
         return message == null || message.trim().isEmpty() ? "未知错误"
                 : SqlLogSupport.sanitizeMessage(message);
+    }
+
+    private static String sqliteFileName(String path) {
+        if (path == null || path.isEmpty()) return "";
+        java.nio.file.Path name = java.nio.file.Paths.get(path).getFileName();
+        return name == null ? path : name.toString();
     }
 }

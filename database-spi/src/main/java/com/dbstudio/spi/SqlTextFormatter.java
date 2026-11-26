@@ -17,12 +17,17 @@ public final class SqlTextFormatter {
     private SqlTextFormatter() { }
 
     public static String format(String source, boolean mysql) {
+        return format(source, mysql ? SqlCommentSupport.Dialect.MYSQL : SqlCommentSupport.Dialect.ORACLE);
+    }
+
+    public static String format(String source, SqlCommentSupport.Dialect dialect) {
         if (source == null || source.trim().isEmpty()) return source == null ? "" : source;
-        List<Token> tokens = tokenize(source, mysql, mysql);
+        boolean mysql = dialect == SqlCommentSupport.Dialect.MYSQL;
+        List<Token> tokens = tokenize(source, dialect, mysql);
         // The server SQL mode is not available here. Refuse ambiguous MySQL
         // backslash quoting rather than changing text inside a different literal.
         if (mysql && source.indexOf('\\') >= 0) {
-            requireSameFragments(tokens, tokenize(source, true, false));
+            requireSameFragments(tokens, tokenize(source, dialect, false));
         }
         if (tokens.isEmpty()) return source;
         StringBuilder output = new StringBuilder(source.length() + 32);
@@ -47,9 +52,9 @@ public final class SqlTextFormatter {
         }
         output.append(source.substring(previous.end));
         String result = output.toString();
-        requireSameFragments(tokens, tokenize(result, mysql, mysql));
+        requireSameFragments(tokens, tokenize(result, dialect, mysql));
         if (mysql && source.indexOf('\\') >= 0) {
-            requireSameFragments(tokens, tokenize(result, true, false));
+            requireSameFragments(tokens, tokenize(result, dialect, false));
         }
         return result;
     }
@@ -68,7 +73,10 @@ public final class SqlTextFormatter {
         return result.toString();
     }
 
-    private static List<Token> tokenize(String sql, boolean mysql, boolean backslashEscapes) {
+    private static List<Token> tokenize(String sql, SqlCommentSupport.Dialect dialect, boolean backslashEscapes) {
+        boolean mysql = dialect == SqlCommentSupport.Dialect.MYSQL;
+        boolean oracle = dialect == SqlCommentSupport.Dialect.ORACLE;
+        boolean sqlite = dialect == SqlCommentSupport.Dialect.SQLITE;
         List<Token> tokens = new ArrayList<Token>();
         for (int index = 0; index < sql.length();) {
             if (Character.isWhitespace(sql.charAt(index))) { index++; continue; }
@@ -84,7 +92,7 @@ public final class SqlTextFormatter {
                 index += current == '#' ? 1 : 2;
                 while (index < sql.length() && sql.charAt(index) != '\n' && sql.charAt(index) != '\r') index++;
                 kind = Kind.LINE_COMMENT;
-            } else if (!mysql && oracleQuotePrefix(sql, index) > 0) {
+            } else if (oracle && oracleQuotePrefix(sql, index) > 0) {
                 int prefix = oracleQuotePrefix(sql, index);
                 char opening = sql.charAt(index + prefix);
                 char closing = opening == '[' ? ']' : opening == '{' ? '}' : opening == '(' ? ')'
@@ -94,12 +102,17 @@ public final class SqlTextFormatter {
                 if (index + 1 >= sql.length()) throw unsafeFormat();
                 index += 2;
                 kind = Kind.QUOTED;
-            } else if (current == '\'' || current == '"' || mysql && current == '`') {
+            } else if (sqlite && current == '[') {
+                int close = sql.indexOf(']', index + 1);
+                if (close < 0) throw unsafeFormat();
+                index = close + 1;
+                kind = Kind.QUOTED;
+            } else if (current == '\'' || current == '"' || (mysql || sqlite) && current == '`') {
                 index = quotedEnd(sql, index, current, backslashEscapes);
                 kind = Kind.QUOTED;
-            } else if (wordCharacter(current, mysql)) {
+            } else if (wordCharacter(current, oracle)) {
                 index++;
-                while (index < sql.length() && wordCharacter(sql.charAt(index), mysql)) index++;
+                while (index < sql.length() && wordCharacter(sql.charAt(index), oracle)) index++;
                 kind = Kind.WORD;
             } else index++;
             tokens.add(new Token(kind, start, index, sql.substring(start, index)));
@@ -133,8 +146,8 @@ public final class SqlTextFormatter {
         throw unsafeFormat();
     }
 
-    private static boolean wordCharacter(char value, boolean mysql) {
-        return Character.isLetterOrDigit(value) || value == '_' || value == '$' || !mysql && value == '#';
+    private static boolean wordCharacter(char value, boolean oracle) {
+        return Character.isLetterOrDigit(value) || value == '_' || value == '$' || oracle && value == '#';
     }
 
     private static IllegalArgumentException unsafeFormat() {

@@ -137,6 +137,11 @@ describe("result grid transformations", () => {
     expect(sqlLiteral("true", 16, "oceanbase-oracle")).toBe("1");
   });
 
+  it("uses SQLite X'...' blob literals and escapes only single quotes in strings", () => {
+    expect(sqlLiteral("0x0aff", -3, "sqlite")).toBe("X'0aff'");
+    expect(sqlLiteral("a\\b'c", 12, "sqlite")).toBe("'a\\b''c'");
+  });
+
   it("formats only JSON objects and arrays for viewing and comparison", () => {
     expect(formatJsonValue('{"b":2,"a":[1]}')).toBe('{\n  "b": 2,\n  "a": [\n    1\n  ]\n}');
     expect(formatJsonValue('"text"')).toBeUndefined();

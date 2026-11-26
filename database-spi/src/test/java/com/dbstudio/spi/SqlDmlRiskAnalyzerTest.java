@@ -23,4 +23,11 @@ class SqlDmlRiskAnalyzerTest {
         assertFalse(SqlDmlRiskAnalyzer.isTopLevelReadOnlySelect("EXPLAIN SELECT * FROM orders"));
         assertFalse(SqlDmlRiskAnalyzer.isTopLevelReadOnlySelect("WITH ids AS (SELECT 1) DELETE FROM orders"));
     }
+
+    @Test
+    void handlesBracketIdentifiersAndNonBackslashStrings() {
+        assertTrue(SqlDmlRiskAnalyzer.requiresWhereClauseConfirmation("UPDATE [where] SET name = 'x'", false));
+        assertFalse(SqlDmlRiskAnalyzer.requiresWhereClauseConfirmation("UPDATE t SET path = 'C:\\' WHERE id = 1", false));
+        assertTrue(SqlDmlRiskAnalyzer.requiresWhereClauseConfirmation("DELETE FROM [orders]", false));
+    }
 }

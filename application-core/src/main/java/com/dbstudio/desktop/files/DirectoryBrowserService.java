@@ -48,15 +48,7 @@ public final class DirectoryBrowserService {
         if(seen.add(String.valueOf(entry.get("path")))) { entry.put("kind",kind); locations.add(entry); }
     }
     public Map<String,Object> browseDirectories(String supplied,boolean showHidden) throws IOException {
-        Path requested;
-        try { requested=Paths.get(supplied); }
-        catch(InvalidPathException e) { throw new FileOperationException("INVALID_PATH","目录路径无效"); }
-        if(!requested.isAbsolute()) throw new FileOperationException("INVALID_PATH","目录路径必须为绝对路径");
-        requested=requested.normalize(); rejectLinks(requested);
-        BasicFileAttributes attributes=Files.readAttributes(requested,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
-        if(!attributes.isDirectory()) throw new FileOperationException("NOT_DIRECTORY","所选路径不是文件夹");
-        if(!Files.isReadable(requested)) throw new AccessDeniedException(requested.toString());
-        Path directory=requested.toRealPath();
+        Path directory=resolveReadableDirectory(supplied);
         List<Map<String,Object>> entries=new ArrayList<Map<String,Object>>();
         try(DirectoryStream<Path> stream=Files.newDirectoryStream(directory)) {
             for(Path child:stream) {
@@ -72,13 +64,92 @@ public final class DirectoryBrowserService {
                 }
             }
         }
-        entries.sort(Comparator.comparing((Map<String,Object> e) -> String.valueOf(e.get("name")),String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(e -> String.valueOf(e.get("name"))));
+        entries.sort(nameOrder());
+        return map("path",directory.toString(),"parent",directory.getParent()==null?null:directory.getParent().toString(),
+                "ancestors",buildAncestors(directory),"entries",entries);
+    }
+    /** Lists one level of subdirectories and regular files, optionally filtered by filename extensions. */
+    public Map<String,Object> browseFiles(String supplied,boolean showHidden,List<String> extensions) throws IOException {
+        Path directory=resolveReadableDirectory(supplied);
+        Set<String> allowedExtensions=normalizeExtensions(extensions);
+        List<Map<String,Object>> entries=new ArrayList<Map<String,Object>>();
+        try(DirectoryStream<Path> stream=Files.newDirectoryStream(directory)) {
+            for(Path child:stream) {
+                String name=child.getFileName().toString();
+                try {
+                    BasicFileAttributes childAttributes=Files.readAttributes(child,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                    boolean dir=childAttributes.isDirectory() || (childAttributes.isSymbolicLink() && Files.isDirectory(child));
+                    boolean file=childAttributes.isRegularFile() || (childAttributes.isSymbolicLink() && Files.isRegularFile(child));
+                    if(!dir && !file) continue;
+                    if(!showHidden && (name.startsWith(".")||Files.isHidden(child))) continue;
+                    if(dir) {
+                        Map<String,Object> item=new LinkedHashMap<String,Object>(entry(child,name));
+                        item.put("kind","directory");
+                        entries.add(item);
+                    } else if(matchesExtension(name,allowedExtensions)) {
+                        entries.add(fileEntry(child,name,childAttributes.size()));
+                    }
+                } catch(NoSuchFileException ignored) { /* The directory entry disappeared during enumeration. */ }
+                catch(AccessDeniedException | SecurityException ignored) {
+                    if(Files.isDirectory(child,LinkOption.NOFOLLOW_LINKS))
+                        entries.add(map("name",name,"path",child.toString(),"kind","directory","selectable",false,"reason","无权访问"));
+                    else if(Files.isRegularFile(child,LinkOption.NOFOLLOW_LINKS) && matchesExtension(name,allowedExtensions))
+                        entries.add(map("name",name,"path",child.toString(),"kind","file","selectable",false,"reason","无权访问"));
+                }
+            }
+        }
+        entries.sort(Comparator.comparingInt((Map<String,Object> e) -> "directory".equals(e.get("kind")) ? 0 : 1)
+                .thenComparing(nameOrder()));
+        return map("path",directory.toString(),"parent",directory.getParent()==null?null:directory.getParent().toString(),
+                "ancestors",buildAncestors(directory),"entries",entries);
+    }
+    private static Path resolveReadableDirectory(String supplied) throws IOException {
+        Path requested;
+        try { requested=Paths.get(supplied); }
+        catch(InvalidPathException e) { throw new FileOperationException("INVALID_PATH","目录路径无效"); }
+        if(!requested.isAbsolute()) throw new FileOperationException("INVALID_PATH","目录路径必须为绝对路径");
+        requested=requested.normalize(); rejectLinks(requested);
+        BasicFileAttributes attributes=Files.readAttributes(requested,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!attributes.isDirectory()) throw new FileOperationException("NOT_DIRECTORY","所选路径不是文件夹");
+        if(!Files.isReadable(requested)) throw new AccessDeniedException(requested.toString());
+        return requested.toRealPath();
+    }
+    private static List<Map<String,Object>> buildAncestors(Path directory) {
         List<Map<String,Object>> ancestors=new ArrayList<Map<String,Object>>();
         Path cursor=directory.getRoot(); ancestors.add(map("name",cursor.toString(),"path",cursor.toString()));
         for(Path segment:directory) { cursor=cursor.resolve(segment); ancestors.add(map("name",segment.toString(),"path",cursor.toString())); }
-        return map("path",directory.toString(),"parent",directory.getParent()==null?null:directory.getParent().toString(),
-                "ancestors",ancestors,"entries",entries);
+        return ancestors;
+    }
+    private static Comparator<Map<String,Object>> nameOrder() {
+        return Comparator.comparing((Map<String,Object> e) -> String.valueOf(e.get("name")),String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(e -> String.valueOf(e.get("name")));
+    }
+    private static Set<String> normalizeExtensions(List<String> extensions) {
+        if(extensions==null || extensions.isEmpty()) return Collections.emptySet();
+        Set<String> normalized=new HashSet<String>();
+        for(String ext:extensions) {
+            if(ext==null) continue;
+            String trimmed=ext.trim().toLowerCase(Locale.ROOT);
+            if(trimmed.startsWith(".")) trimmed=trimmed.substring(1);
+            if(!trimmed.isEmpty()) normalized.add(trimmed);
+        }
+        return normalized;
+    }
+    private static boolean matchesExtension(String name,Set<String> allowedExtensions) {
+        if(allowedExtensions.isEmpty()) return true;
+        int dot=name.lastIndexOf('.');
+        if(dot<0 || dot==name.length()-1) return false;
+        return allowedExtensions.contains(name.substring(dot+1).toLowerCase(Locale.ROOT));
+    }
+    private Map<String,Object> fileEntry(Path path,String name,long size) {
+        boolean link=Files.isSymbolicLink(path),selectable=false;
+        String reason=null;
+        try {
+            rejectLinks(path);
+            selectable=Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)&&Files.isReadable(path);
+            if(!selectable) reason=Files.exists(path,LinkOption.NOFOLLOW_LINKS)?"文件不可读":"文件不存在";
+        } catch(IOException | FileOperationException | SecurityException e) { reason=link?"符号链接不支持选择":"文件不可读或经过符号链接"; }
+        return map("name",name,"path",path.toAbsolutePath().normalize().toString(),"kind","file","selectable",selectable,"symlink",link,"reason",reason,"size",size);
     }
     private Map<String,Object> entry(Path path,String name) {
         boolean link=Files.isSymbolicLink(path),selectable=false;

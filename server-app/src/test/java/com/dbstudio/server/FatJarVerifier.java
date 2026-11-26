@@ -28,6 +28,8 @@ public final class FatJarVerifier {
             requireLibrary(jar, "database-mysql-");
             requireLibrary(jar, "database-oracle-");
             requireLibrary(jar, "database-oceanbase-oracle-");
+            requireLibrary(jar, "database-sqlite-");
+            requireLibrary(jar, "sqlite-jdbc-3.50.3.0");
             requireLibrary(jar, "ojdbc8-19.31.0.0");
             requireLibrary(jar, "oceanbase-client-2.4.17");
             ZipEntry indexEntry = require(jar, RESOURCE_ROOT + "index.html");

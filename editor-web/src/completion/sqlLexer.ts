@@ -64,6 +64,17 @@ export function scanSqlStructure(sql: string, dialect: SqlCompletionDialect): Sq
       } else index = end;
       continue;
     }
+    if (character === "[" && dialect.bracketIdentifiers) {
+      const close = sql.indexOf("]", index + 1);
+      if (close < 0) {
+        issues.push({ kind: "unclosed-string", start: index, end: Math.min(sql.length, index + 1),
+          insertOffset: sql.length, closer: "]" });
+        index = sql.length;
+      } else {
+        index = close + 1;
+      }
+      continue;
+    }
     const quoted = character === "'"
       || character === "\""
       || character === "`" && dialect.backtickIdentifiers;
@@ -144,6 +155,9 @@ export function sqlContentRange(sql: string, start: number, end: number,
     if (dialect.id === "oracle" && /[qQ]/.test(character) && next === "'") {
       const closing = oracleQuoteEnd(sql, index, end);
       index = closing < 0 ? end : closing;
+    } else if (character === "[" && dialect.bracketIdentifiers) {
+      const closing = sql.indexOf("]", index + 1);
+      index = closing < 0 ? end : closing + 1;
     } else if (character === "'" || character === '"' || character === "`" && dialect.backtickIdentifiers) {
       index = skipString(sql, index, character, dialect.backslashEscapes, end);
     } else index++;
@@ -180,6 +194,10 @@ function statementBounds(sql: string, cursor: number, dialect: SqlCompletionDial
     }
     if (character === "`" && dialect.backtickIdentifiers) {
       index = readQuotedIdentifier(sql, index, "`", sql.length).end;
+      continue;
+    }
+    if (character === "[" && dialect.bracketIdentifiers) {
+      index = readBracketIdentifier(sql, index, sql.length).end;
       continue;
     }
     if (character === "(") depth += 1;
@@ -223,6 +241,12 @@ function lexRange(sql: string, start: number, end: number, dialect: SqlCompletio
     }
     if (character === "`" && dialect.backtickIdentifiers) {
       const quoted = readQuotedIdentifier(sql, index, "`", end);
+      tokens.push(wordToken(quoted.value, index, quoted.end, depth, true));
+      index = quoted.end;
+      continue;
+    }
+    if (character === "[" && dialect.bracketIdentifiers) {
+      const quoted = readBracketIdentifier(sql, index, end);
       tokens.push(wordToken(quoted.value, index, quoted.end, depth, true));
       index = quoted.end;
       continue;
@@ -318,6 +342,12 @@ function readQuotedIdentifier(sql: string, start: number, quote: string,
     value += sql[index++];
   }
   return { value, end: limit };
+}
+
+function readBracketIdentifier(sql: string, start: number, limit: number): { value: string; end: number } {
+  const close = sql.indexOf("]", start + 1);
+  if (close < 0 || close >= limit) return { value: sql.slice(start + 1, limit), end: limit };
+  return { value: sql.slice(start + 1, close), end: close + 1 };
 }
 
 function isWordStart(value: string): boolean {

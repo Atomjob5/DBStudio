@@ -36,6 +36,10 @@ export function parseInsertAt(sql: string, offset: number, providerId: string,
   if (dialect.id === "mysql") {
     while (tokens[index] && !tokens[index].quoted
       && ["low_priority", "delayed", "high_priority", "ignore"].includes(tokens[index].lower)) index++;
+  } else if (dialect.id === "sqlite" && tokens[index] && !tokens[index].quoted && tokens[index].lower === "or"
+    && tokens[index + 1] && !tokens[index + 1].quoted
+    && ["abort", "fail", "ignore", "replace", "rollback"].includes(tokens[index + 1].lower)) {
+    index += 2;
   }
   if (tokens[index]?.lower !== "into" || tokens[index].quoted) return fail("仅支持单表 INSERT INTO … VALUES 语句");
   result.keywords.push({ start: tokens[index].start, end: tokens[index].end });
@@ -47,9 +51,10 @@ export function parseInsertAt(sql: string, offset: number, providerId: string,
     index++; parts.push(tokens[index++]);
   }
   const names = parts.map(part => part.value);
+  const catalogScoped = dialect.id === "mysql" || dialect.id === "sqlite";
   result.reference = { objectName: names.at(-1)!, viaAlias: false,
-    catalog: dialect.id === "mysql" ? names.at(-2) ?? defaults.catalog : names.length > 2 ? names[0] : defaults.catalog,
-    schema: dialect.id === "mysql" ? defaults.schema : names.at(-2) ?? defaults.schema,
+    catalog: catalogScoped ? names.at(-2) ?? defaults.catalog : names.length > 2 ? names[0] : defaults.catalog,
+    schema: catalogScoped ? defaults.schema : names.at(-2) ?? defaults.schema,
     quoted: parts.some(part => part.quoted), range: { start: parts[0].start, end: parts.at(-1)!.end } };
   const fragment = sql.slice(lexed.start, lexed.end);
   if (scanSqlStructure(fragment, dialect).issues.length) return fail("SQL 结构不完整，请检查引号、注释及括号");
@@ -64,7 +69,7 @@ export function parseInsertAt(sql: string, offset: number, providerId: string,
       if (!symbol(tokens[index], ",", 1)) return fail("字段列表格式不正确");
       index++;
     }
-    const identities = result.columns.map(column => dialect.id === "mysql" ? column.name.toLocaleLowerCase()
+    const identities = result.columns.map(column => catalogScoped ? column.name.toLocaleLowerCase()
       : column.quoted ? column.name : column.name.toLocaleUpperCase());
     if (new Set(identities).size !== identities.length) return fail("字段列表包含重复字段");
   }
@@ -96,6 +101,8 @@ export function parseInsertAt(sql: string, offset: number, providerId: string,
   const tail = tokens[index];
   if (tail && !(dialect.id === "mysql" && tail.lower === "on" && tokens[index + 1]?.lower === "duplicate"
     && tokens[index + 2]?.lower === "key" && tokens[index + 3]?.lower === "update")
+    && !(dialect.id === "sqlite" && ((tail.lower === "on" && tokens[index + 1]?.lower === "conflict")
+      || tail.lower === "returning"))
     && !(dialect.id === "oracle" && tail.lower === "returning")) return fail("暂不支持此 INSERT 语句尾部语法");
   return result;
 }

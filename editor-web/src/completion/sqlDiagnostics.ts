@@ -42,6 +42,10 @@ const ORACLE_NATIVE_RELATIONS = new Set([
   "gv$sql", "gv$process", "gv$log", "gv$version", "gv$nls_parameters"
 ]);
 const MYSQL_NATIVE_RELATIONS = new Set(["dual"]);
+const SQLITE_NATIVE_RELATIONS = new Set([
+  "sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema", "sqlite_sequence"
+]);
+const SQLITE_PSEUDO_COLUMNS = new Set(["rowid", "_rowid_", "oid"]);
 const ORACLE_PSEUDO_COLUMNS = new Set([
   "rownum", "rowid", "urowid", "ora_rowscn", "versions_startscn", "versions_endscn",
   "versions_xid", "versions_operation", "level", "connect_by_isleaf", "connect_by_iscycle",
@@ -199,7 +203,7 @@ function diagnoseObjects(sql: string, providerId: string, index: CompletionIndex
       if (source.kind !== "physical" || !source.namespace || source.object
           || source.objectStart === undefined || source.objectEnd === undefined) continue;
       if (source.resolution !== "unresolved"
-          || isNativeRelation(providerId, source.name, source.quoted, source.namespaceName === undefined)) continue;
+          || isNativeRelation(providerId, source.name, source.quoted, source.namespaceName === undefined, source.namespaceName)) continue;
       if (index.coverage.objects !== "complete") continue;
       diagnostics.push(diagnostic("SQL_UNKNOWN_OBJECT", "semantic", "warning",
         `当前已加载的 ${source.namespace.snapshot.label} 元数据中未找到对象 ${source.name}`,
@@ -217,12 +221,17 @@ function diagnoseObjects(sql: string, providerId: string, index: CompletionIndex
   }
 }
 
-function isNativeRelation(providerId: string, name: string, quoted = false, unqualified = true): boolean {
+function isNativeRelation(providerId: string, name: string, quoted = false,
+                          unqualified = true, namespaceName?: string): boolean {
   // Native dictionary names are reached through public synonyms when they are
   // unqualified. An explicit schema is a request for that schema only and
   // must be checked against the loaded object/synonym directory.
-  if (!unqualified) return false;
   const normalizedProvider = providerId.toLocaleLowerCase();
+  const sqlite = normalizedProvider.includes("sqlite");
+  if (!unqualified && !(sqlite && namespaceName && ["main", "temp"].includes(normalize(namespaceName)))) {
+    return false;
+  }
+  if (sqlite) return SQLITE_NATIVE_RELATIONS.has(normalize(name));
   const mysql = normalizedProvider.includes("mysql") && !normalizedProvider.includes("oracle");
   const oracle = normalizedProvider === "oracle" || normalizedProvider === "oceanbase-oracle";
   if (!mysql && !oracle) return false;
@@ -297,6 +306,7 @@ function diagnoseAmbiguousColumns(sql: string, providerId: string, tokens: SqlTo
 function isDialectSpecialColumn(providerId: string, token: SqlToken): boolean {
   if (token.quoted) return false;
   const normalizedProvider = providerId.toLocaleLowerCase();
+  if (normalizedProvider.includes("sqlite")) return SQLITE_PSEUDO_COLUMNS.has(token.lower);
   if (normalizedProvider.includes("mysql") && !normalizedProvider.includes("oracle")) {
     return token.lower === "_rowid";
   }
@@ -488,12 +498,13 @@ function replacementLike(sql: string, start: number, end: number, value: string)
   const existing = sql.slice(start, end);
   if (existing.startsWith("`") && existing.endsWith("`")) return `\`${value.replaceAll("`", "``")}\``;
   if (existing.startsWith("\"") && existing.endsWith("\"")) return `\"${value.replaceAll("\"", "\"\"")}\"`;
+  if (existing.startsWith("[") && existing.endsWith("]")) return `[${value}]`;
   return value;
 }
 
 function quoteIdentifierIfNeeded(value: string, providerId: string): string {
   if (/^[A-Za-z_$#][\w$#]*$/.test(value)) return value;
-  return completionDialect(providerId).backtickIdentifiers
+  return completionDialect(providerId).id === "mysql"
     ? `\`${value.replaceAll("`", "``")}\`` : `\"${value.replaceAll("\"", "\"\"")}\"`;
 }
 

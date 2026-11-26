@@ -1316,7 +1316,7 @@ function canExportSqlColumns(indices: number[]): boolean {
   const target = activeResult.value?.mutationTarget;
   const reason = target?.reasonCode?.trim() ?? "";
   if (serverExportBlocked.value || !target || !indices.length || !target.qualifiedName.trim()
-      || (reason && !["FOR_UPDATE_REQUIRED", "NO_SAFE_ROW_KEY", "NON_TRANSACTIONAL_TABLE"].includes(reason))) return false;
+      || (reason && !["FOR_UPDATE_REQUIRED", "FOR_UPDATE_UNSUPPORTED", "NO_SAFE_ROW_KEY", "NON_TRANSACTIONAL_TABLE"].includes(reason))) return false;
   const mapped = new Map((target.columns ?? []).map((column) => [column.resultIndex, column]));
   return indices.every((index) => {
     const column = mapped.get(index);

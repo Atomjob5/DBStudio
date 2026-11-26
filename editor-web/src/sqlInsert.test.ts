@@ -42,6 +42,15 @@ describe("INSERT value ranges", () => {
     expect(parseInsertAt('INSERT INTO t(id,"ID") VALUES(1,2)', 0, "oracle")?.error).toContain("重复");
     expect(parseInsertAt('INSERT INTO t(id,`ID`) VALUES(1,2)', 0, "mysql")?.error).toContain("重复");
   });
+  it("supports SQLite conflict clauses, bracket identifiers, ON CONFLICT, and RETURNING", () => {
+    const sql = "INSERT OR IGNORE INTO [main].[users] ([id], `name`) VALUES (1, 'a\\b') ON CONFLICT(id) DO NOTHING RETURNING id";
+    const parsed = parseInsertAt(sql, 2, "sqlite")!;
+    expect(parsed.error).toBe("");
+    expect(parsed.reference).toMatchObject({ catalog: "main", objectName: "users" });
+    expect(parsed.columns?.map(column => column.name)).toEqual(["id", "name"]);
+    expect(parsed.rows[0].map(value => value.text)).toEqual(["1", "'a\\b'"]);
+    expect(parseInsertAt("INSERT INTO t(id, [ID]) VALUES (1, 2)", 0, "sqlite")?.error).toContain("重复");
+  });
   it.each([
     "INSERT INTO t(a,b) VALUES (1)", "INSERT INTO t(a) VALUES (1),(2,3)",
     "INSERT INTO t(a) VALUES (1,)", "INSERT INTO t(a) VALUES ('unfinished)",

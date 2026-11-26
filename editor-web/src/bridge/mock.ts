@@ -39,6 +39,9 @@ const providers = [{ id: "mysql", displayName: "MySQL", capabilities: ["TABLES",
   { key: "password", label: "密码", type: "PASSWORD", required: false, defaultValue: "", description: "密码" },
   { key: "schema", label: "默认Schema", type: "TEXT", required: false, defaultValue: "", description: "默认Schema" },
   { key: "timeoutSeconds", label: "连接超时（秒）", type: "NUMBER", required: true, defaultValue: "10", description: "连接超时" }
+] }, { id: "sqlite", displayName: "SQLite", capabilities: ["CATALOGS", "TABLES", "VIEWS", "INDEXES", "TRIGGERS"], fields: [
+  { key: "filePath", label: "数据库文件", type: "FILE", required: true, defaultValue: "", description: "本地 SQLite 数据库文件路径（.db / .sqlite / .sqlite3）" },
+  { key: "timeoutSeconds", label: "连接超时（秒）", type: "NUMBER", required: true, defaultValue: "10", description: "忙等待超时（秒）" }
 ] }];
 const systems = [{ id: "system-demo", name: "核心系统", revision: "1" }];
 const environments = [{ id: "environment-dev", systemId: "system-demo", name: "DEV", revision: "1" }];
@@ -566,6 +569,19 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
     emit("transaction.status", { editorId: payload.editorId, dirty: false,
       resultChangesDirty: false, message });
     return { dirty: false, resultChangesDirty: false, message };
+  }
+  if (type === "files.directoryRoots") {
+    return { home: "/mock", locations: [{ name: "主目录", path: "/mock", kind: "home", selectable: true }] };
+  }
+  if (type === "files.browseFiles" || type === "files.browseDirectories") {
+    const path = String(payload.path || "/mock");
+    const entries = type === "files.browseFiles"
+      ? [
+          { name: "data", path: `${path === "/" ? "" : path}/data`, kind: "directory", selectable: true, symlink: false },
+          { name: "sample.sqlite", path: `${path === "/" ? "" : path}/sample.sqlite`, kind: "file", selectable: true, symlink: false, size: 4096 }
+        ]
+      : [{ name: "data", path: `${path === "/" ? "" : path}/data`, selectable: true, symlink: false }];
+    return { path, parent: path === "/" ? null : "/", ancestors: [{ name: "/", path: "/" }, { name: "mock", path: "/mock" }], entries };
   }
   if (type === "files.roots" || type === "files.tasks" || type === "files.recent"
       || type === "files.folderColors" || type === "files.list") return [];

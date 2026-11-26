@@ -45,4 +45,13 @@ describe("resolveSqlObjectReference", () => {
     expect(at("select * from (select * from orders) x", "x", "oracle")).toBeNull();
     expect(at("select customer_name from orders", "customer_name")).toBeNull();
   });
+
+  it("supports SQLite catalogs, bracket identifiers, and INSERT OR conflict INTO", () => {
+    expect(at("select * from [main].[users]", "users", "sqlite"))
+      .toMatchObject({ catalog: "main", schema: "", objectName: "users", quoted: true });
+    expect(at("insert or replace into users(id) values (1)", "users", "sqlite"))
+      .toMatchObject({ catalog: "default_db", schema: "", objectName: "users" });
+    expect(at("replace into temp.notes(id) values (1)", "notes", "sqlite"))
+      .toMatchObject({ catalog: "temp", schema: "", objectName: "notes" });
+  });
 });

@@ -42,4 +42,14 @@ class SqlTextFormatterTest {
         assertThrows(IllegalArgumentException.class, () -> SqlTextFormatter.format("select /* broken", true));
         assertThrows(IllegalArgumentException.class, () -> SqlTextFormatter.format("select 'a\\'b' from t", true));
     }
+
+    @Test void formatsSqliteBracketIdentifiersAndBackslashLiteralsSafely() {
+        String sql = "select [Mixed Name], `Back Col`, \"Double Col\", 'C:\\temp\\' from [orders] where id=1; --note\n/* end */";
+        String expected = "select [Mixed Name], `Back Col`, \"Double Col\", 'C:\\temp\\'\nfrom [orders]\nwhere id=1;\n--note\n/* end */";
+        String formatted = SqlTextFormatter.format(sql, SqlCommentSupport.Dialect.SQLITE);
+        assertEquals(expected, formatted);
+        assertEquals(formatted, SqlTextFormatter.format(formatted, SqlCommentSupport.Dialect.SQLITE));
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlTextFormatter.format("select [unclosed from orders", SqlCommentSupport.Dialect.SQLITE));
+    }
 }

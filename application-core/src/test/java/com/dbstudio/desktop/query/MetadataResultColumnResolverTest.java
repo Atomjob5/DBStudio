@@ -10,6 +10,7 @@ import com.dbstudio.spi.ColumnInfo;
 import com.dbstudio.spi.DatabaseObject;
 import com.dbstudio.spi.DatabaseSession;
 import com.dbstudio.spi.MetadataAdapter;
+import com.dbstudio.spi.ResultEditPlan;
 import com.dbstudio.spi.ResultMutationSource;
 import com.dbstudio.spi.SqlDialect;
 import com.dbstudio.spi.SqlStatement;
@@ -213,6 +214,39 @@ class MetadataResultColumnResolverTest {
                 new ResultColumn("1", "1", "", "", "", "NUMBER", "", Types.NUMERIC, "\"1\""))).mutationTarget();
         assertFalse(constantTarget.editableForUpdate());
         assertEquals("AMBIGUOUS_PROJECTION", constantTarget.reasonCode());
+    }
+
+    @Test
+    void preservesCustomReadOnlyPlanReasonWhileRetainingUniqueKeyMetadata() {
+        SqlDialect readOnlyPlanDialect = new SqlDialect() {
+            @Override public String id() { return "sqlite"; }
+            @Override public String quoteIdentifier(String identifier) { return "\"" + identifier + "\""; }
+            @Override public Set<String> keywords() { return Collections.emptySet(); }
+            @Override public List<SqlStatement> split(String script) { return Collections.emptyList(); }
+            @Override public Optional<SqlStatement> currentStatement(String script, int cursorOffset) { return Optional.empty(); }
+            @Override public StatementType classify(String sql) { return StatementType.QUERY; }
+            @Override public String format(String sql) { return sql; }
+            @Override public List<String> resultColumnNames(String sql) { return Arrays.asList("ID", "DISPLAY_NAME"); }
+            @Override public ResultEditPlan resultEditPlan(String sql) {
+                return ResultEditPlan.readOnly(
+                        new ResultMutationSource("main", "", "APP_CONFIG", "", false),
+                        "FOR_UPDATE_UNSUPPORTED",
+                        "SQLite 不支持 FOR UPDATE，结果集保持只读");
+            }
+        };
+        MetadataResultColumnResolver resolver = new MetadataResultColumnResolver(
+                new CapturingMetadata(), session(""), readOnlyPlanDialect);
+
+        ResultMutationTarget target = resolver.resolve(
+                "select ID, DISPLAY_NAME from main.APP_CONFIG",
+                columns("main", "", "APP_CONFIG")).mutationTarget();
+
+        assertNotNull(target);
+        assertFalse(target.editableForUpdate());
+        assertEquals("FOR_UPDATE_UNSUPPORTED", target.reasonCode());
+        assertEquals("SQLite 不支持 FOR UPDATE，结果集保持只读", target.reason());
+        assertEquals(1, target.uniqueKeys().size());
+        assertEquals("\"main\".\"APP_CONFIG\"", target.qualifiedName());
     }
 
     private static List<ResultColumn> columns(String catalog, String schema, String table) {

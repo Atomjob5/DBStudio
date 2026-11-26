@@ -16,7 +16,7 @@
 
 DBStudio 将浏览器端工作台与本地 Java 服务相结合，提供现代化的 SQL 编辑和数据库管理体验。应用完全运行在本机，通过系统浏览器打开，并将前端与后端打包为单个可执行 JAR。
 
-项目目前支持 MySQL 8、Oracle 19c/21c，以及 Oracle 兼容模式的 OceanBase。数据库差异通过 SPI 隔离，因此可以在不修改编辑器工作台的情况下扩展新的数据库提供器。
+项目目前支持 MySQL 8、Oracle 19c/21c、Oracle 兼容模式的 OceanBase，以及本地 SQLite 数据库。数据库差异通过 SPI 隔离，因此可以在不修改编辑器工作台的情况下扩展新的数据库提供器。
 
 > DBStudio 1.0.0 是项目的首个稳定版本，后续仍会持续开发与维护。
 
@@ -46,6 +46,7 @@ DBStudio 采用 **Vibe Coding** 方式开发，主要编程模型为 **GPT-5.6 S
 | MySQL 8.x | MySQL Connector/J | 支持目录元数据、存储程序、执行计划和结果编辑 |
 | Oracle 19c / 21c | Oracle JDBC | 支持 Service Name、SID、Schema 元数据和 Oracle 对象类型 |
 | OceanBase | OceanBase Client | 支持 Oracle 兼容模式 |
+| SQLite 3.x | sqlite-jdbc | 支持本地数据库文件选择、表/视图/索引/触发器元数据、SQL/CSV/Excel 导出 |
 
 具体功能会因数据库能力和 JDBC 驱动能力而有所不同。
 

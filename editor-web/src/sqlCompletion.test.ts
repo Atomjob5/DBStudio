@@ -538,4 +538,40 @@ describe("ordered fuzzy SQL completion", () => {
     });
     expect(result.items.some((item) => item.kind === "table" && item.displayLabel === "kdpa_acct_info")).toBe(false);
   });
+
+  it("completes SQLite tables, bracketed columns, and SQLite keywords", () => {
+    const sqliteSnapshot: CompletionSnapshot = {
+      ...snapshot,
+      providerId: "sqlite",
+      defaultNamespaceKey: "catalog:main",
+      selectedNamespaceKeys: ["catalog:main", "catalog:temp"],
+      namespaces: [
+        { key: "catalog:main", catalog: "main", schema: "", label: "main", objects: [
+          { name: "users", kind: "table", remarks: "", columns: [
+            { name: "id", typeName: "INTEGER", remarks: "" },
+            { name: "display name", typeName: "TEXT", remarks: "" }
+          ] }
+        ] },
+        { key: "catalog:temp", catalog: "temp", schema: "", label: "temp", objects: [
+          { name: "scratch", kind: "table", remarks: "", columns: [{ name: "k", typeName: "TEXT", remarks: "" }] }
+        ] }
+      ]
+    };
+    const sqliteIndex = buildCompletionIndex(sqliteSnapshot);
+    const colSql = "select u. from [main].[users] u";
+    const colResult = resolveCompletion(sqliteIndex, {
+      providerId: "sqlite", sql: colSql, cursorOffset: "select u.".length, prefix: "", limit: 100
+    });
+    expect(colResult.items.filter((item) => item.kind === "column").map((item) => item.displayLabel))
+      .toEqual(["display name", "id"]);
+    const tempSql = "select * from temp.";
+    const tempResult = resolveCompletion(sqliteIndex, {
+      providerId: "sqlite", sql: tempSql, cursorOffset: tempSql.length, prefix: "", limit: 100
+    });
+    expect(tempResult.items.some((item) => item.kind === "table" && item.displayLabel === "scratch")).toBe(true);
+    const kwResult = resolveCompletion(sqliteIndex, {
+      providerId: "sqlite", sql: "prag", cursorOffset: 4, prefix: "prag", limit: 100
+    });
+    expect(kwResult.items.some((item) => item.kind === "keyword" && item.displayLabel === "PRAGMA")).toBe(true);
+  });
 });

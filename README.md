@@ -16,7 +16,7 @@
 
 DBStudio combines a browser-based workbench with a local Java service to provide a modern SQL editing and database management experience. It runs entirely on your machine, opens in the system browser, and packages the frontend and backend into a single executable JAR.
 
-The project currently supports MySQL 8, Oracle 19c/21c, and OceanBase in Oracle compatibility mode. Database-specific behavior is isolated behind an SPI, making it possible to add new providers without changing the editor workbench.
+The project currently supports MySQL 8, Oracle 19c/21c, OceanBase in Oracle compatibility mode, and local SQLite databases. Database-specific behavior is isolated behind an SPI, making it possible to add new providers without changing the editor workbench.
 
 > DBStudio 1.0.0 is the first stable release. The project remains under active development.
 
@@ -42,6 +42,7 @@ DBStudio is developed through a **Vibe Coding** workflow, with **GPT-5.6 Sol** a
 | MySQL 8.x | MySQL Connector/J | Catalog metadata, routines, explain plans, and editable results |
 | Oracle 19c / 21c | Oracle JDBC | Service Name and SID connections, schema metadata, and Oracle object types |
 | OceanBase | OceanBase Client | Oracle compatibility mode |
+| SQLite 3.x | sqlite-jdbc | Local database files, tables/views/indexes/triggers metadata, and SQL/CSV/Excel export |
 
 Feature availability varies according to the capabilities of each database and JDBC driver.
 

@@ -277,4 +277,24 @@ describe("local SQL diagnostics", () => {
     expect(diagnostic).toBeDefined();
     expect(diagnostic?.startOffset).toBe(sql.lastIndexOf("missing_col"));
   });
+
+  it("recognizes SQLite native catalog relations, rowid pseudo-columns, and bracket replacement quoting", () => {
+    const sqliteIndex = createCompletionIndex("catalog:main", [
+      { key: "catalog:main", catalog: "main", schema: "", label: "main" }
+    ]);
+    upsertCompletionObjects(sqliteIndex, [{
+      namespaceKey: "catalog:main", catalog: "main", schema: "", name: "users", kind: "table", remarks: ""
+    }]);
+    for (const sql of [
+      "select * from sqlite_master",
+      "select * from main.sqlite_schema",
+      "select * from temp.sqlite_temp_master",
+      "select u.rowid, u._rowid_, oid from users u"
+    ]) {
+      expect(resolveLocalSqlDiagnostics(sqliteIndex, "sqlite", sql).diagnostics).toEqual([]);
+    }
+    const typo = resolveLocalSqlDiagnostics(sqliteIndex, "sqlite", "select * from [usr]");
+    expect(typo.diagnostics).toContainEqual(expect.objectContaining({ code: "SQL_UNKNOWN_OBJECT" }));
+    expect(typo.quickFixes[0]?.edits[0].text).toBe("[users]");
+  });
 });

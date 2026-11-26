@@ -15,6 +15,6 @@ final class ProviderAvailabilityTest {
         List<String> ids = new ArrayList<String>();
         for (DatabaseProvider provider : new ProviderRegistry().all()) ids.add(provider.id());
         Collections.sort(ids);
-        assertEquals(java.util.Arrays.asList("mysql", "oceanbase-oracle", "oracle"), ids);
+        assertEquals(java.util.Arrays.asList("mysql", "oceanbase-oracle", "oracle", "sqlite"), ids);
     }
 }

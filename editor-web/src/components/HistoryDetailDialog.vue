@@ -17,7 +17,7 @@
           <div><dt>环境</dt><dd>{{ entry.environmentName || '未知' }}</dd></div>
           <div><dt>链接</dt><dd>{{ entry.profileName || '未知' }}</dd></div>
           <div><dt>数据库 / Schema</dt><dd>{{ [entry.catalog, entry.schema].filter(Boolean).join(' / ') || '未知' }}</dd></div>
-          <div><dt>数据库类型</dt><dd>{{ ({ mysql: "MySQL", oracle: "Oracle", "oceanbase-oracle": "OceanBase Oracle" })[entry.providerId ?? ""] || entry.providerId || "未知" }}</dd></div>
+          <div><dt>数据库类型</dt><dd>{{ ({ mysql: "MySQL", oracle: "Oracle", "oceanbase-oracle": "OceanBase Oracle", sqlite: "SQLite" })[entry.providerId ?? ""] || entry.providerId || "未知" }}</dd></div>
           <div><dt>耗时</dt><dd>{{ entry.durationMs }} ms</dd></div>
           <div><dt>汇总行数</dt><dd>{{ entry.rowCount }}（返回及影响行数）</dd></div>
         </dl>

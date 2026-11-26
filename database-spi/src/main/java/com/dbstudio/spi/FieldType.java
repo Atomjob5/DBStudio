@@ -5,5 +5,6 @@ public enum FieldType {
     INTEGER,
     PASSWORD,
     BOOLEAN,
-    SELECT
+    SELECT,
+    FILE
 }

@@ -10,7 +10,8 @@ public final class SqlCommentSupport {
 
     public enum Dialect {
         MYSQL,
-        ORACLE
+        ORACLE,
+        SQLITE
     }
 
     /** Returns whether the text contains a non-comment SQL token. */
@@ -160,9 +161,14 @@ public final class SqlCommentSupport {
                         continue;
                     }
                     if (current == '\'' || current == '"'
-                            || (dialect == Dialect.MYSQL && current == '`')) {
+                            || ((dialect == Dialect.MYSQL || dialect == Dialect.SQLITE) && current == '`')) {
                         executable = true;
                         index = quotedEnd(sql, index, current, dialect);
+                        continue;
+                    }
+                    if (dialect == Dialect.SQLITE && current == '[') {
+                        executable = true;
+                        index = bracketEnd(sql, index);
                         continue;
                     }
                     if (!Character.isWhitespace(current)) executable = true;
@@ -199,8 +205,13 @@ public final class SqlCommentSupport {
     }
 
     private static boolean isDashComment(String sql, int offset, Dialect dialect) {
-        if (dialect == Dialect.ORACLE) return true;
+        if (dialect == Dialect.ORACLE || dialect == Dialect.SQLITE) return true;
         return offset >= sql.length() || Character.isWhitespace(sql.charAt(offset));
+    }
+
+    private static int bracketEnd(String sql, int start) {
+        int close = sql.indexOf(']', start + 1);
+        return close < 0 ? sql.length() : close + 1;
     }
 
     private static int quotedEnd(String sql, int start, char quote, Dialect dialect) {

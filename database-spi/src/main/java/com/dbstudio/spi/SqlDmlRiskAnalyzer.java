@@ -8,17 +8,21 @@ public final class SqlDmlRiskAnalyzer {
     }
 
     public static boolean requiresWhereClauseConfirmation(String sql) {
-        RiskAssessment assessment = assessRisk(sql);
+        return requiresWhereClauseConfirmation(sql, true);
+    }
+
+    public static boolean requiresWhereClauseConfirmation(String sql, boolean backslashEscapes) {
+        RiskAssessment assessment = assessRisk(sql, backslashEscapes);
         return assessment.dmlOffset >= 0 && !assessment.hasWhereClause;
     }
 
     /** Returns the UTF-16 offset of the risky top-level UPDATE/DELETE keyword, or -1. */
     public static int riskyDmlKeywordOffset(String sql) {
-        RiskAssessment assessment = assessRisk(sql);
+        RiskAssessment assessment = assessRisk(sql, true);
         return assessment.dmlOffset >= 0 && !assessment.hasWhereClause ? assessment.dmlOffset : -1;
     }
 
-    private static RiskAssessment assessRisk(String sql) {
+    private static RiskAssessment assessRisk(String sql, boolean backslashEscapes) {
         if (sql == null || sql.trim().isEmpty()) return RiskAssessment.safe();
         String firstTopLevelWord = null;
         int riskyDmlOffset = -1;
@@ -30,7 +34,7 @@ public final class SqlDmlRiskAnalyzer {
                 index = lineCommentEnd(sql, index + 2);
                 continue;
             }
-            if (current == '#') {
+            if (backslashEscapes && current == '#') {
                 index = lineCommentEnd(sql, index + 1);
                 continue;
             }
@@ -44,7 +48,11 @@ public final class SqlDmlRiskAnalyzer {
                 continue;
             }
             if (current == '\'' || current == '"' || current == '`') {
-                index = quotedEnd(sql, index, current);
+                index = quotedEnd(sql, index, current, backslashEscapes);
+                continue;
+            }
+            if (current == '[') {
+                index = bracketEnd(sql, index);
                 continue;
             }
             if (current == '(') {
@@ -100,7 +108,8 @@ public final class SqlDmlRiskAnalyzer {
                 index = oracleQuotedEnd(sql, index);
                 continue;
             }
-            if (current == '\'' || current == '"' || current == '`') { index = quotedEnd(sql, index, current); continue; }
+            if (current == '\'' || current == '"' || current == '`') { index = quotedEnd(sql, index, current, true); continue; }
+            if (current == '[') { index = bracketEnd(sql, index); continue; }
             if (current == '(') { depth++; index++; continue; }
             if (current == ')') { if (depth > 0) depth--; index++; continue; }
             if (!isWordStart(current)) { index++; continue; }
@@ -139,7 +148,8 @@ public final class SqlDmlRiskAnalyzer {
                 index = oracleQuotedEnd(sql, index);
                 continue;
             }
-            if (current == '\'' || current == '"' || current == '`') { index = quotedEnd(sql, index, current); continue; }
+            if (current == '\'' || current == '"' || current == '`') { index = quotedEnd(sql, index, current, true); continue; }
+            if (current == '[') { index = bracketEnd(sql, index); continue; }
             if (current == '(') { depth++; index++; continue; }
             if (current == ')') { if (depth > 0) depth--; index++; continue; }
             if (!isWordStart(current)) { index++; continue; }
@@ -176,10 +186,10 @@ public final class SqlDmlRiskAnalyzer {
         return index;
     }
 
-    private static int quotedEnd(String sql, int index, char quote) {
+    private static int quotedEnd(String sql, int index, char quote, boolean backslashEscapes) {
         for (int cursor = index + 1; cursor < sql.length(); cursor++) {
             char current = sql.charAt(cursor);
-            if (current == '\\' && cursor + 1 < sql.length()) {
+            if (backslashEscapes && current == '\\' && cursor + 1 < sql.length()) {
                 cursor++;
                 continue;
             }
@@ -201,6 +211,11 @@ public final class SqlDmlRiskAnalyzer {
             if (sql.charAt(cursor) == closing && sql.charAt(cursor + 1) == '\'') return cursor + 2;
         }
         return sql.length();
+    }
+
+    private static int bracketEnd(String sql, int index) {
+        int close = sql.indexOf(']', index + 1);
+        return close < 0 ? sql.length() : close + 1;
     }
 
     private static final class RiskAssessment {

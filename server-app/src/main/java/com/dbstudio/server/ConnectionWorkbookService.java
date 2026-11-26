@@ -321,6 +321,10 @@ public final class ConnectionWorkbookService {
                 } else {
                     draft.providerId = provider.id();
                     draft.settings = settingsFromRow(row, columns, formatter, provider, draft.errors);
+                    if (!providerUsesPassword(provider)) {
+                        draft.rememberPassword = false;
+                        draft.credentialStatus = "none";
+                    }
                 }
                 validateNamesAndProvider(draft);
                 result.add(draft);
@@ -407,11 +411,16 @@ public final class ConnectionWorkbookService {
                 if (field.type() == FieldType.PASSWORD) continue;
                 String raw = text(rawSettings.get(field.key())).trim();
                 boolean missingIdentity = !"excel".equals(draft.sourceFormat)
-                        && Arrays.asList("host", "username", "service", "database").contains(field.key()) && raw.isEmpty();
+                        && Arrays.asList("host", "username", "service", "database", "filePath").contains(field.key()) && raw.isEmpty();
                 settings.put(field.key(), missingIdentity ? raw : normalizeFieldValue(field, raw, draft.errors));
                 if (missingIdentity && field.required()) draft.errors.add(field.label() + "不能为空");
             }
             draft.settings = settings;
+            if (!providerUsesPassword(provider)) {
+                draft.rememberPassword = false;
+                draft.password = "";
+                draft.credentialStatus = "none";
+            }
         }
         validateNamesAndProvider(draft);
         return draft;
@@ -505,8 +514,13 @@ public final class ConnectionWorkbookService {
         }
     }
 
-    private static void validateCredentials(List<Draft> drafts, CatalogIndex index) {
+    private void validateCredentials(List<Draft> drafts, CatalogIndex index) {
         for (Draft draft : drafts) {
+            DatabaseProvider provider = providerById(draft.providerId);
+            if (provider != null && !providerUsesPassword(provider)) {
+                draft.rememberPassword = false;
+                continue;
+            }
             if (!draft.rememberPassword || !draft.password.isEmpty()) continue;
             SavedProfile existing = index.profileById.get(draft.matchedProfileId);
             if (!"update".equals(draft.operation) || existing == null || !existing.rememberPassword()) {
@@ -522,8 +536,12 @@ public final class ConnectionWorkbookService {
             for (Draft draft : drafts) {
                 SavedProfile existing = index.profileById.get(draft.matchedProfileId);
                 boolean previouslyRemembered = existing != null && existing.rememberPassword();
-                boolean changesSecret = (draft.rememberPassword && !draft.password.isEmpty())
-                        || (!draft.rememberPassword && previouslyRemembered);
+                DatabaseProvider provider = providerById(draft.providerId);
+                boolean usesPassword = provider == null || providerUsesPassword(provider);
+                boolean changesSecret = usesPassword
+                        ? ((draft.rememberPassword && !draft.password.isEmpty())
+                            || (!draft.rememberPassword && previouslyRemembered))
+                        : previouslyRemembered;
                 if (!changesSecret) continue;
                 String reference = existing == null
                         ? "dbstudio/" + parseProfileId(draft.profileId)
@@ -544,14 +562,16 @@ public final class ConnectionWorkbookService {
         for (Draft draft : drafts) {
             SavedProfile existing = index.profileById.get(draft.matchedProfileId);
             boolean previouslyRemembered = existing != null && existing.rememberPassword();
+            DatabaseProvider provider = providerById(draft.providerId);
+            boolean usesPassword = provider == null || providerUsesPassword(provider);
             String reference = existing == null
                     ? "dbstudio/" + parseProfileId(draft.profileId)
                     : existing.profile().secretRef();
-            if (draft.rememberPassword && !draft.password.isEmpty()) {
+            if (usesPassword && draft.rememberPassword && !draft.password.isEmpty()) {
                 char[] password = draft.password.toCharArray();
                 try { secrets.save(reference, password); }
                 finally { Arrays.fill(password, '\0'); }
-            } else if (!draft.rememberPassword && previouslyRemembered) {
+            } else if ((!usesPassword || !draft.rememberPassword) && previouslyRemembered) {
                 secrets.delete(reference);
             }
         }
@@ -847,6 +867,13 @@ public final class ConnectionWorkbookService {
             if (provider.id().equals(id)) return provider;
         }
         return null;
+    }
+
+    private static boolean providerUsesPassword(DatabaseProvider provider) {
+        for (ConnectionField field : provider.connectionFields()) {
+            if (field.type() == FieldType.PASSWORD) return true;
+        }
+        return false;
     }
 
     private static String cell(Row row, Integer index, DataFormatter formatter) {

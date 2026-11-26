@@ -87,8 +87,16 @@ const treeProps={label:"label",children:"children"};
 const treeData=computed<CatalogNode[]>(()=>props.systems.map((system)=>({key:`system:${system.id}`,id:system.id,kind:"system",label:system.name,
   children:props.environments.filter((environment)=>environment.systemId===system.id).map((environment)=>({key:`environment:${environment.id}`,id:environment.id,
     kind:"environment",label:environment.name,systemId:system.id,children:props.profiles.filter((profile)=>profile.environmentId===environment.id).map((profile)=>({
-      key:`profile:${profile.id}`,id:profile.id,kind:"profile",label:profile.name,detail:`${profile.settings.host??""}${profile.settings.database?` / ${profile.settings.database}`:""}`,
+      key:`profile:${profile.id}`,id:profile.id,kind:"profile",label:profile.name,detail:profileDetail(profile),
       systemId:system.id,environmentId:environment.id,profile}))}))})));
+function profileDetail(profile: SavedProfile): string {
+  if (profile.providerId === "sqlite") {
+    const filePath = profile.settings.filePath ?? "";
+    const parts = filePath.split(/[\\/]/);
+    return parts.at(-1) || filePath;
+  }
+  return `${profile.settings.host??""}${profile.settings.database?` / ${profile.settings.database}`:""}`;
+}
 const selectedSystemId=computed(()=>selected.value?.kind==="system"?selected.value.id:selected.value?.systemId);
 const selectedEnvironmentId=computed(()=>selected.value?.kind==="environment"?selected.value.id:selected.value?.environmentId);
 watch(filterText,(value)=>treeRef.value?.filter(value.trim()));

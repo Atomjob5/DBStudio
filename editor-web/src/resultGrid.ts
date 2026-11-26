@@ -479,9 +479,11 @@ function chooseKey(keys: QueryMutationKey[], rows: ViewRow[]): QueryMutationKey 
 
 export function sqlLiteral(value: string | null, jdbcType: number, dialectId = "mysql"): string {
   if (value === null) return "NULL";
-  const oracle = dialectId === "oracle" || dialectId === "oceanbase-oracle";
+  const normalizedDialect = dialectId.toLocaleLowerCase();
+  const oracle = normalizedDialect === "oracle" || normalizedDialect === "oceanbase-oracle";
+  const sqlite = normalizedDialect.includes("sqlite");
   if (BINARY_TYPES.has(jdbcType) && /^0x[0-9a-f]+$/i.test(value)) {
-    return oracle ? `HEXTORAW('${value.slice(2)}')` : value;
+    return oracle ? `HEXTORAW('${value.slice(2)}')` : sqlite ? `X'${value.slice(2)}'` : value;
   }
   if (NUMBER_TYPES.has(jdbcType) && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) return value;
   if (BOOLEAN_TYPES.has(jdbcType)) {
@@ -492,7 +494,7 @@ export function sqlLiteral(value: string | null, jdbcType: number, dialectId = "
   if (oracle && [92, 93, 2013, 2014].includes(jdbcType) && /^\d{4}-\d{2}-\d{2}[ T]/.test(value)) {
     return `TIMESTAMP '${value.replace("T", " ")}'`;
   }
-  return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
+  return sqlite ? `'${value.replace(/'/g, "''")}'` : `'${value.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
 }
 
 function unquoteIdentifier(value: string): string {

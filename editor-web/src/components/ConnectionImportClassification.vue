@@ -55,7 +55,7 @@
           :indeterminate="somePageSelected && !allPageSelected" @change="togglePage" /><span>连接</span></div></template>
         <template #default="{ row }"><div class="connection-cell"><el-checkbox :aria-label="`选择 ${row.name}`" :disabled="busy" :model-value="selected.has(row.rowId)"
           @change="toggleRow(row.rowId)" /><div class="cell-lines"><strong :title="row.name">{{ row.name }}</strong>
-          <small :title="row.settings.host">{{ providerName(row.providerId) }} · {{ row.settings.host || '未填写地址' }}</small></div></div></template>
+          <small :title="rowSummary(row as ConnectionImportRow)">{{ providerName(row.providerId) }} · {{ rowSummary(row as ConnectionImportRow) }}</small></div></div></template>
       </el-table-column>
       <el-table-column label="目标分类" min-width="155">
         <template #default="{ row }"><div v-if="isAssigned(row as ConnectionImportRow)" class="cell-lines"><span>{{ row.systemName }}</span><small>{{ row.environmentName }}</small></div>
@@ -106,7 +106,7 @@ const targetValid = computed(() => systemName.value.trim().length > 0 && systemN
 const filtered = computed(() => props.rows.filter((row) => (!folder.value || row.sourceFolder === folder.value)
   && (!statusFilter.value || (statusFilter.value === "update" ? row.operation === "update" : row.errors.length || row.warnings.length))
   && (!provider.value || row.providerId === provider.value) && (!onlyUnassigned.value || !isAssigned(row))
-  && normalize([row.name, row.settings.host, row.settings.username, row.sourceType, row.systemName, row.environmentName, ...row.errors, ...row.warnings].join(" ")).includes(normalize(keyword.value))));
+  && normalize([row.name, row.settings.host, row.settings.filePath, row.settings.username, row.sourceType, row.systemName, row.environmentName, ...row.errors, ...row.warnings].join(" ")).includes(normalize(keyword.value))));
 const pageRows = computed(() => filtered.value.slice((page.value - 1) * 100, page.value * 100));
 const allPageSelected = computed(() => pageRows.value.length > 0 && pageRows.value.every((row) => selected.value.has(row.rowId)));
 const somePageSelected = computed(() => pageRows.value.some((row) => selected.value.has(row.rowId)));
@@ -118,6 +118,11 @@ watch(() => props.rows, () => {
 });
 watch(() => filtered.value.length, (length) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(length / 100))); });
 function providerName(id: string): string { return props.providers.find((item) => item.id === id)?.displayName ?? id; }
+function rowSummary(row: ConnectionImportRow): string {
+  return row.providerId === "sqlite"
+    ? (row.settings.filePath || "未填写文件路径")
+    : (row.settings.host || "未填写地址");
+}
 function toggleRow(id: string): void { const next = new Set(selected.value); if (!next.delete(id)) next.add(id); selected.value = next; }
 function togglePage(): void {
   const next = new Set(selected.value);

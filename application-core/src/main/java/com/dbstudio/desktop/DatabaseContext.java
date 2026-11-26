@@ -75,7 +75,7 @@ public final class DatabaseContext implements AutoCloseable {
     }
 
     private void openMetadataSession() throws SQLException {
-        DatabaseSession opened = provider.connections().connect(profile, password);
+        DatabaseSession opened = provider.connections().connectMetadata(profile, password);
         SqlLogging.categorize(opened.jdbcConnection(), SqlLogCategory.METADATA);
         metadataSession = opened;
         resultColumnResolver = new MetadataResultColumnResolver(provider.metadata(), opened, provider.dialect());

@@ -24,6 +24,13 @@ public final class FileWorkspaceController {
             switch(operation) {
                 case "directoryRoots": return directories.directoryRoots();
                 case "browseDirectories": return directories.browseDirectories(path,Boolean.TRUE.equals(body.get("showHidden")));
+                case "browseFiles": {
+                    List<String> extensions=new ArrayList<String>();
+                    if(body.get("extensions") instanceof List<?>) {
+                        for(Object item:(List<?>)body.get("extensions")) if(item!=null) extensions.add(String.valueOf(item));
+                    }
+                    return directories.browseFiles(path,Boolean.TRUE.equals(body.get("showHidden")),extensions);
+                }
                 case "validateRoot": return files.validateConfiguration(workspaceId,id,body);
                 case "folderColors": return files.folderColors(workspaceId);
                 case "setFolderColor": return files.setFolderColor(workspaceId,id,path,FileWorkspaceService.text(body,"color"));

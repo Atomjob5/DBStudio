@@ -1,5 +1,5 @@
 export interface SqlCompletionDialect {
-  id: "mysql" | "oracle";
+  id: "mysql" | "oracle" | "sqlite";
   keywords: readonly string[];
   statementKeywords: readonly string[];
   expressionKeywords: readonly string[];
@@ -7,6 +7,7 @@ export interface SqlCompletionDialect {
   doubleQuoteIdentifiers: boolean;
   hashComments: boolean;
   backtickIdentifiers: boolean;
+  bracketIdentifiers: boolean;
   backslashEscapes: boolean;
 }
 
@@ -43,6 +44,15 @@ const ORACLE_KEYWORDS = unique([
   "SYSDATE", "SYSTIMESTAMP", "CURRENT_DATE", "CURRENT_TIMESTAMP", "NVL", "DECODE", "ROW_NUMBER", "RANK"
 ]);
 
+const SQLITE_KEYWORDS = unique([
+  ...STATEMENT_KEYWORDS, ...EXPRESSION_KEYWORDS, ...SOURCE_KEYWORDS,
+  "FROM", "INTO", "VALUES", "SET", "TABLE", "VIEW", "INDEX", "TRIGGER", "BY", "ON", "CONFLICT",
+  "DO", "NOTHING", "OR", "ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK", "PRAGMA", "VACUUM",
+  "REINDEX", "ANALYZE", "ATTACH", "DETACH", "DATABASE", "TEMP", "TEMPORARY", "RECURSIVE",
+  "OVER", "PARTITION", "ROWS", "RANGE", "BEGIN", "TRANSACTION", "SAVEPOINT", "RELEASE",
+  "AUTOINCREMENT", "WITHOUT", "ROWID", "STRICT", "IFNULL", "SQLITE_VERSION", "GLOB", "USING"
+]);
+
 const MYSQL: SqlCompletionDialect = {
   id: "mysql",
   keywords: MYSQL_KEYWORDS,
@@ -52,6 +62,7 @@ const MYSQL: SqlCompletionDialect = {
   doubleQuoteIdentifiers: false,
   hashComments: true,
   backtickIdentifiers: true,
+  bracketIdentifiers: false,
   backslashEscapes: true
 };
 
@@ -64,11 +75,32 @@ const ORACLE: SqlCompletionDialect = {
   doubleQuoteIdentifiers: true,
   hashComments: false,
   backtickIdentifiers: false,
+  bracketIdentifiers: false,
+  backslashEscapes: false
+};
+
+const SQLITE_STATEMENT_KEYWORDS = [
+  "SELECT", "WITH", "INSERT", "REPLACE", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP",
+  "PRAGMA", "VACUUM", "REINDEX", "ANALYZE", "ATTACH", "DETACH",
+  "EXPLAIN", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"
+] as const;
+
+const SQLITE: SqlCompletionDialect = {
+  id: "sqlite",
+  keywords: SQLITE_KEYWORDS,
+  statementKeywords: SQLITE_STATEMENT_KEYWORDS,
+  expressionKeywords: EXPRESSION_KEYWORDS,
+  sourceKeywords: SOURCE_KEYWORDS,
+  doubleQuoteIdentifiers: true,
+  hashComments: false,
+  backtickIdentifiers: true,
+  bracketIdentifiers: true,
   backslashEscapes: false
 };
 
 export function completionDialect(providerId: string): SqlCompletionDialect {
   const normalized = providerId.toLocaleLowerCase();
+  if (normalized.includes("sqlite")) return SQLITE;
   return normalized.includes("mysql") && !normalized.includes("oracle") ? MYSQL : ORACLE;
 }
 

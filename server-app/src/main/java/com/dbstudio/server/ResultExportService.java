@@ -93,6 +93,7 @@ public final class ResultExportService {
         ResultMutationTarget target = result.mutationTarget();
         String reason = target.reasonCode() == null ? "" : target.reasonCode().trim();
         if (!reason.isEmpty() && !"FOR_UPDATE_REQUIRED".equals(reason)
+                && !"FOR_UPDATE_UNSUPPORTED".equals(reason)
                 && !"NO_SAFE_ROW_KEY".equals(reason) && !"NON_TRANSACTIONAL_TABLE".equals(reason)) return false;
         Map<Integer, ResultMutationTarget.Column> columns = targetColumns(target);
         for (Integer index : columnIndices) {
@@ -279,6 +280,7 @@ public final class ResultExportService {
         if ((jdbcType == Types.BINARY || jdbcType == Types.VARBINARY || jdbcType == Types.LONGVARBINARY
                 || jdbcType == Types.BLOB) && value.matches("(?i)^0x[0-9a-f]+$")) {
             if (dialect.id().contains("oracle")) return "HEXTORAW('" + value.substring(2) + "')";
+            if (dialect.id().contains("sqlite")) return "X'" + value.substring(2) + "'";
             return value;
         }
         if ((jdbcType == Types.TINYINT || jdbcType == Types.SMALLINT || jdbcType == Types.INTEGER

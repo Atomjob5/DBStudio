@@ -80,16 +80,21 @@
               <el-option v-for="provider in providers" :key="provider.id" :label="provider.displayName" :value="provider.id" />
             </el-select>
           </el-form-item>
-          <el-form-item v-for="field in editableFields" :key="field.key" :label="field.label" :required="field.required">
+          <el-form-item v-for="field in editableFields" :key="field.key" :label="field.label" :required="field.required"
+                        :class="{ 'span-two': field.type === 'FILE' }">
             <el-select :suffix-icon="ChevronDownIcon" :clear-icon="ClearIcon" v-if="field.type === 'SELECT'" v-model="editForm.settings[field.key]" style="width:100%">
               <el-option v-for="option in field.options ?? []" :key="option.value" :label="option.label" :value="option.value" />
             </el-select>
             <el-switch v-else-if="field.type === 'BOOLEAN'" :model-value="editForm.settings[field.key] === 'true'"
                        @update:model-value="editForm.settings[field.key] = String($event)" />
+            <div v-else-if="field.type === 'FILE'" class="file-field-row">
+              <el-input v-model="editForm.settings[field.key]" :placeholder="field.description" />
+              <el-button @click="openFileBrowser(field.key)">浏览…</el-button>
+            </div>
             <el-input v-else v-model="editForm.settings[field.key]" :type="field.type === 'NUMBER' ? 'number' : 'text'"
                       :placeholder="field.description" />
           </el-form-item>
-          <div class="span-two password-details">
+          <div v-if="activeEditProviderHasPassword" class="span-two password-details">
             <div class="password-summary"><span>{{ credentialLabel(editForm) }}{{ editForm.rememberPassword ? ' · 记住密码' : '' }}</span>
               <el-button text :aria-expanded="editingPassword" @click="editingPassword = !editingPassword">{{ editingPassword ? '收起密码设置' : '修改密码' }}</el-button></div>
             <template v-if="editingPassword">
@@ -101,6 +106,8 @@
           </div>
         </div>
       </el-form>
+      <LocalFileBrowserDialog v-model="fileBrowserOpen" :rpc="rpc" :initial-path="fileBrowserInitialPath"
+                              @selected="handleSelectedFile" />
       <div class="detail-test"><el-button :disabled="busy || editForm.errors.length > 0" :loading="editForm.testStatus === 'testing'" @click="testEdit">测试连通性（可选）</el-button>
         <span v-if="editForm.testStatus !== 'untested'" :class="testClass(editForm)">{{ testLabel(editForm) }}</span></div>
     </section>
@@ -118,6 +125,7 @@ import type { UploadFile } from "element-plus";
 import { rpc } from "../bridge/rpc";
 import { notify } from "../notifications";
 import ConnectionImportClassification from "./ConnectionImportClassification.vue";
+import LocalFileBrowserDialog from "./LocalFileBrowserDialog.vue";
 import type {
   ConnectionField, ConnectionImportPreview, ConnectionImportResult, ConnectionImportRow,
   ConnectionCatalog, ConnectionSystem, ConnectionEnvironment, ProviderInfo, SavedProfile
@@ -139,8 +147,12 @@ const editForm = ref<ConnectionImportRow>(); const editingRowId = ref("");
 const testedCount = ref(0); const uploadError = ref("");
 const busy = computed(() => previewing.value || committing.value || batchTesting.value || refreshingCatalog.value || editForm.value?.testStatus === "testing");
 const activeEditProvider = computed(() => props.providers.find((item) => item.id === editForm.value?.providerId));
+const activeEditProviderHasPassword = computed(() => providerUsesPassword(editForm.value?.providerId ?? ""));
 const editableFields = computed<ConnectionField[]>(() => (activeEditProvider.value?.fields ?? [])
   .filter((field) => field.type !== "PASSWORD"));
+const fileBrowserOpen = ref(false);
+const fileBrowserFieldKey = ref("");
+const fileBrowserInitialPath = ref("");
 const unassignedCount = computed(() => rows.value.filter((row) => !row.systemName.trim() || !row.environmentName.trim()).length);
 const summary = computed(() => ({ invalid: rows.value.filter(row => row.errors.length).length }));
 const testableCount = computed(() => rows.value.filter((row) => !row.errors.length).length);
@@ -238,11 +250,25 @@ function removeRows(ids: string[]): void {
   if (editForm.value && selected.has(editForm.value.rowId)) editForm.value = undefined;
   rows.value = rows.value.filter((row) => !selected.has(row.rowId)); reclassifyRows();
 }
+function providerUsesPassword(providerId: string): boolean {
+  const target = props.providers.find((item) => item.id === providerId);
+  return target ? target.fields.some((field) => field.type === "PASSWORD") : true;
+}
+function openFileBrowser(fieldKey: string): void {
+  if (!editForm.value) return;
+  fileBrowserFieldKey.value = fieldKey;
+  fileBrowserInitialPath.value = (editForm.value.settings[fieldKey] ?? "").trim();
+  fileBrowserOpen.value = true;
+}
+function handleSelectedFile(path: string): void {
+  if (editForm.value && fileBrowserFieldKey.value) editForm.value.settings[fileBrowserFieldKey.value] = path;
+}
 function credentialLabel(row: ConnectionImportRow): string {
+  if (!providerUsesPassword(row.providerId) || row.credentialStatus === "none") return "无需密码";
   if (!row.password && row.rememberPassword && hasRememberedPassword(row)) return "沿用已有密码";
   if (row.password && row.credentialStatus !== "recovered") return "已手动填写密码";
   if (!row.password && row.credentialStatus === "recovered") return "密码已清空";
-  return ({ recovered: "已恢复密码", missing: "未提供密码，可手动填写", unsupported: "密码格式不支持，可手动填写", failed: "密码恢复失败，可手动填写" })[row.credentialStatus ?? "missing"];
+  return ({ recovered: "已恢复密码", missing: "未提供密码，可手动填写", unsupported: "密码格式不支持，可手动填写", failed: "密码恢复失败，可手动填写", none: "无需密码" })[row.credentialStatus ?? "missing"];
 }
 function providerName(providerId: string): string {
   return props.providers.find((item) => item.id === providerId)?.displayName ?? providerId;
@@ -446,13 +472,13 @@ function validateRow(row: ConnectionImportRow): string[] {
   else if (row.name.trim().length > 128) errors.push("链接名称不能超过128个字符");
   const provider = props.providers.find((item) => item.id === row.providerId);
   if (!provider) { errors.push("数据库类型不存在"); return errors; }
-  if (row.rememberPassword && !row.password && !hasRememberedPassword(row)) {
+  if (providerUsesPassword(row.providerId) && row.rememberPassword && !row.password && !hasRememberedPassword(row)) {
     errors.push("勾选记住密码时必须填写密码");
   }
   for (const field of provider.fields.filter((item) => item.type !== "PASSWORD")) {
     let value = (row.settings[field.key] ?? "").trim();
     if (!value && field.required && (!row.sourceFormat || row.sourceFormat === "excel"
-      || !["host", "username", "service", "database"].includes(field.key))) {
+      || !["host", "username", "service", "database", "filePath"].includes(field.key))) {
       value = field.defaultValue; row.settings[field.key] = value;
     }
     if (field.required && !value) errors.push(`${field.label}不能为空`);
@@ -496,6 +522,6 @@ function reset(): void {
 .import-format-help{font-size:13px;color:var(--db-muted);margin-top:20px}.import-format-help summary{cursor:pointer;color:var(--db-text)}.import-format-help p{line-height:1.6}
 .credentials-upload{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.credentials-upload>span{font-size:12px;color:var(--db-muted)}
 .dialog-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}.dialog-footer>span{font-size:12px;color:var(--db-muted)}.dialog-footer>div{flex-shrink:0}
-.connection-details:focus{outline:none}.details-heading{display:flex;align-items:center;gap:16px}.detail-source{font-size:12px;color:var(--db-muted)}.connection-details>.el-alert{margin-bottom:8px}.edit-form{max-width:800px;margin:20px auto}.edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.span-two{grid-column:1/-1}.password-details{padding:12px 0;border-top:1px solid var(--db-border-soft)}.password-summary,.detail-test{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}.detail-test{margin-top:16px}.success{color:var(--el-color-success)}.error{color:var(--el-color-danger)}
+.connection-details:focus{outline:none}.details-heading{display:flex;align-items:center;gap:16px}.detail-source{font-size:12px;color:var(--db-muted)}.connection-details>.el-alert{margin-bottom:8px}.edit-form{max-width:800px;margin:20px auto}.edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.span-two{grid-column:1/-1}.file-field-row{width:100%;display:flex;gap:8px;align-items:center}.file-field-row :deep(.el-input){flex:1;min-width:0}.password-details{padding:12px 0;border-top:1px solid var(--db-border-soft)}.password-summary,.detail-test{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}.detail-test{margin-top:16px}.success{color:var(--el-color-success)}.error{color:var(--el-color-danger)}
 @media(max-width:650px){.dialog-footer{align-items:flex-end}.dialog-footer>span{max-width:40%}.edit-grid{grid-template-columns:1fr}.span-two{grid-column:auto}.upload-success{flex-wrap:wrap}}
 </style>

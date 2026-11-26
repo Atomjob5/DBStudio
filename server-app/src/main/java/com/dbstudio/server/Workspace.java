@@ -891,6 +891,12 @@ final class Workspace implements AutoCloseable {
 
     private static String databaseName(com.dbstudio.spi.ConnectionProfile profile) {
         if ("oracle".equals(profile.providerId())) return profile.setting("service");
+        if ("sqlite".equals(profile.providerId())) {
+            String path = profile.setting("filePath");
+            if (path == null || path.isEmpty()) return "";
+            java.nio.file.Path name = java.nio.file.Paths.get(path).getFileName();
+            return name == null ? path : name.toString();
+        }
         return profile.setting("database");
     }
 

@@ -227,7 +227,7 @@
                                 :diagnostics-enabled="settings.sqlDiagnosticsEnabled"
                                 :dangerous-statement-warning-enabled="settings.dangerousStatementWarningEnabled"
                                 :editor-id="editors.active.id" :connection-display="activeConnectionDisplay"
-                                :default-catalog="editors.active.connection?.settings.database || editors.active.connection?.settings.catalog"
+                                :default-catalog="editors.active.connection?.providerId === 'sqlite' ? 'main' : (editors.active.connection?.settings.database || editors.active.connection?.settings.catalog)"
                                 :default-schema="editors.active.connection?.settings.schema"
                                 :object-inspector-opacity="settings.objectInspectorOpacity"
                                 @dirty="markEditorDirty" @execute="executeFromEditor"
@@ -1004,14 +1004,16 @@ const canToggleResultEdit = computed(() => Boolean(showResultEditActions.value
   && !settings.autoCommit && canOperateTransaction.value
   && !activeExecution.value?.historical));
 const resultEditTooltip = computed(() => {
-  const label = settings.autoCommit
-    ? "请关闭自动提交后重新执行 FOR UPDATE"
-    : activeExecution.value?.historical ? "断线前结果不可编辑"
-      : activeResult.value?.mutationTarget?.mode !== "editable"
-        && activeResult.value?.mutationTarget?.editableForUpdate !== true
-        ? activeResult.value?.mutationTarget?.reason || "当前查询形态不支持编辑"
-        : !hasActiveTransaction.value ? "事务已结束，请重新执行 FOR UPDATE"
-          : resultEditUnlocked.value ? "退出编辑模式（不会提交或释放数据库锁）" : "进入结果编辑模式";
+  const label = activeResult.value?.mutationTarget?.reasonCode === "FOR_UPDATE_UNSUPPORTED"
+    ? activeResult.value?.mutationTarget?.reason || "当前数据库不支持结果集编辑"
+    : settings.autoCommit
+      ? "请关闭自动提交后重新执行 FOR UPDATE"
+      : activeExecution.value?.historical ? "断线前结果不可编辑"
+        : activeResult.value?.mutationTarget?.mode !== "editable"
+          && activeResult.value?.mutationTarget?.editableForUpdate !== true
+          ? activeResult.value?.mutationTarget?.reason || "当前查询形态不支持编辑"
+          : !hasActiveTransaction.value ? "事务已结束，请重新执行 FOR UPDATE"
+            : resultEditUnlocked.value ? "退出编辑模式（不会提交或释放数据库锁）" : "进入结果编辑模式";
   return actionTooltip(label, "result.toggleEditMode");
 });
 const canPostResultChanges = computed(() => Boolean(editors.active && canOperateTransaction.value
@@ -3243,6 +3245,17 @@ async function openDefinition(node: MetadataNode): Promise<void> {
   const result = await rpc.request<{ definition: string }>("metadata.definition", { ...node, editorId: editors.active.id });
   await newEditor(`${result.definition};\n`, undefined, `${node.name ?? "对象"} 定义`);
 }
+function profileDatabaseDisplay(profile?: { providerId: string; settings: Record<string, string> }): string {
+  if (!profile) return "";
+  if (profile.providerId === "oracle") return profile.settings.service ?? "";
+  if (profile.providerId === "sqlite") {
+    const filePath = profile.settings.filePath ?? "";
+    if (!filePath) return "";
+    const parts = filePath.split(/[\\/]/);
+    return parts.at(-1) || filePath;
+  }
+  return profile.settings.database ?? "";
+}
 async function openHistory(entry: HistoryEntry): Promise<void> {
   // Never inherit the currently active connection when restoring historical SQL.
   const tab = await newEditor(entry.sql, undefined, "历史查询", undefined, false);
@@ -3251,7 +3264,7 @@ async function openHistory(entry: HistoryEntry): Promise<void> {
     const catalog = await rpc.request<ConnectionCatalog>("connection.catalog");
     connections.applyCatalog(catalog);
     const profile = catalog.profiles.find(item => item.id === entry.profileId);
-    const database = profile?.settings[profile.providerId === "oracle" ? "service" : "database"] ?? "";
+    const database = profileDatabaseDisplay(profile);
     if (!profile || entry.contextSource !== "snapshot" || profile.providerId !== entry.providerId
         || database !== (entry.catalog ?? "") || (profile.settings.schema ?? "") !== (entry.schema ?? "")) {
       notify.warning("已载入 SQL，原链接不可用或数据库上下文已变化，请重新选择链接");
@@ -3259,7 +3272,7 @@ async function openHistory(entry: HistoryEntry): Promise<void> {
     }
     const bound = await rpc.request<{ connection: EditorConnectionBinding; connectionState: EditorConnectionState }>(
       "editor.bind", { editorId: tab.id, profileId: profile.id }, 60_000);
-    const boundDatabase = bound.connection.settings[bound.connection.providerId === "oracle" ? "service" : "database"] ?? "";
+    const boundDatabase = profileDatabaseDisplay(bound.connection);
     if (bound.connection.providerId !== entry.providerId || boundDatabase !== (entry.catalog ?? "")
         || (bound.connection.settings.schema ?? "") !== (entry.schema ?? "")) {
       await rpc.request("editor.unbind", { editorId: tab.id });
