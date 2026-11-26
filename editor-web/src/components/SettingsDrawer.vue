@@ -340,7 +340,7 @@
         <el-form-item class="compact-setting-row">
           <template #label>
             <div class="setting-label"><span>多列复制分隔符</span>
-              <el-tooltip content="用于右键复制多列时连接字段；包含分隔符、引号或换行的内容会自动转义。" placement="top">
+              <el-tooltip content="用于复制多列时连接字段；快捷键与常规复制按原文复制，可在右键菜单选择转义复制。" placement="top">
                 <el-icon class="setting-help" tabindex="0" aria-label="多列复制分隔符说明"><QuestionFilled /></el-icon>
               </el-tooltip>
             </div>

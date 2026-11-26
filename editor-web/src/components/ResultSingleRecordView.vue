@@ -724,8 +724,10 @@ function handleHeaderCommand(command: HeaderMenuCommand): void {
   const columns = selectedColumns();
   if (command === "copy-headers") emit("copy-text", columns.map((column) => column.label).join("\t"), "已复制列名");
   else if (command === "copy-headers-with-remarks") emit("copy-text", resultColumnRemarksText(columns.map((column) => ({ label: column.label, remarks: "" })), props.copySeparator), "已复制列名和注释");
-  else if (command === "copy-data") emit("copy-text", copyGrid(columns.map((column) => ({ label: column.label, index: column.sourceIndex })), displayFields.value, false, props.copySeparator), "已复制数据");
-  else if (command === "copy-all") emit("copy-text", copyGrid(columns.map((column) => ({ label: column.label, index: column.sourceIndex })), displayFields.value, true, props.copySeparator), "已复制列名和数据");
+  else if (command === "copy-data") emit("copy-text", copyGrid(columns.map((column) => ({ label: column.label, index: column.sourceIndex })), displayFields.value, false, props.copySeparator, false), "已复制数据");
+  else if (command === "copy-data-escaped") emit("copy-text", copyGrid(columns.map((column) => ({ label: column.label, index: column.sourceIndex })), displayFields.value, false, props.copySeparator, true), "已复制数据（转义）");
+  else if (command === "copy-all") emit("copy-text", copyGrid(columns.map((column) => ({ label: column.label, index: column.sourceIndex })), displayFields.value, true, props.copySeparator, false), "已复制列名和数据");
+  else if (command === "copy-all-escaped") emit("copy-text", copyGrid(columns.map((column) => ({ label: column.label, index: column.sourceIndex })), displayFields.value, true, props.copySeparator, true), "已复制列名和数据（转义）");
   else if (command === "copy-in") { const text = headerInText(); if (text) emit("copy-text", text, "已复制 IN 语句"); }
   else if (command === "sum") {
     const result = sumDecimalValues(columns.flatMap((column) => displayFields.value.map((field) => field.cells[column.sourceIndex] ?? null)));
@@ -769,7 +771,7 @@ function forwardRowContextmenu(event: MouseEvent, sourceIndex: number): void {
   emit("row-contextmenu", event, sourceIndex);
 }
 
-function getCopyText(includeHeaders = false): string | undefined {
+function getCopyText(includeHeaders = false, escape = false): string | undefined {
   if (!selectionState().hasSelection) return undefined;
   let columns: ResultVirtualColumn[]; let rows = displayFields.value;
   if (selectionMode.value === "columns") columns = selectedColumns();
@@ -789,7 +791,7 @@ function getCopyText(includeHeaders = false): string | undefined {
       cells: row.cells.map((value, source) => selected.has(keyFor(row.sourceIndex, source)) ? value : "") }));
   }
   if (!columns.length || !rows.length) return undefined;
-  return copyGrid(columns.map((column) => ({ label: column.label, index: column.sourceIndex })), rows, includeHeaders, props.copySeparator);
+  return copyGrid(columns.map((column) => ({ label: column.label, index: column.sourceIndex })), rows, includeHeaders, props.copySeparator, escape);
 }
 
 function handleKeydown(event: KeyboardEvent): void {

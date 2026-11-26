@@ -13,8 +13,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.HashSet;
 
 public final class MetadataResultColumnResolver implements ResultColumnResolver {
     private final MetadataAdapter metadata;
@@ -103,7 +101,7 @@ public final class MetadataResultColumnResolver implements ResultColumnResolver 
 
     private ResolvedResultMetadata resolve(String sql, List<ResultColumn> columns,
                                            ResultMutationSource preparedSource) {
-        List<String> sourceNames = dialect.resultColumnNames(sql);
+        List<String> sourceNames = dialect.resultColumnNames(sql, columns.size());
         List<ResultColumn> resolved = new ArrayList<ResultColumn>(columns.size());
         for (int index = 0; index < columns.size(); index++) {
             ResultColumn column = columns.get(index).withQuotedLabel(dialect.quoteIdentifier(columns.get(index).label()));
@@ -155,21 +153,22 @@ public final class MetadataResultColumnResolver implements ResultColumnResolver 
         String catalog = source.catalog().isEmpty() ? first.catalog() : source.catalog();
         String schema = oracleCompatible() ? source.schema()
                 : source.schema().isEmpty() ? first.schema() : source.schema();
-        Set<String> names = new HashSet<String>();
         Map<String, Integer> indexByName = new HashMap<String, Integer>();
         List<ResultMutationTarget.Column> targetColumns = new ArrayList<ResultMutationTarget.Column>();
         for (int index = 0; index < columns.size(); index++) {
             ResultColumn column = columns.get(index);
             String name = normalized(column.name());
-            if (name.isEmpty()
-                    || (!column.table().isEmpty() && !table.equalsIgnoreCase(column.table()))
+            if ((!column.table().isEmpty() && !table.equalsIgnoreCase(column.table()))
                     || (!column.catalog().isEmpty() && !catalog.isEmpty()
                         && !catalog.equalsIgnoreCase(column.catalog()))
                     || (!column.schema().isEmpty() && !schema.isEmpty()
-                        && !schema.equalsIgnoreCase(column.schema()))
-                    || !names.add(name)) return readOnlyTarget(qualified(catalog, schema, table), columns,
-                            "AMBIGUOUS_PROJECTION", "结果字段无法唯一映射到目标基表", lockMode(sql));
-            indexByName.put(name, index);
+                        && !schema.equalsIgnoreCase(column.schema()))) {
+                return readOnlyTarget(qualified(catalog, schema, table), columns,
+                        "AMBIGUOUS_PROJECTION", "结果字段无法唯一映射到目标基表", lockMode(sql));
+            }
+            if (!name.isEmpty() && !indexByName.containsKey(name)) {
+                indexByName.put(name, index);
+            }
         }
         synchronized (session) {
             try {
@@ -184,9 +183,11 @@ public final class MetadataResultColumnResolver implements ResultColumnResolver 
                 for (ColumnInfo column : metadata.listColumns(session, catalog, schema, table)) {
                     tableColumns.put(normalized(column.name()), column);
                 }
+                boolean hasMappedColumn = false;
                 for (int index = 0; index < columns.size(); index++) {
                     ResultColumn column = columns.get(index);
                     ColumnInfo info = tableColumns.get(normalized(column.name()));
+                    if (info != null) hasMappedColumn = true;
                     boolean editable = info != null && !info.generated()
                             && ResultMutationTarget.Column.supportsEditing(column.jdbcType(), column.typeName());
                     targetColumns.add(new ResultMutationTarget.Column(index, column.name(),
@@ -194,9 +195,11 @@ public final class MetadataResultColumnResolver implements ResultColumnResolver 
                             info == null ? 0 : info.size(), info == null ? 0 : info.scale(),
                             info == null || info.nullable(), info == null ? "" : info.defaultValue(),
                             info != null && info.autoIncrement(), info != null && info.generated(), editable,
-                            editable ? "" : info != null && info.generated()
-                                    ? "生成列或虚拟列不可直接修改" : "该字段类型暂不支持直接编辑"));
+                            editable ? "" : info == null ? "表达式或非基表字段不可直接修改"
+                                    : info.generated() ? "生成列或虚拟列不可直接修改" : "该字段类型暂不支持直接编辑"));
                 }
+                if (!hasMappedColumn) return readOnlyTarget(qualified(catalog, schema, table), columns,
+                        "AMBIGUOUS_PROJECTION", "结果字段无法唯一映射到目标基表", lockMode(sql));
                 List<ResultMutationTarget.Key> keys = new ArrayList<ResultMutationTarget.Key>();
                 for (UniqueKeyInfo key : metadata.listUniqueKeys(session, catalog, schema, table)) {
                     List<Integer> indices = new ArrayList<Integer>();

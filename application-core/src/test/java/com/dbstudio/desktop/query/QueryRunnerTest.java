@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.dbstudio.spi.DatabaseSession;
+import com.dbstudio.spi.SqlLogCategory;
+import com.dbstudio.spi.SqlLogging;
 import com.dbstudio.spi.SqlStatement;
 import com.dbstudio.spi.StatementType;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,13 +22,16 @@ import java.sql.DriverManager;
 import javax.sql.rowset.serial.SerialClob;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assumptions;
 
@@ -738,6 +743,129 @@ class QueryRunnerTest {
             assertFalse(next.cancelled());
             assertFalse(next.hasMore());
             assertEquals("2", next.rows().get(0).get(0));
+        }
+    }
+
+    @Test
+    void preservesSingleReadUpdateCountThroughSqlLoggingProxy() throws Exception {
+        final AtomicBoolean consumed = new AtomicBoolean(true);
+        final Statement delegateStatement = (Statement) Proxy.newProxyInstance(
+                QueryRunnerTest.class.getClassLoader(),
+                new Class<?>[] { Statement.class },
+                (proxy, method, arguments) -> {
+                    String name = method.getName();
+                    if ("execute".equals(name)) {
+                        consumed.set(false);
+                        return Boolean.FALSE;
+                    }
+                    if ("getUpdateCount".equals(name)) {
+                        return Integer.valueOf(consumed.compareAndSet(false, true) ? 4 : -1);
+                    }
+                    if ("getMoreResults".equals(name)) {
+                        consumed.set(true);
+                        return Boolean.FALSE;
+                    }
+                    Class<?> returnType = method.getReturnType();
+                    if (returnType == Boolean.TYPE) return Boolean.FALSE;
+                    if (returnType == Integer.TYPE) return Integer.valueOf(0);
+                    if (returnType == Long.TYPE) return Long.valueOf(0L);
+                    return null;
+                });
+        Connection delegateConnection = (Connection) Proxy.newProxyInstance(
+                QueryRunnerTest.class.getClassLoader(),
+                new Class<?>[] { Connection.class },
+                (proxy, method, arguments) -> {
+                    String name = method.getName();
+                    if ("createStatement".equals(name)) return delegateStatement;
+                    if ("getAutoCommit".equals(name)) return Boolean.FALSE;
+                    Class<?> returnType = method.getReturnType();
+                    if (returnType == Boolean.TYPE) return Boolean.FALSE;
+                    if (returnType == Integer.TYPE) return Integer.valueOf(0);
+                    if (returnType == Long.TYPE) return Long.valueOf(0L);
+                    return null;
+                });
+        Connection loggedConnection = SqlLogging.wrap(delegateConnection, SqlLogCategory.BUSINESS);
+        final AtomicReference<StatementResult> completed = new AtomicReference<StatementResult>();
+        try (QueryRunner runner = new QueryRunner(session(loggedConnection), 10, 10)) {
+            QueryExecution execution = runner.execute(
+                    Collections.singletonList(sql("DELETE FROM orders WHERE status = 'OLD'", StatementType.DELETE)),
+                    true,
+                    new QueryResultListener() {
+                        @Override public void resultStarted(int index, String sql, StatementType type,
+                                                            List<String> columns) { }
+                        @Override public void rows(int index, List<List<String>> rows) { }
+                        @Override public void resultCompleted(int index, StatementResult result) {
+                            completed.set(result);
+                        }
+                    }).join();
+
+            assertFalse(execution.failed());
+            assertEquals(1, execution.results().size());
+            assertEquals(4L, execution.results().get(0).updateCount());
+            assertEquals(4L, execution.affectedRows());
+            assertEquals(4L, completed.get().updateCount());
+            assertTrue(runner.isTransactionDirty());
+        }
+    }
+
+    @Test
+    void deduplicatesAndRefreshesDuplicatePhysicalColumnsAcrossUpdatesAndInserts() throws Exception {
+        Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:");
+        connection.createStatement().execute("CREATE TABLE dup_edit(id INTEGER PRIMARY KEY, name TEXT)");
+        connection.createStatement().execute("INSERT INTO dup_edit VALUES (1, 'before')");
+        connection.setAutoCommit(false);
+
+        ResultMutationTarget target = new ResultMutationTarget("\"dup_edit\"", Arrays.asList(
+                new ResultMutationTarget.Column(0, "name", "\"name\"", Types.VARCHAR),
+                new ResultMutationTarget.Column(1, "id", "\"id\"", Types.INTEGER),
+                new ResultMutationTarget.Column(2, "name", "\"name\"", Types.VARCHAR)),
+                Collections.singletonList(new ResultMutationTarget.Key("pk", true, Collections.singletonList(1))),
+                true);
+        List<List<String>> rows = Collections.singletonList(Arrays.asList("before", "1", "before"));
+
+        List<QueryRunner.MutationPreview> previews = QueryRunner.previewResultOperations(target, rows,
+                Collections.singletonList(new QueryRunner.ResultOperation("op-preview", QueryRunner.MutationKind.UPDATE,
+                        0, Arrays.asList(
+                                new QueryRunner.ValueChange(0, QueryRunner.MutationValue.text("after")),
+                                new QueryRunner.ValueChange(2, QueryRunner.MutationValue.text("after"))))));
+        assertEquals(1, previews.size());
+        assertEquals("UPDATE \"dup_edit\" SET \"name\" = ? WHERE \"id\" = ?", previews.get(0).sql());
+        assertEquals(Arrays.asList("after", "\"id\" = 1"), previews.get(0).binds());
+
+        try (QueryRunner runner = new QueryRunner(session(connection), 10, 10)) {
+            QueryRunner.MutationBatchResult updated = runner.applyResultOperations(target, rows,
+                    Collections.singletonList(new QueryRunner.ResultOperation("op-update",
+                            QueryRunner.MutationKind.UPDATE, 0,
+                            Collections.singletonList(new QueryRunner.ValueChange(0,
+                                    QueryRunner.MutationValue.text("after")))))).join();
+            assertEquals(Arrays.asList("after", "1", "after"), updated.operations().get(0).row());
+
+            QueryRunner.MutationBatchResult inserted = runner.applyResultOperations(target, rows,
+                    Collections.singletonList(new QueryRunner.ResultOperation("op-insert",
+                            QueryRunner.MutationKind.INSERT, -1, Arrays.asList(
+                                    new QueryRunner.ValueChange(0, QueryRunner.MutationValue.text("inserted")),
+                                    new QueryRunner.ValueChange(1, QueryRunner.MutationValue.text("2")),
+                                    new QueryRunner.ValueChange(2, QueryRunner.MutationValue.text("inserted")))))).join();
+            assertEquals(Arrays.asList("inserted", "2", "inserted"), inserted.operations().get(0).row());
+
+            CompletionException updateConflict = assertThrows(CompletionException.class, () ->
+                    runner.applyResultOperations(target, rows, Collections.singletonList(
+                            new QueryRunner.ResultOperation("op-conflict-update", QueryRunner.MutationKind.UPDATE, 0,
+                                    Arrays.asList(
+                                            new QueryRunner.ValueChange(0, QueryRunner.MutationValue.text("one")),
+                                            new QueryRunner.ValueChange(2, QueryRunner.MutationValue.text("two")))))).join());
+            assertTrue(updateConflict.getCause() instanceof QueryRunner.QueryExecutionException);
+            assertTrue(updateConflict.getCause().getMessage().contains("存在多个不同的修改值"));
+
+            CompletionException insertConflict = assertThrows(CompletionException.class, () ->
+                    runner.applyResultOperations(target, rows, Collections.singletonList(
+                            new QueryRunner.ResultOperation("op-conflict-insert", QueryRunner.MutationKind.INSERT, -1,
+                                    Arrays.asList(
+                                            new QueryRunner.ValueChange(0, QueryRunner.MutationValue.text("one")),
+                                            new QueryRunner.ValueChange(1, QueryRunner.MutationValue.text("3")),
+                                            new QueryRunner.ValueChange(2, QueryRunner.MutationValue.text("two")))))).join());
+            assertTrue(insertConflict.getCause() instanceof QueryRunner.QueryExecutionException);
+            assertTrue(insertConflict.getCause().getMessage().contains("存在多个不同的修改值"));
         }
     }
 

@@ -147,3 +147,61 @@ it("keeps CLOB text complete, copies it, reopens its draft and saves edits witho
   expect(app.rows()[0][1]).toBe(text + " changed");
   await app.wrapper.get('[aria-label="撤销结果草稿"]').trigger("click"); expect(app.rows()[0][1]).toBe(text);
 });
+
+it("syncs duplicate physical columns on paste, undoes both, and rejects conflicting values", async () => {
+  const queries = useQueryStore();
+  const edits = useResultEditStore();
+  queries.start("e-dup", "x-dup");
+  queries.addResult("e-dup", {
+    resultIndex: 0, sql: "select a.name, a.* from t a for update", type: "QUERY",
+    columns: ["name", "id", "name_1"], rowIds: ["r1"], rows: [["one", "1", "one"]],
+    complete: true, durationMs: 1, updateCount: -1, truncated: false,
+    mutationTarget: {
+      qualifiedName: "t", mode: "editable", editableForUpdate: true, insertSupported: true,
+      uniqueKeys: [{ name: "pk", primary: true, resultColumnIndices: [1] }],
+      columns: [
+        { resultIndex: 0, name: "name", quotedName: "name", jdbcType: 12, typeFamily: "text", nullable: true, editable: true },
+        { resultIndex: 1, name: "id", quotedName: "id", jdbcType: 4, typeFamily: "number", nullable: false, editable: true },
+        { resultIndex: 2, name: "name", quotedName: "name", jdbcType: 12, typeFamily: "text", nullable: true, editable: true }
+      ]
+    }
+  });
+  queries.complete("e-dup", { busy: false });
+  edits.setUnlocked("e-dup", "x-dup", 0, true);
+  const Harness = defineComponent({
+    components: { ResultPanel },
+    setup: () => ({ execution: computed(() => queries.executions["e-dup"]) }),
+    template: '<ResultPanel :execution="execution" :active-result-index="0" show-result-edit-actions result-edit-unlocked can-toggle-result-edit />'
+  });
+  const wrapper = mount(Harness, { attachTo: document.body, global: { plugins: [ElementPlus] } });
+  const grid = wrapper.getComponent(ResultVirtualGrid);
+
+  // Paste into duplicate column 2 syncs both col 0 and col 2, stages canonical col 0, keeps selection on col 2
+  grid.vm.$emit("cell-pointerdown", { button: 0, preventDefault() {} } as PointerEvent, 0, 2);
+  window.dispatchEvent(new Event("pointerup"));
+  await nextTick();
+  await wrapper.get(".table-host").trigger("paste", {
+    clipboardData: { getData: (type: string) => type === "text/html" ? "" : "synced" }
+  });
+  await flushPromises();
+  expect(queries.executions["e-dup"].results[0].rows[0]).toEqual(["synced", "1", "synced"]);
+  expect(edits.operations(edits.session("e-dup", "x-dup", 0)!)[0].values)
+    .toEqual([{ columnIndex: 0, value: { kind: "text", value: "synced" } }]);
+  expect(grid.props("selectedCellKeys")).toEqual(["0:2"]);
+
+  // Undo restores both columns
+  await wrapper.get('[aria-label="撤销结果草稿"]').trigger("click");
+  await nextTick();
+  expect(queries.executions["e-dup"].results[0].rows[0]).toEqual(["one", "1", "one"]);
+
+  // Conflicting paste across col 0 and col 2 in the same row fails without modifying data
+  grid.vm.$emit("cell-pointerdown", { button: 0, preventDefault() {} } as PointerEvent, 0, 0);
+  window.dispatchEvent(new Event("pointerup"));
+  await nextTick();
+  await wrapper.get(".table-host").trigger("paste", {
+    clipboardData: { getData: (type: string) => type === "text/html" ? "" : "left\t1\tright" }
+  });
+  await flushPromises();
+  expect(queries.executions["e-dup"].results[0].rows[0]).toEqual(["one", "1", "one"]);
+  expect(edits.operations(edits.session("e-dup", "x-dup", 0)!)).toHaveLength(0);
+});

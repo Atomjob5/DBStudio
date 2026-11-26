@@ -313,6 +313,44 @@ public class OracleDialect implements SqlDialect {
         } catch (RuntimeException ignored) { return Collections.emptyList(); }
     }
 
+    @Override public List<String> resultColumnNames(String sql, int columnCount) {
+        try {
+            SQLSelectQueryBlock block = queryBlock(sql);
+            if (block == null || columnCount <= 0) return Collections.emptyList();
+            List<SQLSelectItem> selectList = block.getSelectList();
+            int wildcardCount = 0;
+            int wildcardIndex = -1;
+            for (int index = 0; index < selectList.size(); index++) {
+                if (isWildcard(selectList.get(index))) {
+                    wildcardCount++;
+                    wildcardIndex = index;
+                }
+            }
+            if (wildcardCount == 0) return resultColumnNames(sql);
+            if (wildcardCount != 1) return Collections.emptyList();
+            int itemCount = selectList.size();
+            int trailing = itemCount - 1 - wildcardIndex;
+            if (columnCount < itemCount - 1) return Collections.emptyList();
+            List<String> names = new ArrayList<String>(Collections.nCopies(columnCount, ""));
+            for (int index = 0; index < wildcardIndex; index++) {
+                names.set(index, normalize(sourceColumnName(selectList.get(index).getExpr())));
+            }
+            for (int offset = 0; offset < trailing; offset++) {
+                names.set(columnCount - trailing + offset,
+                        normalize(sourceColumnName(selectList.get(wildcardIndex + 1 + offset).getExpr())));
+            }
+            return Collections.unmodifiableList(names);
+        } catch (RuntimeException ignored) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static boolean isWildcard(SQLSelectItem item) {
+        SQLExpr expr = item.getExpr();
+        return expr instanceof SQLAllColumnExpr
+                || (expr instanceof SQLPropertyExpr && "*".equals(((SQLPropertyExpr) expr).getName()));
+    }
+
     @Override public Optional<ResultMutationSource> resultMutationSource(String sql) {
         try {
             SQLStatement parsed = SQLUtils.parseSingleStatement(sql, DbType.oracle);

@@ -162,6 +162,59 @@ class MetadataResultColumnResolverTest {
         assertEquals("METADATA_UNAVAILABLE", unavailable.reasonCode());
     }
 
+    @Test
+    void allowsRepeatedAndMixedSingleTableProjectionsInForUpdateEditMode() {
+        CapturingMetadata metadata = new CapturingMetadata();
+        SqlDialect oracleDialect = new com.dbstudio.oracle.common.OracleDialect();
+        MetadataResultColumnResolver resolver = new MetadataResultColumnResolver(
+                metadata, session("CBSAC"), oracleDialect);
+
+        PreparedResultQuery directDuplicate = resolver.prepare(
+                "select a.DISPLAY_NAME, a.* from APP_CONFIG a where a.ID = 1 for update");
+        ResultMutationTarget duplicateTarget = resolver.resolve(directDuplicate, Arrays.asList(
+                new ResultColumn("DISPLAY_NAME", "DISPLAY_NAME", "", "", "", "VARCHAR2", "", Types.VARCHAR, "\"DISPLAY_NAME\""),
+                new ResultColumn("ID", "ID", "", "", "", "NUMBER", "", Types.NUMERIC, "\"ID\""),
+                new ResultColumn("DISPLAY_NAME", "DISPLAY_NAME", "", "", "", "VARCHAR2", "", Types.VARCHAR, "\"DISPLAY_NAME\"")))
+                .mutationTarget();
+        assertTrue(duplicateTarget.editableForUpdate());
+        assertEquals("ROWID", duplicateTarget.locator().kind());
+        assertEquals("\"DISPLAY_NAME\"", duplicateTarget.columns().get(0).quotedName());
+        assertEquals("\"DISPLAY_NAME\"", duplicateTarget.columns().get(2).quotedName());
+        assertTrue(duplicateTarget.columns().get(0).editable());
+        assertTrue(duplicateTarget.columns().get(2).editable());
+
+        PreparedResultQuery aliasedDuplicate = resolver.prepare(
+                "select a.DISPLAY_NAME as DN, a.* from APP_CONFIG a for update");
+        ResultMutationTarget aliasedTarget = resolver.resolve(aliasedDuplicate, Arrays.asList(
+                new ResultColumn("DN", "DN", "", "", "", "VARCHAR2", "", Types.VARCHAR, "\"DN\""),
+                new ResultColumn("ID", "ID", "", "", "", "NUMBER", "", Types.NUMERIC, "\"ID\""),
+                new ResultColumn("DISPLAY_NAME", "DISPLAY_NAME", "", "", "", "VARCHAR2", "", Types.VARCHAR, "\"DISPLAY_NAME\"")))
+                .mutationTarget();
+        assertTrue(aliasedTarget.editableForUpdate());
+        assertEquals("DISPLAY_NAME", aliasedTarget.columns().get(0).name());
+        assertEquals("\"DISPLAY_NAME\"", aliasedTarget.columns().get(0).quotedName());
+        assertTrue(aliasedTarget.columns().get(0).editable());
+
+        PreparedResultQuery withExpression = resolver.prepare(
+                "select a.ID + 1 as CALC, a.* from APP_CONFIG a for update");
+        ResultMutationTarget expressionTarget = resolver.resolve(withExpression, Arrays.asList(
+                new ResultColumn("CALC", "CALC", "", "", "", "NUMBER", "", Types.NUMERIC, "\"CALC\""),
+                new ResultColumn("ID", "ID", "", "", "", "NUMBER", "", Types.NUMERIC, "\"ID\""),
+                new ResultColumn("DISPLAY_NAME", "DISPLAY_NAME", "", "", "", "VARCHAR2", "", Types.VARCHAR, "\"DISPLAY_NAME\"")))
+                .mutationTarget();
+        assertTrue(expressionTarget.editableForUpdate());
+        assertFalse(expressionTarget.columns().get(0).editable());
+        assertEquals("", expressionTarget.columns().get(0).quotedName());
+        assertTrue(expressionTarget.columns().get(1).editable());
+        assertTrue(expressionTarget.columns().get(2).editable());
+
+        PreparedResultQuery constantOnly = resolver.prepare("select 1 from APP_CONFIG for update");
+        ResultMutationTarget constantTarget = resolver.resolve(constantOnly, Collections.singletonList(
+                new ResultColumn("1", "1", "", "", "", "NUMBER", "", Types.NUMERIC, "\"1\""))).mutationTarget();
+        assertFalse(constantTarget.editableForUpdate());
+        assertEquals("AMBIGUOUS_PROJECTION", constantTarget.reasonCode());
+    }
+
     private static List<ResultColumn> columns(String catalog, String schema, String table) {
         return Arrays.asList(
                 new ResultColumn("ID", "ID", catalog, schema, table,

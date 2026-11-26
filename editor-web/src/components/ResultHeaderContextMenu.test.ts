@@ -19,9 +19,15 @@ describe("ResultHeaderContextMenu", () => {
       global: { plugins: [ElementPlus], stubs: { teleport: true } },
     });
     expect(wrapper.text()).toContain("复制列名和注释");
+    expect(wrapper.text()).toContain("复制数据（转义）");
+    expect(wrapper.text()).toContain("复制列名和数据（转义）");
     wrapper.findComponent({ name: "ElMenu" }).vm.$emit("select", "copy-headers-with-remarks");
     expect(wrapper.emitted("command")?.[0]).toEqual(["copy-headers-with-remarks"]);
-    expect(wrapper.emitted("close")).toHaveLength(1);
+    wrapper.findComponent({ name: "ElMenu" }).vm.$emit("select", "copy-data-escaped");
+    expect(wrapper.emitted("command")?.[1]).toEqual(["copy-data-escaped"]);
+    wrapper.findComponent({ name: "ElMenu" }).vm.$emit("select", "copy-all-escaped");
+    expect(wrapper.emitted("command")?.[2]).toEqual(["copy-all-escaped"]);
+    expect(wrapper.emitted("close")).toHaveLength(3);
   });
 
   it("offers field visibility commands and disables excluding all fields", () => {

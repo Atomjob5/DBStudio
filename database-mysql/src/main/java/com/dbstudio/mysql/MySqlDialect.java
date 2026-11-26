@@ -5,6 +5,7 @@ import com.alibaba.druid.sql.SQLUtils;
 import com.alibaba.druid.sql.ast.SQLExpr;
 import com.alibaba.druid.sql.ast.SQLLimit;
 import com.alibaba.druid.sql.ast.SQLStatement;
+import com.alibaba.druid.sql.ast.expr.SQLAllColumnExpr;
 import com.alibaba.druid.sql.ast.expr.SQLIdentifierExpr;
 import com.alibaba.druid.sql.ast.expr.SQLAggregateExpr;
 import com.alibaba.druid.sql.ast.expr.SQLIntegerExpr;
@@ -325,6 +326,47 @@ public final class MySqlDialect implements SqlDialect {
     }
 
     @Override
+    public List<String> resultColumnNames(String sql, int columnCount) {
+        try {
+            SQLStatement statement = SQLUtils.parseSingleMysqlStatement(sql);
+            if (!(statement instanceof SQLSelectStatement) || columnCount <= 0) return Collections.emptyList();
+            SQLSelectQueryBlock block = ((SQLSelectStatement) statement).getSelect().getQueryBlock();
+            if (block == null) return Collections.emptyList();
+            List<SQLSelectItem> selectList = block.getSelectList();
+            int wildcardCount = 0;
+            int wildcardIndex = -1;
+            for (int index = 0; index < selectList.size(); index++) {
+                if (isWildcard(selectList.get(index))) {
+                    wildcardCount++;
+                    wildcardIndex = index;
+                }
+            }
+            if (wildcardCount == 0) return resultColumnNames(sql);
+            if (wildcardCount != 1) return Collections.emptyList();
+            int itemCount = selectList.size();
+            int trailing = itemCount - 1 - wildcardIndex;
+            if (columnCount < itemCount - 1) return Collections.emptyList();
+            List<String> names = new ArrayList<String>(Collections.nCopies(columnCount, ""));
+            for (int index = 0; index < wildcardIndex; index++) {
+                names.set(index, normalizedIdentifier(sourceColumnName(selectList.get(index).getExpr())));
+            }
+            for (int offset = 0; offset < trailing; offset++) {
+                names.set(columnCount - trailing + offset,
+                        normalizedIdentifier(sourceColumnName(selectList.get(wildcardIndex + 1 + offset).getExpr())));
+            }
+            return Collections.unmodifiableList(names);
+        } catch (RuntimeException ignored) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static boolean isWildcard(SQLSelectItem item) {
+        SQLExpr expr = item.getExpr();
+        return expr instanceof SQLAllColumnExpr
+                || (expr instanceof SQLPropertyExpr && "*".equals(((SQLPropertyExpr) expr).getName()));
+    }
+
+    @Override
     public Optional<ResultMutationSource> resultMutationSource(String sql) {
         try {
             SQLStatement statement = SQLUtils.parseSingleMysqlStatement(sql);
@@ -384,11 +426,25 @@ public final class MySqlDialect implements SqlDialect {
         if (!(statement instanceof SQLSelectStatement)) return sql;
         SQLSelectQueryBlock block = ((SQLSelectStatement) statement).getSelect().getQueryBlock();
         if (block == null) return sql;
+        qualifyBareWildcards(block);
         for (int index = 0; index < expressions.size(); index++) {
             block.addSelectItem(SQLUtils.toSQLExpr(expressions.get(index), com.alibaba.druid.DbType.mysql),
                     aliases.get(index));
         }
         return SQLUtils.toSQLString(statement, com.alibaba.druid.DbType.mysql);
+    }
+
+    private static void qualifyBareWildcards(SQLSelectQueryBlock block) {
+        if (!(block.getFrom() instanceof SQLExprTableSource)) return;
+        SQLExprTableSource source = (SQLExprTableSource) block.getFrom();
+        String alias = source.getAlias();
+        String qualifier = alias == null || alias.trim().isEmpty()
+                ? SQLUtils.toSQLString(source.getExpr(), DbType.mysql) : alias;
+        for (SQLSelectItem item : block.getSelectList()) {
+            if (item.getExpr() instanceof SQLAllColumnExpr) {
+                item.setExpr(SQLUtils.toSQLExpr(qualifier + ".*", DbType.mysql));
+            }
+        }
     }
 
     @Override public String appendResultLocatorPredicate(String sql, List<String> predicates) {

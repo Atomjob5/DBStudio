@@ -2040,4 +2040,180 @@ describe("ResultPanel streaming rendering", () => {
     expect((header.get(".execution-summary__search input").element as HTMLInputElement).value).toBe("");
     expect(wrapper.findAll(".execution-summary__row")).toHaveLength(2);
   });
+
+  it("copies raw values on shortcuts and escaped values via right-click context menus", async () => {
+    const settings = useSettingsStore();
+    settings.copySeparator = "comma";
+    const wrapper = mount(ResultPanel, {
+      attachTo: document.body,
+      props: {
+        activeResultIndex: 0,
+        execution: {
+          executionId: "execution-copy-escape", editorId: "editor-1", busy: false, cancelled: false, failed: false, durationMs: 5,
+          results: [{
+            resultIndex: 0, sql: "select id, name from sample", type: "QUERY",
+            columns: ["id", "name"],
+            rows: [["1", 'Alice, "A"\nline2'], ["2", "Bob"]],
+            updateCount: -1, truncated: false, durationMs: 3, complete: true
+          }]
+        }
+      },
+      global: { plugins: [ElementPlus] }
+    });
+    const table = () => wrapper.findComponent({ name: "ResultVirtualGrid" });
+    const columns = () => table().props("columns") as Column[];
+    const rows = () => table().props("rows") as Array<{ sourceIndex: number; cells: string[] }>;
+    const cell = (rowIndex: number, columnIndex: number) =>
+      columns()[columnIndex].cellRenderer?.({ rowData: rows()[rowIndex], rowIndex } as never) as VNode;
+    const header = (index: number) => columns()[index].headerCellRenderer?.({} as never) as VNode;
+
+    // Select range (0,0)..(0,1) and verify native copy + copyCurrentSelection copy raw unescaped text
+    cell(0, 0).props?.onPointerdown({ button: 0, preventDefault: vi.fn(), ctrlKey: false, metaKey: false, shiftKey: false });
+    cell(0, 1).props?.onPointerenter();
+    window.dispatchEvent(new Event("pointerup"));
+    await nextTick();
+    const setData = vi.fn();
+    await wrapper.get(".table-host").trigger("copy", { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledWith("text/plain", '1,Alice, "A"\nline2');
+    expect(setData).toHaveBeenCalledWith("text/html", expect.stringContaining("data-dbstudio-grid"));
+
+    await (wrapper.vm as unknown as { copyCurrentSelection: () => Promise<void> }).copyCurrentSelection();
+    await flushPromises();
+    expect(clipboardWrite).toHaveBeenLastCalledWith('1,Alice, "A"\nline2');
+
+    // Data context menu (cells mode): raw vs escaped
+    cell(0, 1).props?.onContextmenu({ preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 30 });
+    await nextTick();
+    const dataMenu = wrapper.findComponent({ name: "ResultDataContextMenu" });
+    dataMenu.vm.$emit("command", "copy-data-escaped");
+    await flushPromises();
+    expect(clipboardWrite).toHaveBeenLastCalledWith('1,"Alice, ""A""\nline2"');
+    dataMenu.vm.$emit("command", "copy-all-escaped");
+    await flushPromises();
+    expect(clipboardWrite).toHaveBeenLastCalledWith('id,name\n1,"Alice, ""A""\nline2"');
+
+    // Data context menu (rows mode): raw vs escaped
+    table().vm.$emit("row-pointerdown", { button: 0, preventDefault: vi.fn(), stopPropagation: vi.fn(),
+      ctrlKey: false, metaKey: false, shiftKey: false }, rows()[0].sourceIndex);
+    window.dispatchEvent(new Event("pointerup"));
+    table().vm.$emit("row-contextmenu", { preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 30 },
+      rows()[0].sourceIndex);
+    await nextTick();
+    expect(dataMenu.props("mode")).toBe("rows");
+    dataMenu.vm.$emit("command", "copy-data");
+    await flushPromises();
+    expect(clipboardWrite).toHaveBeenLastCalledWith('1,Alice, "A"\nline2');
+    dataMenu.vm.$emit("command", "copy-data-escaped");
+    await flushPromises();
+    expect(clipboardWrite).toHaveBeenLastCalledWith('1,"Alice, ""A""\nline2"');
+
+    // Header context menu: raw vs escaped
+    header(0).props?.onClick({ ctrlKey: false, metaKey: false, shiftKey: false });
+    header(1).props?.onClick({ ctrlKey: true, metaKey: false, shiftKey: false });
+    await nextTick();
+    header(0).props?.onContextmenu({ preventDefault: vi.fn(), clientX: 20, clientY: 30 });
+    await nextTick();
+    const headerMenu = wrapper.findComponent({ name: "ResultHeaderContextMenu" });
+    headerMenu.vm.$emit("command", "copy-data");
+    await flushPromises();
+    expect(clipboardWrite).toHaveBeenLastCalledWith('1,Alice, "A"\nline2\n2,Bob');
+    headerMenu.vm.$emit("command", "copy-data-escaped");
+    await flushPromises();
+    expect(clipboardWrite).toHaveBeenLastCalledWith('1,"Alice, ""A""\nline2"\n2,Bob');
+    headerMenu.vm.$emit("command", "copy-all-escaped");
+    await flushPromises();
+    expect(clipboardWrite).toHaveBeenLastCalledWith('id,name\n1,"Alice, ""A""\nline2"\n2,Bob');
+  });
+
+  it("syncs duplicate physical columns across inline edits, nulling, inserts and clones", async () => {
+    const queries = useQueryStore();
+    const edits = useResultEditStore();
+    queries.start("editor-dup", "exec-dup");
+    queries.addResult("editor-dup", {
+      resultIndex: 0,
+      sql: "select a.name, a.* from t a for update",
+      type: "QUERY",
+      columns: ["NAME", "ID", "NAME_1"],
+      rowIds: ["r1"],
+      rows: [["before", "1", "before"]],
+      complete: true,
+      durationMs: 2,
+      updateCount: -1,
+      truncated: false,
+      mutationTarget: {
+        qualifiedName: "\"T\"",
+        mode: "editable",
+        editableForUpdate: true,
+        insertSupported: true,
+        deleteSupported: true,
+        uniqueKeys: [{ name: "PK", primary: true, resultColumnIndices: [1] }],
+        columns: [
+          { resultIndex: 0, name: "NAME", quotedName: "\"NAME\"", jdbcType: 12, typeFamily: "text", nullable: true, editable: true },
+          { resultIndex: 1, name: "ID", quotedName: "\"ID\"", jdbcType: 2, typeFamily: "number", nullable: false, editable: true },
+          { resultIndex: 2, name: "NAME", quotedName: "\"NAME\"", jdbcType: 12, typeFamily: "text", nullable: true, editable: true }
+        ]
+      }
+    });
+    queries.complete("editor-dup", { busy: false });
+    edits.setUnlocked("editor-dup", "exec-dup", 0, true);
+
+    const Harness = defineComponent({
+      components: { ResultPanel },
+      setup: () => ({ execution: computed(() => queries.executions["editor-dup"]) }),
+      template: '<ResultPanel :execution="execution" :active-result-index="0" show-result-edit-actions result-edit-unlocked can-toggle-result-edit />'
+    });
+    const wrapper = mount(Harness, { attachTo: document.body, global: { plugins: [ElementPlus] } });
+    const table = () => wrapper.findComponent({ name: "ResultVirtualGrid" });
+    const columns = () => table().props("columns") as Column[];
+    const rows = () => table().props("rows") as Array<{ sourceIndex: number; cells: Array<string | null> }>;
+    const cell = (rowIndex: number, columnIndex: number) =>
+      columns()[columnIndex].cellRenderer?.({ rowData: rows()[rowIndex], rowIndex } as never) as VNode;
+
+    // Inline edit on the duplicate column (index 2) updates canonical column 0 and syncs both views
+    cell(0, 2).props?.onDblclick();
+    await nextTick();
+    table().vm.$emit("update:editing-value", "after");
+    table().vm.$emit("commit-edit", "enter");
+    await nextTick();
+
+    expect(queries.executions["editor-dup"].results[0].rows[0]).toEqual(["after", "1", "after"]);
+    expect(table().props("cellStates")).toEqual({ "0:0": "pending", "0:2": "pending" });
+    const session = edits.session("editor-dup", "exec-dup", 0)!;
+    const opsAfterEdit = edits.operations(session);
+    expect(opsAfterEdit).toHaveLength(1);
+    expect(opsAfterEdit[0].values).toEqual([{ columnIndex: 0, value: { kind: "text", value: "after" } }]);
+
+    // Set both col 0 and col 2 to NULL: deduplicated to canonical col 0 and synced to both
+    cell(0, 0).props?.onPointerdown({ button: 0, preventDefault: vi.fn(), ctrlKey: false, metaKey: false, shiftKey: false });
+    cell(0, 2).props?.onPointerdown({ button: 0, preventDefault: vi.fn(), ctrlKey: true, metaKey: false, shiftKey: false });
+    window.dispatchEvent(new Event("pointerup"));
+    await nextTick();
+    cell(0, 2).props?.onContextmenu({ preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 30 });
+    await nextTick();
+    wrapper.findComponent({ name: "ResultDataContextMenu" }).vm.$emit("command", "set-null");
+    await nextTick();
+    expect(queries.executions["editor-dup"].results[0].rows[0]).toEqual([null, "1", null]);
+    expect(edits.operations(session)[0].values).toEqual([{ columnIndex: 0, value: { kind: "null" } }]);
+
+    // Add row uses unique editable columns (no duplicate col 2 in insert operation)
+    await wrapper.get('[aria-label="新增行"]').trigger("click");
+    await nextTick();
+    const addedInsert = edits.session("editor-dup", "exec-dup", 0)!.inserts[0];
+    expect(addedInsert.values.map((item) => item.columnIndex)).toEqual([0, 1]);
+
+    // Clone row 0 populates both duplicate columns in display row while storing unique insert values
+    table().vm.$emit("row-pointerdown", { button: 0, preventDefault: vi.fn(), stopPropagation: vi.fn(),
+      ctrlKey: false, metaKey: false, shiftKey: false }, 0);
+    window.dispatchEvent(new Event("pointerup"));
+    table().vm.$emit("row-contextmenu", { preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 30 }, 0);
+    await nextTick();
+    wrapper.findComponent({ name: "ResultDataContextMenu" }).vm.$emit("command", "clone");
+    await flushPromises();
+    const clonedInsert = edits.session("editor-dup", "exec-dup", 0)!.inserts[1];
+    expect(clonedInsert.values).toEqual([
+      { columnIndex: 0, value: { kind: "null" } },
+      { columnIndex: 1, value: { kind: "text", value: "1" } }
+    ]);
+    expect(queries.executions["editor-dup"].results[0].rows[2]).toEqual([null, "1", null]);
+  });
 });

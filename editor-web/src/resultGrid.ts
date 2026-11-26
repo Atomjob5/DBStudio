@@ -1,5 +1,5 @@
 import { resultCopyText } from "./resultCopy";
-import type { QueryColumn, QueryMutationKey, QueryMutationTarget } from "./types";
+import type { QueryColumn, QueryMutationColumn, QueryMutationKey, QueryMutationTarget } from "./types";
 import type { CopySeparator } from "./resultCopy";
 import { projectedRows, ResultRowsSnapshot, snapshotFor, viewFor } from "./resultRows";
 
@@ -242,8 +242,9 @@ export function selectRows(order: number[], current: number[], anchor: number | 
 }
 
 export function copyGrid(columns: Array<{ label: string; index: number }>, rows: ViewRow[],
-                         includeHeaders: boolean, separator: CopySeparator): string {
-  return resultCopyText(columns, rows.map((row) => row.cells), includeHeaders ? "headers-and-data" : "data", separator);
+                         includeHeaders: boolean, separator: CopySeparator, escape = false): string {
+  return resultCopyText(columns, rows.map((row) => row.cells),
+    includeHeaders ? "headers-and-data" : "data", separator, { escape });
 }
 
 export function copyInPredicate(columns: Array<{ index: number; label?: string; quotedLabel?: string; jdbcType: number }>,
@@ -274,10 +275,55 @@ export function copyInPredicate(columns: Array<{ index: number; label?: string; 
 
 export type RowSqlMode = "insert" | "update" | "delete";
 
+export function mutationPhysicalKey(column?: { name?: string; quotedName?: string }): string {
+  return column?.quotedName?.trim() || "";
+}
+
+export function siblingColumnIndices(target: QueryMutationTarget | undefined, columnIndex: number): number[] {
+  const source = target?.columns.find((column) => column.resultIndex === columnIndex);
+  const key = mutationPhysicalKey(source);
+  if (!target || !source || !key) return [columnIndex];
+  return target.columns
+    .filter((column) => mutationPhysicalKey(column) === key)
+    .map((column) => column.resultIndex)
+    .sort((left, right) => left - right);
+}
+
+export function canonicalColumnIndex(target: QueryMutationTarget | undefined, columnIndex: number): number {
+  return siblingColumnIndices(target, columnIndex)[0] ?? columnIndex;
+}
+
+export function uniqueMutationColumns(target: QueryMutationTarget | undefined,
+                                      predicate?: (column: QueryMutationColumn) => boolean): QueryMutationColumn[] {
+  if (!target) return [];
+  const seen = new Set<string>();
+  const result: QueryMutationColumn[] = [];
+  for (const column of target.columns) {
+    if (predicate && !predicate(column)) continue;
+    const key = mutationPhysicalKey(column);
+    if (key) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    result.push(column);
+  }
+  return result;
+}
+
 export function copyRowSql(mode: RowSqlMode, target: QueryMutationTarget | undefined,
                            visibleColumnIndices: number[], rows: ViewRow[], dialectId = "mysql"): string | undefined {
   if (!target || !rows.length) return undefined;
-  const visible = target.columns.filter((column) => visibleColumnIndices.includes(column.resultIndex));
+  const byIndex = new Map(target.columns.map((column) => [column.resultIndex, column]));
+  const visible: QueryMutationColumn[] = [];
+  const seenPhysical = new Set<string>();
+  for (const index of visibleColumnIndices) {
+    const column = byIndex.get(index);
+    if (!column) continue;
+    const physicalKey = mutationPhysicalKey(column);
+    if (!physicalKey || seenPhysical.has(physicalKey)) continue;
+    seenPhysical.add(physicalKey);
+    visible.push(column);
+  }
   const tableName = mode === "insert" ? target.qualifiedName : unquoteIdentifier(target.qualifiedName);
   if (mode === "insert") {
     if (!visible.length) return undefined;
@@ -286,9 +332,12 @@ export function copyRowSql(mode: RowSqlMode, target: QueryMutationTarget | undef
   const key = chooseKey(target.uniqueKeys, rows);
   if (!key) return undefined;
   const keyIndices = new Set(key.resultColumnIndices);
-  const setters = visible.filter((column) => !keyIndices.has(column.resultIndex));
+  const keyPhysicalKeys = new Set(key.resultColumnIndices
+    .map((index) => mutationPhysicalKey(byIndex.get(index)))
+    .filter(Boolean));
+  const setters = visible.filter((column) => !keyIndices.has(column.resultIndex)
+    && !keyPhysicalKeys.has(mutationPhysicalKey(column)));
   if (mode === "update" && !setters.length) return undefined;
-  const byIndex = new Map(target.columns.map((column) => [column.resultIndex, column]));
   return rows.map((row) => {
     const where = key.resultColumnIndices.map((index) => {
       const column = byIndex.get(index) as QueryMutationTarget["columns"][number];
@@ -388,7 +437,10 @@ export function copyCellSql(mode: "update" | "delete", target: QueryMutationTarg
   if (!target || !selectedRows.length) return undefined;
   const byIndex = new Map(target.columns.map((column) => [column.resultIndex, column]));
   if (mode === "update" && selectedRows.some(({ columnIndices }) =>
-    !columnIndices.length || columnIndices.some((index) => !byIndex.has(index)))) return undefined;
+    !columnIndices.length || columnIndices.some((index) => {
+      const column = byIndex.get(index);
+      return !column || !mutationPhysicalKey(column);
+    }))) return undefined;
   const statements: string[] = [];
   for (const { row, columnIndices } of selectedRows) {
     const key = chooseKey(target.uniqueKeys, [row]);
@@ -403,12 +455,17 @@ export function copyCellSql(mode: "update" | "delete", target: QueryMutationTarg
       statements.push(`DELETE FROM ${unquoteIdentifier(target.qualifiedName)} WHERE ${where.join(" AND ")};`);
       continue;
     }
-    const setters = [...new Set(columnIndices)].map((index) => {
+    const seenPhysical = new Set<string>();
+    const setters: string[] = [];
+    for (const index of columnIndices) {
       const column = byIndex.get(index);
       if (!column) return undefined;
-      return `${unquoteIdentifier(column.name)} = ${sqlLiteral(row.cells[index] ?? null, column.jdbcType, dialectId)}`;
-    });
-    if (setters.some((part) => part === undefined) || !setters.length) return undefined;
+      const physicalKey = mutationPhysicalKey(column);
+      if (!physicalKey || seenPhysical.has(physicalKey)) continue;
+      seenPhysical.add(physicalKey);
+      setters.push(`${unquoteIdentifier(column.name)} = ${sqlLiteral(row.cells[index] ?? null, column.jdbcType, dialectId)}`);
+    }
+    if (!setters.length) return undefined;
     statements.push(`UPDATE ${unquoteIdentifier(target.qualifiedName)} SET ${setters.join(", ")} WHERE ${where.join(" AND ")};`);
   }
   return statements.join("\n");

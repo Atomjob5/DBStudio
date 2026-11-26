@@ -1,5 +1,6 @@
 package com.dbstudio.server;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,12 +9,17 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.dbstudio.spi.SqlLogCategory;
 import com.dbstudio.spi.SqlLogging;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -108,6 +114,142 @@ class SqlLoggingIntegrationTest {
         String messages = messages(events);
         assertTrue(messages.contains("BINARY(length=3,sha256="));
         assertFalse(messages.contains("[1, 2, 3]"));
+    }
+
+    @Test
+    void logsSingleReadUpdateCountWithoutConsumingItFromCaller() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger("com.dbstudio.sql.business");
+        ListAppender<ILoggingEvent> events = appender(logger);
+        final AtomicBoolean consumed = new AtomicBoolean(true);
+        Connection delegate = statementProxyConnection(new InvocationHandler() {
+            @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                String name = method.getName();
+                if ("execute".equals(name)) {
+                    consumed.set(false);
+                    return Boolean.FALSE;
+                }
+                if ("getUpdateCount".equals(name)) {
+                    return Integer.valueOf(consumed.compareAndSet(false, true) ? 3 : -1);
+                }
+                if ("getMoreResults".equals(name)) {
+                    consumed.set(true);
+                    return Boolean.FALSE;
+                }
+                return defaultReturn(method.getReturnType());
+            }
+        });
+        try (Connection connection = SqlLogging.wrap(delegate, SqlLogCategory.BUSINESS);
+             Statement statement = connection.createStatement()) {
+            assertFalse(statement.execute("UPDATE orders SET status = 'DONE'"));
+            assertEquals(3, statement.getUpdateCount());
+            assertEquals(-1, statement.getUpdateCount());
+        } finally {
+            logger.detachAppender(events);
+        }
+        String messages = messages(events);
+        assertTrue(messages.contains("event=sql-complete"));
+        assertTrue(messages.contains("status=SUCCESS"));
+        assertTrue(messages.contains("affectedRows=3"));
+    }
+
+    @Test
+    void logsUnreadUpdateCountsOnStatementReuseAndCloseIncludingZero() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger("com.dbstudio.sql.business");
+        ListAppender<ILoggingEvent> events = appender(logger);
+        final AtomicInteger currentCount = new AtomicInteger(-1);
+        final AtomicBoolean consumed = new AtomicBoolean(true);
+        Connection delegate = statementProxyConnection(new InvocationHandler() {
+            @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                String name = method.getName();
+                if ("execute".equals(name)) {
+                    String sql = args != null && args.length > 0 && args[0] instanceof String ? (String) args[0] : "";
+                    currentCount.set(sql.contains("empty_table") ? 0 : 6);
+                    consumed.set(false);
+                    return Boolean.FALSE;
+                }
+                if ("getUpdateCount".equals(name)) {
+                    return Integer.valueOf(consumed.compareAndSet(false, true) ? currentCount.get() : -1);
+                }
+                return defaultReturn(method.getReturnType());
+            }
+        });
+        try (Connection connection = SqlLogging.wrap(delegate, SqlLogCategory.BUSINESS);
+             Statement statement = connection.createStatement()) {
+            assertFalse(statement.execute("DELETE FROM orders WHERE status = 'OLD'"));
+            assertFalse(statement.execute("DELETE FROM empty_table"));
+        } finally {
+            logger.detachAppender(events);
+        }
+        String messages = messages(events);
+        assertTrue(messages.contains("DELETE FROM orders WHERE status = 'OLD'"));
+        assertTrue(messages.contains("affectedRows=6"));
+        assertTrue(messages.contains("DELETE FROM empty_table"));
+        assertTrue(messages.contains("affectedRows=0"));
+    }
+
+    @Test
+    void avoidsDoubleCountingRepeatedGetUpdateCountWhileSummingAcrossMoreResults() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger("com.dbstudio.sql.business");
+        ListAppender<ILoggingEvent> events = appender(logger);
+        final int[] counts = { 2, 5 };
+        final AtomicInteger index = new AtomicInteger(0);
+        Connection delegate = statementProxyConnection(new InvocationHandler() {
+            @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                String name = method.getName();
+                if ("execute".equals(name)) {
+                    index.set(0);
+                    return Boolean.FALSE;
+                }
+                if ("getUpdateCount".equals(name)) {
+                    int pos = index.get();
+                    return Integer.valueOf(pos < counts.length ? counts[pos] : -1);
+                }
+                if ("getMoreResults".equals(name)) {
+                    index.incrementAndGet();
+                    return Boolean.FALSE;
+                }
+                return defaultReturn(method.getReturnType());
+            }
+        });
+        try (Connection connection = SqlLogging.wrap(delegate, SqlLogCategory.BUSINESS);
+             Statement statement = connection.createStatement()) {
+            assertFalse(statement.execute("CALL multi_dml()"));
+            // Idempotent driver: calling getUpdateCount() twice on first result must not double-count.
+            assertEquals(2, statement.getUpdateCount());
+            assertEquals(2, statement.getUpdateCount());
+            assertFalse(statement.getMoreResults());
+            assertEquals(5, statement.getUpdateCount());
+            assertFalse(statement.getMoreResults());
+            assertEquals(-1, statement.getUpdateCount());
+        } finally {
+            logger.detachAppender(events);
+        }
+        String messages = messages(events);
+        assertTrue(messages.contains("affectedRows=7"));
+    }
+
+    private static Connection statementProxyConnection(final InvocationHandler statementHandler) {
+        final Statement statement = (Statement) Proxy.newProxyInstance(
+                SqlLoggingIntegrationTest.class.getClassLoader(),
+                new Class<?>[] { Statement.class },
+                statementHandler);
+        return (Connection) Proxy.newProxyInstance(
+                SqlLoggingIntegrationTest.class.getClassLoader(),
+                new Class<?>[] { Connection.class },
+                new InvocationHandler() {
+                    @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                        if ("createStatement".equals(method.getName())) return statement;
+                        return defaultReturn(method.getReturnType());
+                    }
+                });
+    }
+
+    private static Object defaultReturn(Class<?> type) {
+        if (!type.isPrimitive()) return null;
+        if (type == Boolean.TYPE) return Boolean.FALSE;
+        if (type == Integer.TYPE) return Integer.valueOf(0);
+        if (type == Long.TYPE) return Long.valueOf(0L);
+        return null;
     }
 
     private static void execute(Connection connection, String sql) throws Exception {

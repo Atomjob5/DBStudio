@@ -1,4 +1,5 @@
 import type { QueryMutationColumn } from "./types";
+import { mutationPhysicalKey } from "./resultGrid";
 
 export const MAX_PASTE_BYTES = 5 * 1024 * 1024;
 export const MAX_PASTE_CELLS = 10_000;
@@ -102,7 +103,17 @@ export function planPaste(matrix: PasteValue[][], context: PasteContext): PasteP
     rowIndex: sourceCount + i, rowId: `draft:${crypto.randomUUID()}`, cells: Array(columnCount).fill(null)
   }));
   const metadata = new Map(context.metadata.map(column => [column.resultIndex, column]));
-  const cells = points.map((point): PasteCell => {
+  const firstByPhysical = new Map<string, number>();
+  const canonicalByIndex = new Map<number, number>();
+  for (const column of [...context.metadata].sort((left, right) => left.resultIndex - right.resultIndex)) {
+    const physical = mutationPhysicalKey(column);
+    if (!physical) continue;
+    if (!firstByPhysical.has(physical)) firstByPhysical.set(physical, column.resultIndex);
+    canonicalByIndex.set(column.resultIndex, firstByPhysical.get(physical)!);
+  }
+  const seenByRowAndCanonical = new Map<string, PasteCell>();
+  const cells: PasteCell[] = [];
+  for (const point of points) {
     const existing = context.rows[point.row];
     const inserted = inserts[point.row - context.rows.length];
     const row = existing ?? (inserted && { sourceIndex: inserted.rowIndex, rowId: inserted.rowId, cells: inserted.cells });
@@ -120,10 +131,19 @@ export function planPaste(matrix: PasteValue[][], context: PasteContext): PasteP
     const clob = meta.typeFamily === "clob";
     if (clob && value !== null && new TextEncoder().encode(value).length > (context.maxLobBytes ?? MAX_PASTE_BYTES))
       throw new Error(`${at}（${column.label}）超过可编辑大字段上限`);
-    return { rowIndex: row.sourceIndex, rowId: row.rowId, columnIndex: column.index,
-      value, previous: row.cells[column.index] ?? null, displayRow: point.row, displayColumn: point.column,
+    const canonicalIndex = canonicalByIndex.get(column.index) ?? column.index;
+    const dedupKey = `${row.rowId}:${canonicalIndex}`;
+    const duplicate = seenByRowAndCanonical.get(dedupKey);
+    if (duplicate) {
+      if (duplicate.value !== value) throw new Error(`${at}（${column.label}）与同一物理字段的其他粘贴值冲突`);
+      continue;
+    }
+    const cell: PasteCell = { rowIndex: row.sourceIndex, rowId: row.rowId, columnIndex: canonicalIndex,
+      value, previous: row.cells[canonicalIndex] ?? null, displayRow: point.row, displayColumn: point.column,
       label: column.label, typeName: column.typeName, clob, inserted: !!inserted };
-  });
+    seenByRowAndCanonical.set(dedupKey, cell);
+    cells.push(cell);
+  }
   return { cells, inserts };
 }
 export function pasteValueLabel(value: PasteValue): string {

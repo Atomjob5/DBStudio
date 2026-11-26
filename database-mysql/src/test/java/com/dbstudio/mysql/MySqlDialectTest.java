@@ -224,6 +224,26 @@ class MySqlDialectTest {
         assertFalse(refresh.toUpperCase().contains("LIMIT"));
     }
 
+    @Test void alignsMixedWildcardProjectionsAndQualifiesBareWildcards() {
+        assertEquals(Arrays.asList("status", "", "", ""),
+                dialect.resultColumnNames("SELECT a.status AS s1, a.* FROM orders a FOR UPDATE", 4));
+        assertEquals(Arrays.asList("", "", "", "status"),
+                dialect.resultColumnNames("SELECT a.*, a.status AS s2 FROM orders a FOR UPDATE", 4));
+        assertTrue(dialect.resultColumnNames("SELECT a.status, a.* FROM orders a FOR UPDATE").isEmpty());
+
+        String mixedRewritten = dialect.appendResultLocatorColumns(
+                "SELECT a.status, a.* FROM orders a WHERE a.id = 1 FOR UPDATE",
+                Collections.singletonList("a.`id`"), Collections.singletonList("__DBSTUDIO_LOCATOR_0"));
+        assertTrue(mixedRewritten.contains("a.*"));
+        assertTrue(mixedRewritten.contains("__DBSTUDIO_LOCATOR_0"));
+
+        String bareRewritten = dialect.appendResultLocatorColumns(
+                "SELECT * FROM orders a WHERE a.id = 1 FOR UPDATE",
+                Collections.singletonList("a.`id`"), Collections.singletonList("__DBSTUDIO_LOCATOR_0"));
+        assertTrue(bareRewritten.contains("a.*"));
+        assertFalse(bareRewritten.matches("(?s).*SELECT\\s+\\*,.*"));
+    }
+
     private com.dbstudio.spi.SqlStatement statement(String sql) {
         return new com.dbstudio.spi.SqlStatement(sql, 0, sql.length(), dialect.classify(sql));
     }

@@ -363,8 +363,9 @@ import { checkClipboardSize, gridClipboardHtml, readGridClipboard, hasTabDelimit
   planPaste, type GridClipboard, type PasteCell, type PasteContext, type PastePlan } from "../resultPaste";
 import type { PasteAnchorRect } from "../pastePopoverPosition";
 import ResultPastePopover, { type PasteOptions } from "./ResultPastePopover.vue";
-import { appendVisibleRows, cellSelectionKey, copyCellSql, copyEqualsSql, copyGrid, copyInPredicate, copyRowSql, copySelectSql, normalizeRange, selectRows,
-  sumDecimalValues, visibleRows, type CellPoint, type CellRange, type DecimalSumResult,
+import { appendVisibleRows, canonicalColumnIndex, cellSelectionKey, copyCellSql, copyEqualsSql, copyGrid,
+  copyInPredicate, copyRowSql, copySelectSql, normalizeRange, selectRows, siblingColumnIndices,
+  sumDecimalValues, uniqueMutationColumns, visibleRows, type CellPoint, type CellRange, type DecimalSumResult,
   type ResultFilter, type ResultSort, type ResultSqlColumn, type SelectedCell, type SelectedRowColumns, type ViewRow } from "../resultGrid";
 import { resultScrollKey, type ResultGridScrollPosition, type ResultVirtualColumn } from "../resultVirtualGrid";
 import { ResultViewIndex } from "../resultViewIndex";
@@ -497,7 +498,7 @@ const virtualGrid = ref<{
 }>();
 const singleRecordView = ref<{
   scrollToField: (sourceIndex: number) => Promise<void>;
-  getCopyText: (includeHeaders?: boolean) => string | undefined;
+  getCopyText: (includeHeaders?: boolean, escape?: boolean) => string | undefined;
   getSelectionState: () => SingleRecordSelectionState;
   clearSelection: () => void;
   handleKeydown: (event: KeyboardEvent) => void;
@@ -720,7 +721,11 @@ const resultCellStates = computed<Record<string, "pending" | "posted" | "error">
   for (const cell of activeEditSession.value?.cells ?? []) {
     const state = resultEdits.cellState(currentExecution.editorId, currentExecution.executionId,
       result.resultIndex, cell.rowIndex, cell.columnIndex);
-    if (state) values[`${cell.rowIndex}:${cell.columnIndex}`] = state;
+    if (state) {
+      for (const columnIndex of siblingColumnIndices(result.mutationTarget, cell.columnIndex)) {
+        values[`${cell.rowIndex}:${columnIndex}`] = state;
+      }
+    }
   }
   return values;
 });
@@ -1367,9 +1372,10 @@ function headerMenuCommand(command: HeaderMenuCommand): void {
     if (text) void copyText(text, "已复制 IN 语句");
     return;
   }
+  const escape = command === "copy-data-escaped" || command === "copy-all-escaped";
   const mode: ResultCopyMode = command === "copy-headers" ? "headers"
-    : command === "copy-data" ? "data" : "headers-and-data";
-  void copySelectedColumns(mode);
+    : command === "copy-data" || command === "copy-data-escaped" ? "data" : "headers-and-data";
+  void copySelectedColumns(mode, escape);
 }
 
 function moveSelectedColumns(edge: ColumnEdge): void {
@@ -1379,12 +1385,15 @@ function moveSelectedColumns(edge: ColumnEdge): void {
   columnLayouts.moveToEdge(active.layoutKey, active.viewKey, order, edge, selectedColumnIndices.value.length > 0);
 }
 
-async function copySelectedColumns(mode: ResultCopyMode): Promise<void> {
+async function copySelectedColumns(mode: ResultCopyMode, escape = false): Promise<void> {
   const columns = selectedOrderedColumns();
   if (!columns.length) return;
   const text = resultCopyText(columns.map((column) => ({ label: column.label, index: column.index })),
-    displayRows.value.map((row) => row.cells), mode, settings.copySeparator);
-  await copyText(text, mode === "headers" ? "已复制列名" : mode === "data" ? "已复制列数据" : "已复制列名和数据");
+    displayRows.value.map((row) => row.cells), mode, settings.copySeparator, { escape });
+  const label = mode === "headers" ? "已复制列名"
+    : mode === "data" ? (escape ? "已复制列数据（转义）" : "已复制列数据")
+      : (escape ? "已复制列名和数据（转义）" : "已复制列名和数据");
+  await copyText(text, label);
 }
 
 async function copySelectedColumnRemarks(): Promise<void> {
@@ -2104,17 +2113,17 @@ function navigateSingleRecord(delta: -1 | 1): void {
   singleRecordSourceIndex.value = target.sourceIndex;
 }
 
-function selectedCopyText(includeHeaders = false): string {
+function selectedCopyText(includeHeaders = false, escape = false): string {
   if (singleRecordMode.value) {
-    const text = singleRecordView.value?.getCopyText(includeHeaders);
+    const text = singleRecordView.value?.getCopyText(includeHeaders, escape);
     if (text !== undefined) return text;
   }
   if (selectionMode.value === "rows") {
-    return copyGrid(visibleColumnOptions.value, selectedRowsInDisplayOrder.value, includeHeaders, settings.copySeparator);
+    return copyGrid(visibleColumnOptions.value, selectedRowsInDisplayOrder.value, includeHeaders, settings.copySeparator, escape);
   }
   if (selectionMode.value === "columns") {
     const columns = selectedOrderedColumns();
-    return copyGrid(columns, displayRows.value, includeHeaders, settings.copySeparator);
+    return copyGrid(columns, displayRows.value, includeHeaders, settings.copySeparator, escape);
   }
   const bounds = selectedCellBounds.value;
   const selected = new Set(selectedCellsInView.value.map((cell) =>
@@ -2124,15 +2133,18 @@ function selectedCopyText(includeHeaders = false): string {
     cells: row.cells.map((value, sourceColumn) =>
       selected.has(cellSelectionKey(row.sourceIndex, sourceColumn)) ? value : "")
   }));
-  return copyGrid(bounds.columns, sparseRows, includeHeaders, settings.copySeparator);
+  return copyGrid(bounds.columns, sparseRows, includeHeaders, settings.copySeparator, escape);
 }
 
-async function copyCurrentSelection(includeHeaders = false): Promise<void> {
+async function copyCurrentSelection(includeHeaders = false, escape = false): Promise<void> {
   if (!hasDataSelection.value) return;
-  if (singleRecordMode.value) { await copyText(selectedCopyText(includeHeaders), "已复制数据"); return; }
+  const label = includeHeaders
+    ? (escape ? "已复制列名和数据（转义）" : "已复制列名和数据")
+    : (escape ? "已复制数据（转义）" : "已复制数据");
+  if (singleRecordMode.value) { await copyText(selectedCopyText(includeHeaders, escape), label); return; }
   try {
-    const full = await writeGridClipboard(selectedCopyText(includeHeaders), gridClipboardHtml(copyGridData(includeHeaders)));
-    if (full) notify.success(includeHeaders ? "已复制列名和数据" : "已复制数据");
+    const full = await writeGridClipboard(selectedCopyText(includeHeaders, escape), gridClipboardHtml(copyGridData(includeHeaders)));
+    if (full) notify.success(label);
     else notify.warning("仅复制文本，NULL 类型信息未保留");
   } catch (error) { notify.error(error instanceof Error ? error.message : "复制失败"); }
 }
@@ -2304,8 +2316,10 @@ function dataMenuCommand(command: DataMenuCommand): void {
     applySum(cellSumResult.value);
     return;
   }
-  if (command === "copy-data") { void copyCurrentSelection(); return; }
-  if (command === "copy-all") { void copyCurrentSelection(true); return; }
+  if (command === "copy-data") { void copyCurrentSelection(false, false); return; }
+  if (command === "copy-data-escaped") { void copyCurrentSelection(false, true); return; }
+  if (command === "copy-all") { void copyCurrentSelection(true, false); return; }
+  if (command === "copy-all-escaped") { void copyCurrentSelection(true, true); return; }
   if (command === "copy-select") {
     const text = selectSql();
     if (text) void copyText(text, "已复制 SELECT 语句");
@@ -2402,12 +2416,13 @@ function mutationValueText(value: { kind: string; value?: string }): string {
 
 function currentDraftMutation(rowIndex: number, columnIndex: number): ResultMutationValue | undefined {
   const current = activeEditSession.value;
+  const canonical = canonicalColumnIndex(activeResult.value?.mutationTarget, columnIndex);
   const rowId = resultRowId(rowIndex);
   const inserted = current?.inserts.find((item) => item.rowId === rowId && item.status === "draft");
-  const insertedValue = inserted?.values.find((item) => item.columnIndex === columnIndex)?.value;
+  const insertedValue = inserted?.values.find((item) => item.columnIndex === canonical)?.value;
   if (inserted) return insertedValue ? { ...insertedValue } : { kind: "default" };
   const cell = current?.cells.find((item) => (item.rowId ? item.rowId === rowId : item.rowIndex === rowIndex)
-    && item.columnIndex === columnIndex);
+    && item.columnIndex === canonical);
   if (!cell) return undefined;
   if (cell.draftMutation) return { ...cell.draftMutation };
   if (cell.draftValue !== cell.confirmedValue) {
@@ -2430,7 +2445,7 @@ async function cloneSelectedResultRows(): Promise<void> {
   const selected = selectedRowsInDisplayOrder.value.map((row) => ({
     sourceIndex: row.sourceIndex, cells: [...row.cells]
   }));
-  const editableColumns = target.columns.filter((column) => !column.generated && column.editable !== false);
+  const editableColumns = uniqueMutationColumns(target, (column) => !column.generated && column.editable !== false);
   const seeds = selected.map((row) => ({
     rowId: `draft:${crypto.randomUUID()}`,
     sourceIndex: row.sourceIndex,
@@ -2450,20 +2465,26 @@ async function cloneSelectedResultRows(): Promise<void> {
       if (large && !mutation && source.cells[columnIndex] !== null) {
         largeSources.push({ cloneId: seed.rowId, columnIndex,
           source: { kind: "row", rowId: resultRowId(source.sourceIndex) } });
-        seed.row[columnIndex] = source.cells[columnIndex] ?? null;
+        for (const sibling of siblingColumnIndices(target, columnIndex)) {
+          seed.row[sibling] = source.cells[columnIndex] ?? null;
+        }
         continue;
       }
       if (large && mutation?.kind === "largeValueToken") {
         largeSources.push({ cloneId: seed.rowId, columnIndex,
           source: { kind: "draft", token: mutation.value } });
-        seed.row[columnIndex] = source.cells[columnIndex] ?? null;
+        for (const sibling of siblingColumnIndices(target, columnIndex)) {
+          seed.row[sibling] = source.cells[columnIndex] ?? null;
+        }
         continue;
       }
       const value = mutation ?? (source.cells[columnIndex] === null
         ? { kind: "null" } as const
         : { kind: "text", value: source.cells[columnIndex] as string } as const);
       seed.values.push({ columnIndex, value: { ...value } });
-      seed.row[columnIndex] = value.kind === "text" ? value.value : null;
+      for (const sibling of siblingColumnIndices(target, columnIndex)) {
+        seed.row[sibling] = value.kind === "text" ? value.value : null;
+      }
     }
   }
 
@@ -2516,7 +2537,7 @@ function addResultRow(): void {
   if (!currentExecution || !result || !resultEditUnlocked.value || !target?.insertSupported) return;
   const rowId = `draft:${crypto.randomUUID()}`;
   const rowIndex = result.rows.length;
-  const editable = target.columns.filter((column) => !column.generated && (column.editable !== false || column.autoIncrement))
+  const editable = uniqueMutationColumns(target, (column) => !column.generated && (column.editable !== false || Boolean(column.autoIncrement)))
     .map((column) => column.resultIndex);
   resultEdits.addInsert(currentExecution.editorId, currentExecution.executionId, result.resultIndex, rowId, rowIndex, editable);
   queries.appendDraftRow(currentExecution.editorId, result.resultIndex, rowId,
@@ -2600,7 +2621,7 @@ function nativeTextTarget(target: EventTarget | null): boolean {
 function tableCopy(event: ClipboardEvent): void {
   if (singleRecordMode.value || nativeTextTarget(event.target) || !hasDataSelection.value || !event.clipboardData) return;
   event.preventDefault();
-  event.clipboardData.setData("text/plain", selectedCopyText());
+  event.clipboardData.setData("text/plain", selectedCopyText(false, false));
   event.clipboardData.setData("text/html", gridClipboardHtml(copyGridData(false)));
 }
 const pasteDialog = ref<{ id: number; text: string; data?: GridClipboard; delimiter: string;
@@ -2687,9 +2708,12 @@ function applyPasteCells(plan: PastePlan): void {
     if (resultKey.value !== key) return;
     const positions = new Map(displayRows.value.map((row, index) => [resultRowId(row.sourceIndex), index]));
     selectedCells.value = plan.cells.flatMap(cell => {
-      const row = positions.get(cell.rowId); const column = visibleColumnOptions.value.findIndex(item => item.index === cell.columnIndex);
+      const row = positions.get(cell.rowId);
+      const column = visibleColumnOptions.value[cell.displayColumn]
+        ? cell.displayColumn
+        : visibleColumnOptions.value.findIndex(item => item.index === cell.columnIndex);
       return row === undefined || column < 0 ? [] : [{ row, column, sourceRow: cell.rowIndex,
-        sourceColumn: cell.columnIndex, value: cell.value }];
+        sourceColumn: visibleColumnOptions.value[column].index, value: cell.value }];
     });
     cellRange.value = undefined;
     const first = selectedCells.value[0];
@@ -2760,7 +2784,8 @@ function startEditCell(rowIndex: number, columnIndex: number): void {
   }
   const family = result.mutationTarget?.columns.find((item) => item.resultIndex === columnIndex)?.typeFamily;
   if (family === "raw" || family === "clob" || family === "blob") {
-    largeValueEditor.value = { visible: true, rowIndex, columnIndex, family };
+    largeValueEditor.value = { visible: true, rowIndex,
+      columnIndex: canonicalColumnIndex(result.mutationTarget, columnIndex), family };
     return;
   }
   const value = result.rows[rowIndex]?.[columnIndex] ?? null;
@@ -2772,17 +2797,18 @@ function saveLargeValueDraft(value: ResultMutationValue): void {
   const currentExecution = execution.value;
   const result = activeResult.value;
   if (!edit || !currentExecution || !result) return;
-  const current = result.rows[edit.rowIndex]?.[edit.columnIndex] ?? null;
+  const columnIndex = canonicalColumnIndex(result.mutationTarget, edit.columnIndex);
+  const current = result.rows[edit.rowIndex]?.[columnIndex] ?? null;
   const rowId = resultRowId(edit.rowIndex);
   if (value.kind === "text") {
     resultEdits.stageBatch(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
-      [{ rowIndex: edit.rowIndex, columnIndex: edit.columnIndex, currentValue: current, value: value.value,
+      [{ rowIndex: edit.rowIndex, columnIndex, currentValue: current, value: value.value,
         rowId, mutation: edit.family === "clob" ? value : undefined }]);
     queries.updateCells(currentExecution.editorId, result.resultIndex, [{ rowIndex: edit.rowIndex,
-      columnIndex: edit.columnIndex, value: value.value }], currentExecution.executionId);
+      columnIndex, value: value.value }], currentExecution.executionId);
   } else {
     resultEdits.stageMutation(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
-      edit.rowIndex, edit.columnIndex, current, value, rowId);
+      edit.rowIndex, columnIndex, current, value, rowId);
   }
 
 }
@@ -2799,10 +2825,11 @@ function commitCellEdit(reason: "enter" | "blur" | "viewport" = "blur"): void {
   editingCell.value = undefined;
   if (reason === "enter") restoreTableFocusAfterEdit();
   if (edit.value === edit.valueAtOpen) return;
+  const columnIndex = canonicalColumnIndex(result.mutationTarget, edit.columnIndex);
   resultEdits.stage(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
-    edit.rowIndex, edit.columnIndex, edit.valueAtOpen, edit.value, resultRowId(edit.rowIndex));
+    edit.rowIndex, columnIndex, edit.valueAtOpen, edit.value, resultRowId(edit.rowIndex));
   queries.updateCells(currentExecution.editorId, result.resultIndex, [{
-    rowIndex: edit.rowIndex, columnIndex: edit.columnIndex, value: edit.value
+    rowIndex: edit.rowIndex, columnIndex, value: edit.value
   }], currentExecution.executionId);
 }
 
@@ -2820,11 +2847,16 @@ function setSelectedCellsNull(): void {
   const result = activeResult.value;
   if (!currentExecution || !result || !canSetSelectedCellNull.value) return;
   const updates: Array<{ rowIndex: number; columnIndex: number; value: null }> = [];
+  const seen = new Set<string>();
   const cells = singleRecordMode.value ? selectedSingleRecordCells.value : selectedCellsInView.value;
   for (const cell of cells) {
-    const current = result.rows[cell.sourceRow]?.[cell.sourceColumn] ?? null;
+    const columnIndex = canonicalColumnIndex(result.mutationTarget, cell.sourceColumn);
+    const dedupKey = `${cell.sourceRow}:${columnIndex}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    const current = result.rows[cell.sourceRow]?.[columnIndex] ?? null;
     if (current === null) continue;
-    updates.push({ rowIndex: cell.sourceRow, columnIndex: cell.sourceColumn, value: null });
+    updates.push({ rowIndex: cell.sourceRow, columnIndex, value: null });
   }
   resultEdits.stageBatch(currentExecution.editorId, currentExecution.executionId, result.resultIndex,
     updates.map(cell => ({ ...cell, rowId: resultRowId(cell.rowIndex), currentValue: result.rows[cell.rowIndex]?.[cell.columnIndex] ?? null })));

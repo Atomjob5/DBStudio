@@ -9,6 +9,7 @@ import com.dbstudio.spi.SqlDmlRiskAnalyzer;
 import com.dbstudio.spi.StatementType;
 import com.dbstudio.spi.TransactionEffect;
 import java.sql.Types;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -230,6 +231,29 @@ class OracleDialectTest {
         assertTrue(refresh.toUpperCase().contains("CHARTOROWID(?)"));
         assertTrue(refresh.toUpperCase().contains("AMOUNT > 10"));
         assertFalse(refresh.toUpperCase().contains("FETCH FIRST"));
+    }
+
+    @Test void alignsExplicitAndWildcardColumnNamesForSingleTableQueries() {
+        assertEquals(Arrays.asList("status", "", "", ""),
+                dialect.resultColumnNames("SELECT a.status, a.* FROM sales.orders a FOR UPDATE", 4));
+        assertEquals(Arrays.asList("status", "", "", ""),
+                dialect.resultColumnNames("SELECT a.status AS s1, a.* FROM sales.orders a FOR UPDATE", 4));
+        assertEquals(Arrays.asList("", "", "", "status"),
+                dialect.resultColumnNames("SELECT a.*, a.status AS s2 FROM sales.orders a FOR UPDATE", 4));
+        assertTrue(dialect.resultColumnNames("SELECT a.status, a.* FROM sales.orders a FOR UPDATE").isEmpty());
+
+        String rewritten = dialect.appendResultLocatorColumns(
+                "SELECT a.status, a.* FROM sales.orders a WHERE a.id = 1 FOR UPDATE",
+                Collections.singletonList("ROWIDTOCHAR(a.ROWID)"),
+                Collections.singletonList("DBSTUDIO_LOCATOR_0"));
+        assertTrue(rewritten.contains("a.*"));
+        assertTrue(rewritten.contains("ROWIDTOCHAR(a.ROWID)"));
+
+        String refresh = dialect.appendResultLocatorPredicate(
+                "SELECT a.status, a.* FROM sales.orders a WHERE a.id = 1 FOR UPDATE",
+                Collections.singletonList("ROWID = CHARTOROWID(?)"));
+        assertTrue(refresh.toUpperCase().contains("CHARTOROWID(?)"));
+        assertTrue(refresh.toUpperCase().contains("A.ID = 1"));
     }
 
     private SqlStatement statement(String sql) {

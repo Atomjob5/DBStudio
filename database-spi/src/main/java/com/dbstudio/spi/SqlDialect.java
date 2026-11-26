@@ -100,6 +100,11 @@ public interface SqlDialect {
         return Collections.emptyList();
     }
 
+    /** 当查询包含单个通配符（如 SELECT a.field AS alias, a.*）时，按结果列数对齐非通配符项的物理来源字段名。 */
+    default List<String> resultColumnNames(String sql, int columnCount) {
+        return resultColumnNames(sql);
+    }
+
     /** 只有无需猜测即可生成行级变更 SQL 时，才返回物理来源信息。 */
     default Optional<ResultMutationSource> resultMutationSource(String sql) {
         return Optional.empty();

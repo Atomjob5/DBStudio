@@ -41,7 +41,7 @@ describe("grid paste parsing and clipboard", () => {
   });
   it("escapes delimited copies to make external text roundtrips safe", () => {
     const values = ['a,b', 'a"b', 'a\nb', '001'];
-    const copied = copyGrid(values.map((_, index) => ({ label: String(index), index })), [{ sourceIndex: 0, cells: values }], false, "comma");
+    const copied = copyGrid(values.map((_, index) => ({ label: String(index), index })), [{ sourceIndex: 0, cells: values }], false, "comma", true);
     expect(parsePasteText(copied, ",")).toEqual([values]);
   });
 });

@@ -1,6 +1,10 @@
 export type CopySeparator = "comma" | "tab" | "semicolon" | "pipe";
 export type ResultCopyMode = "headers" | "data" | "headers-and-data";
 
+export interface ResultCopyOptions {
+  escape?: boolean;
+}
+
 export interface CopyColumn {
   label: string;
   index: number;
@@ -28,13 +32,19 @@ export function escapeDelimitedValue(value: string, separator: string): string {
 }
 
 export function resultCopyText(columns: CopyColumn[], rows: Array<Array<string | null>>,
-                               mode: ResultCopyMode, separator: CopySeparator): string {
-  if (mode === "data" && columns.length === 1 && rows.length === 1) {
-    return rows[0][columns[0].index] ?? "NULL";
-  }
+                               mode: ResultCopyMode, separator: CopySeparator,
+                               options?: ResultCopyOptions): string {
+  const shouldEscape = options?.escape ?? false;
   const delimiter = separatorCharacter(separator);
+  if (mode === "data" && columns.length === 1 && rows.length === 1) {
+    const value = rows[0][columns[0].index] ?? "NULL";
+    return shouldEscape ? escapeDelimitedValue(value, delimiter) : value;
+  }
   const line = (values: Array<string | null | undefined>) => values
-    .map((value) => escapeDelimitedValue(value === null || value === undefined ? "NULL" : value, delimiter))
+    .map((value) => {
+      const text = value === null || value === undefined ? "NULL" : value;
+      return shouldEscape ? escapeDelimitedValue(text, delimiter) : text;
+    })
     .join(delimiter);
   const output: string[] = [];
   if (mode !== "data") output.push(line(columns.map((column) => column.label)));

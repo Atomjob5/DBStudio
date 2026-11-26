@@ -499,7 +499,9 @@ public final class QueryRunner implements AutoCloseable {
             }
         }
         List<String> updated = new ArrayList<String>(row);
-        for (ValueChange cell : effective) updated.set(cell.columnIndex(), cell.value().asDisplayValue());
+        for (ValueChange cell : effective) {
+            applyDisplayValueToPhysicalColumn(target, updated, cell.columnIndex(), cell.value().asDisplayValue());
+        }
         List<String> nextLocatorValues = updatedLocatorValues(target, sourceLocator, updated);
         OperationLocator nextLocator = operationLocator(target, updated, nextLocatorValues);
         if (nextLocator == null) throw new QueryExecutionException("修改定位字段后无法重新定位该行", null);
@@ -546,14 +548,18 @@ public final class QueryRunner implements AutoCloseable {
                 requireSingleRow(statement.executeUpdate(), "新增");
                 List<String> row = new ArrayList<String>(Collections.nCopies(visibleColumnCount(target), null));
                 for (ValueChange cell : cells) {
-                    if (!cell.value().isDefault()) row.set(cell.columnIndex(), cell.value().asDisplayValue());
+                    if (!cell.value().isDefault()) {
+                        applyDisplayValueToPhysicalColumn(target, row, cell.columnIndex(), cell.value().asDisplayValue());
+                    }
                 }
                 String generatedValue = null;
                 try (ResultSet generated = statement.getGeneratedKeys()) {
                     if (generated != null && generated.next()) {
                         generatedValue = displayValue(generated.getObject(1), clobMaxCharacters);
                         ResultMutationTarget.Column generatedColumn = firstAutoIncrementColumn(target);
-                        if (generatedColumn != null) row.set(generatedColumn.resultIndex(), generatedValue);
+                        if (generatedColumn != null) {
+                            applyDisplayValueToPhysicalColumn(target, row, generatedColumn.resultIndex(), generatedValue);
+                        }
                     }
                 }
                 List<String> locatorValues = updatedLocatorValues(target, Collections.<String>emptyList(), row);
@@ -594,7 +600,7 @@ public final class QueryRunner implements AutoCloseable {
                 if (locator == null) throw new QueryExecutionException("新增记录后无法取得 ROWID", null);
                 List<String> row = new ArrayList<String>(Collections.nCopies(visibleColumnCount(target), null));
                 for (ValueChange cell : cells) if (!cell.value().isDefault()) {
-                    row.set(cell.columnIndex(), cell.value().asDisplayValue());
+                    applyDisplayValueToPhysicalColumn(target, row, cell.columnIndex(), cell.value().asDisplayValue());
                 }
                 List<String> authoritative = refreshResultRow(connection, target, locator, row);
                 return new OperationResult(operation.operationId(), operation.kind(), -1,
@@ -625,9 +631,17 @@ public final class QueryRunner implements AutoCloseable {
         if (cells == null || cells.isEmpty()) return Collections.emptyList();
         List<ValueChange> result = new ArrayList<ValueChange>();
         java.util.Set<Integer> seen = new java.util.HashSet<Integer>();
+        java.util.Map<String, ValueChange> seenPhysical = new java.util.LinkedHashMap<String, ValueChange>();
         for (ValueChange cell : cells) {
             ResultMutationTarget.Column column = targetColumn(target, cell.columnIndex());
             if (!seen.add(cell.columnIndex())) throw new QueryExecutionException("结果修改包含重复字段", null);
+            String physicalKey = physicalColumnKey(column);
+            if (!physicalKey.isEmpty() && seenPhysical.containsKey(physicalKey)) {
+                ValueChange existing = seenPhysical.get(physicalKey);
+                if (sameMutationValue(existing.value(), cell.value())) continue;
+                throw new QueryExecutionException("同一字段 " + column.name() + " 存在多个不同的修改值，请统一后再应用",
+                        null, null, column.resultIndex());
+            }
             if (!column.editable() && !(inserting && column.autoIncrement() && cell.value().isDefault())) {
                 throw new QueryExecutionException("字段 " + column.name() + "：" + column.readOnlyReason(), null,
                         null, column.resultIndex());
@@ -641,6 +655,7 @@ public final class QueryRunner implements AutoCloseable {
                         null, column.resultIndex());
             }
             validateTextValue(target, column, cell.value());
+            if (!physicalKey.isEmpty()) seenPhysical.put(physicalKey, cell);
             result.add(cell);
         }
         return result;
@@ -835,15 +850,50 @@ public final class QueryRunner implements AutoCloseable {
                                                    List<CellChange> cells) {
         List<CellChange> result = new ArrayList<CellChange>();
         java.util.Set<Integer> seen = new java.util.HashSet<Integer>();
+        java.util.Map<String, CellChange> seenPhysical = new java.util.LinkedHashMap<String, CellChange>();
         for (CellChange cell : cells) {
             ResultMutationTarget.Column column = targetColumn(target, cell.columnIndex());
             if (!seen.add(cell.columnIndex())) throw new QueryExecutionException("结果修改包含重复字段", null);
+            String physicalKey = physicalColumnKey(column);
+            if (!physicalKey.isEmpty() && seenPhysical.containsKey(physicalKey)) {
+                CellChange existing = seenPhysical.get(physicalKey);
+                if (Objects.equals(existing.value(), cell.value())) continue;
+                throw new QueryExecutionException("同一字段 " + column.name() + " 存在多个不同的修改值，请统一后再应用",
+                        null, null, column.resultIndex());
+            }
             if (!editableJdbcType(column.jdbcType())) {
                 throw new QueryExecutionException("字段 " + column.name() + " 的类型不支持直接修改", null);
             }
+            if (!physicalKey.isEmpty()) seenPhysical.put(physicalKey, cell);
             if (!Objects.equals(row.get(cell.columnIndex()), cell.value())) result.add(cell);
         }
         return result;
+    }
+
+    private static String physicalColumnKey(ResultMutationTarget.Column column) {
+        String quoted = column.quotedName() == null ? "" : column.quotedName().trim();
+        if (!quoted.isEmpty()) return quoted;
+        return column.name() == null ? "" : column.name().trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static boolean sameMutationValue(MutationValue left, MutationValue right) {
+        return left.kind().equals(right.kind()) && Objects.equals(left.value(), right.value());
+    }
+
+    private static void applyDisplayValueToPhysicalColumn(ResultMutationTarget target, List<String> row,
+                                                          int columnIndex, String displayValue) {
+        ResultMutationTarget.Column source = targetColumn(target, columnIndex);
+        String key = physicalColumnKey(source);
+        if (key.isEmpty()) {
+            if (columnIndex >= 0 && columnIndex < row.size()) row.set(columnIndex, displayValue);
+            return;
+        }
+        for (ResultMutationTarget.Column column : target.columns()) {
+            if (key.equals(physicalColumnKey(column)) && column.resultIndex() >= 0
+                    && column.resultIndex() < row.size()) {
+                row.set(column.resultIndex(), displayValue);
+            }
+        }
     }
 
     private static ResultMutationTarget.Column targetColumn(ResultMutationTarget target, int resultIndex) {

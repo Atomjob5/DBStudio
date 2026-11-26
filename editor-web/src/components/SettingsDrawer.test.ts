@@ -117,7 +117,7 @@ describe("SettingsDrawer compact result settings", () => {
     const tooltips = wrapper.findAllComponents({ name: "ElTooltip" });
     const tooltipText = tooltips.map((tooltip) => String(tooltip.props("content"))).join("\n");
     for (const text of ["完整导出不受影响", "事件触发更频繁", "CLOB 最多读取的字符数", "控制可视区域四周", "字段集合完全一致",
-      "自动转义", "IndexedDB", "每条DML成功执行即提交", "未包含 WHERE", "400 毫秒",
+      "快捷键与常规复制按原文复制，可在右键菜单选择转义复制", "IndexedDB", "每条DML成功执行即提交", "未包含 WHERE", "400 毫秒",
       "执行选中的多条 SQL 或整个脚本时", "连续点击左、右箭头 5 次，可分别跳至首个、末个结果集。"]) {
       expect(tooltipText).toContain(text);
     }

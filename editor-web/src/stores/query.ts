@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { ref, shallowRef } from "vue";
 import type { QueryExecutionState, QueryResult } from "../types";
 import { ResultRowsSnapshot, rowsView, snapshotFor, viewFor } from "../resultRows";
+import { siblingColumnIndices } from "../resultGrid";
 import { resultScrollKey, type ResultGridScrollPosition, type ResultViewIdentity } from "../resultVirtualGrid";
 import type { QueryBatchOperation } from "../resultEventBatcher";
 
@@ -173,7 +174,10 @@ export const useQueryStore = defineStore("query", () => {
       const source = cell.rowIndex < result.rows.length ? result.rows[cell.rowIndex] : appended[cell.rowIndex - result.rows.length];
       if (!source || cell.columnIndex < 0 || cell.columnIndex >= source.length) continue;
       const row = updates.get(cell.rowIndex) ?? [...source];
-      row[cell.columnIndex] = cell.value; updates.set(cell.rowIndex, row);
+      for (const index of siblingColumnIndices(result.mutationTarget, cell.columnIndex)) {
+        if (index >= 0 && index < row.length) row[index] = cell.value;
+      }
+      updates.set(cell.rowIndex, row);
     }
     const rows = snapshotFor(result.rows).append(appended).update(updates);
     const ids = inserts.length ? snapshotFor(result.rowIds ?? result.rows.map(() => crypto.randomUUID()))
@@ -208,7 +212,10 @@ export const useQueryStore = defineStore("query", () => {
       const index = cell.rowId ? positions.get(cell.rowId) : cell.rowIndex;
       if (index === undefined || !rows[index]) continue;
       const row = updates.get(index) ?? [...rows[index]];
-      row[cell.columnIndex] = cell.value; updates.set(index, row);
+      for (const targetColumn of siblingColumnIndices(result.mutationTarget, cell.columnIndex)) {
+        if (targetColumn >= 0 && targetColumn < row.length) row[targetColumn] = cell.value;
+      }
+      updates.set(index, row);
     }
     const updated = { ...result, rows: viewFor(snapshotFor(rows).update(updates)), rowIds: ids };
     replaceExecution(editorId, { ...execution, results: execution.results.map(item => item === result ? updated : item) });

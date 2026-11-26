@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { QueryColumn, QueryMutationTarget } from "./types";
-import { comparableValue, copyCellSql, copyEqualsSql, copyGrid, copyInPredicate, copyRowSql, copySelectSql, formatJsonValue, selectRows,
-  sqlLiteral, sumDecimalValues, visibleRows } from "./resultGrid";
+import { canonicalColumnIndex, comparableValue, copyCellSql, copyEqualsSql, copyGrid, copyInPredicate, copyRowSql,
+  copySelectSql, formatJsonValue, selectRows, siblingColumnIndices, sqlLiteral, sumDecimalValues,
+  uniqueMutationColumns, visibleRows } from "./resultGrid";
 
 const columns: QueryColumn[] = [
   { label: "id", name: "id", remarks: "", catalog: "db", schema: "", table: "orders", typeName: "BIGINT", jdbcType: -5, quotedLabel: "`id`" },
@@ -32,11 +33,13 @@ describe("result grid transformations", () => {
     expect(result.map((row) => row.sourceIndex)).toEqual([0, 2]);
   });
 
-  it("supports row toggle/range selection and preserves delimited copy values", () => {
+  it("supports row toggle/range selection and copies raw text by default with optional escaping", () => {
     expect(selectRows([4, 2, 8], [4], 4, 8, false, true).selected).toEqual([4, 2, 8]);
     expect(selectRows([4, 2, 8], [4, 8], 8, 4, true, false).selected).toEqual([8]);
     expect(copyGrid([{ label: "name", index: 1 }], [{ sourceIndex: 0, cells: ["1", "A,\"B\""] }],
-      true, "comma")).toBe('name\n"A,""B"""');
+      true, "comma")).toBe('name\nA,"B"');
+    expect(copyGrid([{ label: "name", index: 1 }], [{ sourceIndex: 0, cells: ["1", "A,\"B\""] }],
+      true, "comma", true)).toBe('name\n"A,""B"""');
   });
 
   it("generates IN predicates with correct NULL semantics", () => {
@@ -155,5 +158,35 @@ describe("result grid transformations", () => {
     expect(sumDecimalValues(["1", "not-a-number"])).toEqual({
       valid: false, total: "", count: 1, invalidValue: "not-a-number"
     });
+  });
+
+  it("maps sibling physical columns and deduplicates generated row and cell SQL", () => {
+    const target: QueryMutationTarget = {
+      qualifiedName: "\"CBSAC\".\"APP_CONFIG\"",
+      columns: [
+        { resultIndex: 0, name: "NAME", quotedName: "\"NAME\"", jdbcType: 12 },
+        { resultIndex: 1, name: "ID", quotedName: "\"ID\"", jdbcType: 2 },
+        { resultIndex: 2, name: "NAME", quotedName: "\"NAME\"", jdbcType: 12 },
+        { resultIndex: 3, name: "ID", quotedName: "\"ID\"", jdbcType: 2 },
+        { resultIndex: 4, name: "CALC", quotedName: "", jdbcType: 2 }
+      ],
+      uniqueKeys: [{ name: "PK", primary: true, resultColumnIndices: [1] }]
+    };
+
+    expect(siblingColumnIndices(target, 2)).toEqual([0, 2]);
+    expect(siblingColumnIndices(target, 4)).toEqual([4]);
+    expect(canonicalColumnIndex(target, 2)).toBe(0);
+    expect(canonicalColumnIndex(target, 3)).toBe(1);
+    expect(uniqueMutationColumns(target).map((column) => column.resultIndex)).toEqual([0, 1, 4]);
+
+    const rows = [{ sourceIndex: 0, cells: ["Alpha", "7", "Alpha", "7", "14"] }];
+    expect(copyRowSql("insert", target, [0, 1, 2, 3, 4], rows, "oracle"))
+      .toBe('INSERT INTO "CBSAC"."APP_CONFIG" (NAME, ID) VALUES (\'Alpha\', 7);');
+    expect(copyRowSql("update", target, [0, 1, 2, 3, 4], rows, "oracle"))
+      .toBe("UPDATE CBSAC.APP_CONFIG SET NAME = 'Alpha' WHERE ID = 7;");
+    expect(copyCellSql("update", target, [{ row: rows[0], columnIndices: [0, 2] }], "oracle"))
+      .toBe("UPDATE CBSAC.APP_CONFIG SET NAME = 'Alpha' WHERE ID = 7;");
+    expect(copyCellSql("update", target, [{ row: rows[0], columnIndices: [4] }], "oracle"))
+      .toBeUndefined();
   });
 });

@@ -145,6 +145,8 @@ public final class SqlLogging {
         private final List<Map<Integer, ParameterValue>> batches = new ArrayList<Map<Integer, ParameterValue>>();
         private final List<String> batchSql = new ArrayList<String>();
         private Execution pending;
+        private boolean updateCountPending;
+        private boolean updateCountObserved;
 
         private StatementHandler(Statement delegate, String preparedSql, SqlLogCategory defaultCategory) {
             this.delegate = delegate; this.preparedSql = preparedSql; this.defaultCategory = defaultCategory;
@@ -173,11 +175,26 @@ public final class SqlLogging {
             }
 
             if (isExecute(name)) return execute(method, args, name);
+            if ("close".equals(name) && (args == null || args.length == 0)) {
+                captureUnreadUpdateCount();
+                try {
+                    return method.invoke(delegate, args);
+                } catch (InvocationTargetException exception) {
+                    throw exception.getCause();
+                } finally {
+                    finishPending(false);
+                }
+            }
             try {
                 Object result = method.invoke(delegate, args);
                 if (result instanceof ResultSet) return wrapResultSet((ResultSet) result, pending,
                         "executeQuery".equals(name));
-                if ("close".equals(name)) finishPending();
+                if (isUpdateCountGetter(name, args) && result instanceof Number) {
+                    observeUpdateCount(((Number) result).longValue());
+                } else if ("getMoreResults".equals(name)) {
+                    updateCountObserved = false;
+                    updateCountPending = Boolean.FALSE.equals(result);
+                }
                 return result;
             } catch (InvocationTargetException exception) {
                 throw exception.getCause();
@@ -185,7 +202,7 @@ public final class SqlLogging {
         }
 
         private Object execute(Method method, Object[] args, String methodName) throws Throwable {
-            finishPending();
+            finishPending(true);
             String sql = preparedSql != null ? preparedSql
                     : args != null && args.length > 0 && args[0] instanceof String ? (String) args[0] : "";
             if (("executeBatch".equals(methodName) || "executeLargeBatch".equals(methodName))
@@ -196,6 +213,8 @@ public final class SqlLogging {
             pending = new Execution(category(defaultCategory), sql,
                     batchExecution ? Collections.<Integer, ParameterValue>emptyMap()
                             : new LinkedHashMap<Integer, ParameterValue>(parameters), batchValues);
+            updateCountPending = false;
+            updateCountObserved = false;
             pending.start();
             try {
                 Object result = method.invoke(delegate, args);
@@ -204,28 +223,52 @@ public final class SqlLogging {
                 }
                 if (result instanceof int[]) {
                     pending.batch(((int[]) result).length, affected((int[]) result));
-                    pending.success(); batches.clear(); batchSql.clear();
+                    pending.success(); pending = null; batches.clear(); batchSql.clear();
                 } else if (result instanceof long[]) {
                     pending.batch(((long[]) result).length, affected((long[]) result));
-                    pending.success(); batches.clear(); batchSql.clear();
+                    pending.success(); pending = null; batches.clear(); batchSql.clear();
                 } else if ("executeUpdate".equals(methodName) || "executeLargeUpdate".equals(methodName)) {
                     pending.affected(result instanceof Number ? ((Number) result).longValue() : -1L);
-                    pending.success();
+                    pending.success(); pending = null;
                 } else if (result instanceof Boolean && !((Boolean) result).booleanValue()) {
-                    int count = delegate.getUpdateCount();
-                    if (count >= 0) pending.affected(count);
+                    updateCountPending = true;
                 }
                 return result;
             } catch (InvocationTargetException exception) {
                 Throwable cause = exception.getCause();
                 pending.failure(cause);
+                pending = null;
+                updateCountPending = false;
+                updateCountObserved = false;
                 throw cause;
             }
         }
 
-        private void finishPending() {
+        private void observeUpdateCount(long count) {
+            updateCountPending = false;
+            if (updateCountObserved) return;
+            updateCountObserved = true;
+            if (pending != null && count >= 0L) pending.addAffected(count);
+        }
+
+        private void captureUnreadUpdateCount() {
+            if (pending == null || !updateCountPending || updateCountObserved) return;
+            updateCountPending = false;
+            updateCountObserved = true;
+            try {
+                int count = delegate.getUpdateCount();
+                if (count >= 0) pending.addAffected(count);
+            } catch (SQLException ignored) {
+                // Best-effort logging only; statement may already be closed or have no update count.
+            }
+        }
+
+        private void finishPending(boolean captureUnread) {
+            if (captureUnread) captureUnreadUpdateCount();
             if (pending != null) pending.success();
             pending = null;
+            updateCountPending = false;
+            updateCountObserved = false;
         }
     }
 
@@ -294,6 +337,10 @@ public final class SqlLogging {
 
         private void row() { rows.incrementAndGet(); }
         private void affected(long count) { affectedRows = count; }
+        private void addAffected(long count) {
+            if (count < 0L) return;
+            affectedRows = affectedRows < 0L ? count : affectedRows + count;
+        }
         private void batch(int count, long affected) { batchCount = count; affectedRows = affected; }
 
         private void success() {
@@ -318,6 +365,11 @@ public final class SqlLogging {
         return "execute".equals(name) || "executeQuery".equals(name) || "executeUpdate".equals(name)
                 || "executeLargeUpdate".equals(name) || "executeBatch".equals(name)
                 || "executeLargeBatch".equals(name);
+    }
+
+    private static boolean isUpdateCountGetter(String name, Object[] args) {
+        return ("getUpdateCount".equals(name) || "getLargeUpdateCount".equals(name))
+                && (args == null || args.length == 0);
     }
 
     private static boolean isParameterSetter(String name, Object[] args) {

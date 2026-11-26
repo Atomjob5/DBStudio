@@ -9,7 +9,9 @@
           <el-menu-item index="copy-headers">复制列名</el-menu-item>
           <el-menu-item index="copy-headers-with-remarks">复制列名和注释</el-menu-item>
           <el-menu-item index="copy-data" :disabled="!canCopyData">复制数据</el-menu-item>
+          <el-menu-item index="copy-data-escaped" :disabled="!canCopyData">复制数据（转义）</el-menu-item>
           <el-menu-item index="copy-all">复制列名和数据</el-menu-item>
+          <el-menu-item index="copy-all-escaped">复制列名和数据（转义）</el-menu-item>
           <el-menu-item index="copy-in" :disabled="!canIn">复制为 IN 语句</el-menu-item>
         </el-sub-menu>
         <el-sub-menu v-if="showFilter" index="filter" popper-class="result-header-context-submenu"
@@ -37,7 +39,7 @@
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 export type HeaderMenuCommand = "copy-headers" | "copy-headers-with-remarks" | "copy-data"
-  | "copy-all" | "copy-in" | "export-csv" | "export-excel" | "export-sql"
+  | "copy-data-escaped" | "copy-all" | "copy-all-escaped" | "copy-in" | "export-csv" | "export-excel" | "export-sql"
   | "sum" | "move-left" | "move-right" | "filter-only" | "filter-exclude";
 
 const props = withDefaults(defineProps<{ visible: boolean; x: number; y: number; canCopyData: boolean;
@@ -57,7 +59,8 @@ watch(() => props.visible, async (visible) => {
 });
 
 function selectCommand(index: string): void {
-  if (["copy-headers", "copy-headers-with-remarks", "copy-data", "copy-all", "copy-in",
+  if (["copy-headers", "copy-headers-with-remarks", "copy-data", "copy-data-escaped", "copy-all",
+    "copy-all-escaped", "copy-in",
     "export-csv", "export-excel", "export-sql", "sum", "move-left", "move-right",
     "filter-only", "filter-exclude"].includes(index)) {
     emit("command", index as HeaderMenuCommand);
