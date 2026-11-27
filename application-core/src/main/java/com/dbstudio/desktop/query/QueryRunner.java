@@ -372,29 +372,33 @@ public final class QueryRunner implements AutoCloseable {
         appendLocatorPredicate(sql, locator);
         try (PreparedStatement statement = session.jdbcConnection().prepareStatement(sql.toString())) {
             activeStatement.set(statement);
-            bindLocator(statement, 1, locator);
-            try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) throw new QueryExecutionException("目标行已经失效", null);
-                LimitedOutputStream limited = new LimitedOutputStream(output, maximumBytes);
-                if ("clob".equals(column.typeFamily())) {
-                    try (Reader reader = result.getCharacterStream(1)) {
-                        if (reader != null) {
-                            java.io.OutputStreamWriter writer = new java.io.OutputStreamWriter(limited, StandardCharsets.UTF_8);
-                            char[] buffer = new char[8192]; int count;
-                            while ((count = reader.read(buffer)) >= 0) writer.write(buffer, 0, count);
-                            writer.flush();
+            try {
+                bindLocator(statement, 1, locator);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) throw new QueryExecutionException("目标行已经失效", null);
+                    LimitedOutputStream limited = new LimitedOutputStream(output, maximumBytes);
+                    if ("clob".equals(column.typeFamily())) {
+                        try (Reader reader = result.getCharacterStream(1)) {
+                            if (reader != null) {
+                                java.io.OutputStreamWriter writer = new java.io.OutputStreamWriter(limited, StandardCharsets.UTF_8);
+                                char[] buffer = new char[8192]; int count;
+                                while ((count = reader.read(buffer)) >= 0) writer.write(buffer, 0, count);
+                                writer.flush();
+                            }
+                        }
+                    } else {
+                        try (InputStream input = result.getBinaryStream(1)) {
+                            if (input != null) {
+                                byte[] buffer = new byte[8192]; int count;
+                                while ((count = input.read(buffer)) >= 0) limited.write(buffer, 0, count);
+                            }
                         }
                     }
-                } else {
-                    try (InputStream input = result.getBinaryStream(1)) {
-                        if (input != null) {
-                            byte[] buffer = new byte[8192]; int count;
-                            while ((count = input.read(buffer)) >= 0) limited.write(buffer, 0, count);
-                        }
-                    }
+                    if (result.next()) throw new QueryExecutionException("目标行定位结果不唯一", null);
+                    return limited.written();
                 }
-                if (result.next()) throw new QueryExecutionException("目标行定位结果不唯一", null);
-                return limited.written();
+            } finally {
+                activeStatement.compareAndSet(statement, null);
             }
         }
     }
@@ -1474,9 +1478,19 @@ public final class QueryRunner implements AutoCloseable {
             LOG.info("取消当前SQL执行");
             return true;
         } catch (SQLException exception) {
-            LOG.warn("取消SQL执行失败", exception);
-            throw new QueryExecutionException("取消执行失败：" + exception.getMessage(), exception);
+            if (!executionActive.get() || activeStatement.get() != statement || isClosedQuietly(statement)) {
+                LOG.info("取消SQL时语句已关闭或执行已结束，忽略取消异常 message={}", sanitize(exception));
+                return executionActive.get();
+            }
+            LOG.warn("取消SQL执行失败 sqlState={} errorCode={} message={}",
+                    exception.getSQLState(), exception.getErrorCode(), sanitize(exception), exception);
+            throw new QueryExecutionException("取消执行失败：" + sanitize(exception), exception);
         }
+    }
+
+    private static boolean isClosedQuietly(Statement statement) {
+        try { return statement.isClosed(); }
+        catch (Throwable ignored) { return false; }
     }
 
     public boolean isRunning() { return executionActive.get() || activeStatement.get() != null; }
@@ -1508,47 +1522,51 @@ public final class QueryRunner implements AutoCloseable {
         try (Statement statement = session.jdbcConnection().createStatement()) {
             statement.setFetchSize(JDBC_FETCH_SIZE);
             activeStatement.set(statement);
-            if (cancelRequested.get()) return PageResult.cancelledResult();
-            if (!statement.execute(prepared.executionSql())) {
-                throw new QueryExecutionException("该结果不是可分页的查询结果", null);
-            }
-            try (ResultSet resultSet = statement.getResultSet()) {
-                int skipped = 0;
-                while (skipped < plan.skipOffset() && !cancelRequested.get() && resultSet.next()) skipped++;
+            try {
                 if (cancelRequested.get()) return PageResult.cancelledResult();
-                if (skipped < plan.skipOffset()) return new PageResult(Collections.<List<String>>emptyList(), false);
-
-                ResultSetMetaData metadata = resultSet.getMetaData();
-                int columnCount = metadata.getColumnCount();
-                int visibleColumnCount = Math.max(0, columnCount - prepared.hiddenColumnCount());
-                final int pageClobMaxCharacters = clobMaxCharacters;
-                List<List<String>> fetchedRows = new ArrayList<List<String>>(plan.readLimit());
-                List<List<String>> fetchedLocators = new ArrayList<List<String>>(plan.readLimit());
-                while (fetchedRows.size() < plan.readLimit() && !cancelRequested.get() && resultSet.next()) {
-                    List<String> row = new ArrayList<String>(visibleColumnCount);
-                    for (int index = 1; index <= visibleColumnCount; index++) {
-                        row.add(displayValue(resultSet.getObject(index), pageClobMaxCharacters));
-                    }
-                    fetchedRows.add(Collections.unmodifiableList(row));
-                    List<String> locator = prepared.hiddenColumnCount() == 0 ? Collections.<String>emptyList()
-                            : new ArrayList<String>(prepared.hiddenColumnCount());
-                    for (int index = visibleColumnCount + 1; index <= columnCount; index++) {
-                        locator.add(displayValue(resultSet.getObject(index), pageClobMaxCharacters));
-                    }
-                    fetchedLocators.add(immutableRow(locator));
+                if (!statement.execute(prepared.executionSql())) {
+                    throw new QueryExecutionException("该结果不是可分页的查询结果", null);
                 }
-                if (cancelRequested.get()) return PageResult.cancelledResult();
-                boolean hasMore = fetchedRows.size() > plan.requestedLimit();
-                List<List<String>> rows = hasMore
-                        ? new ArrayList<List<String>>(fetchedRows.subList(0, plan.requestedLimit()))
-                        : fetchedRows;
-                List<List<String>> locators = hasMore
-                        ? new ArrayList<List<String>>(fetchedLocators.subList(0, plan.requestedLimit()))
-                        : fetchedLocators;
-                PageResult result = new PageResult(rows, newRowIds(rows.size()), locators, hasMore, false);
-                LOG.info("分页查询完成 rows={} hasMore={} durationMs={}", rows.size(), hasMore,
-                        Duration.between(started, Instant.now()).toMillis());
-                return result;
+                try (ResultSet resultSet = statement.getResultSet()) {
+                    int skipped = 0;
+                    while (skipped < plan.skipOffset() && !cancelRequested.get() && resultSet.next()) skipped++;
+                    if (cancelRequested.get()) return PageResult.cancelledResult();
+                    if (skipped < plan.skipOffset()) return new PageResult(Collections.<List<String>>emptyList(), false);
+
+                    ResultSetMetaData metadata = resultSet.getMetaData();
+                    int columnCount = metadata.getColumnCount();
+                    int visibleColumnCount = Math.max(0, columnCount - prepared.hiddenColumnCount());
+                    final int pageClobMaxCharacters = clobMaxCharacters;
+                    List<List<String>> fetchedRows = new ArrayList<List<String>>(plan.readLimit());
+                    List<List<String>> fetchedLocators = new ArrayList<List<String>>(plan.readLimit());
+                    while (fetchedRows.size() < plan.readLimit() && !cancelRequested.get() && resultSet.next()) {
+                        List<String> row = new ArrayList<String>(visibleColumnCount);
+                        for (int index = 1; index <= visibleColumnCount; index++) {
+                            row.add(displayValue(resultSet.getObject(index), pageClobMaxCharacters));
+                        }
+                        fetchedRows.add(Collections.unmodifiableList(row));
+                        List<String> locator = prepared.hiddenColumnCount() == 0 ? Collections.<String>emptyList()
+                                : new ArrayList<String>(prepared.hiddenColumnCount());
+                        for (int index = visibleColumnCount + 1; index <= columnCount; index++) {
+                            locator.add(displayValue(resultSet.getObject(index), pageClobMaxCharacters));
+                        }
+                        fetchedLocators.add(immutableRow(locator));
+                    }
+                    if (cancelRequested.get()) return PageResult.cancelledResult();
+                    boolean hasMore = fetchedRows.size() > plan.requestedLimit();
+                    List<List<String>> rows = hasMore
+                            ? new ArrayList<List<String>>(fetchedRows.subList(0, plan.requestedLimit()))
+                            : fetchedRows;
+                    List<List<String>> locators = hasMore
+                            ? new ArrayList<List<String>>(fetchedLocators.subList(0, plan.requestedLimit()))
+                            : fetchedLocators;
+                    PageResult result = new PageResult(rows, newRowIds(rows.size()), locators, hasMore, false);
+                    LOG.info("分页查询完成 rows={} hasMore={} durationMs={}", rows.size(), hasMore,
+                            Duration.between(started, Instant.now()).toMillis());
+                    return result;
+                }
+            } finally {
+                activeStatement.compareAndSet(statement, null);
             }
         } catch (SQLException exception) {
             if (cancelRequested.get()) {
@@ -1572,51 +1590,56 @@ public final class QueryRunner implements AutoCloseable {
         try (Statement statement = session.jdbcConnection().createStatement()) {
             statement.setFetchSize(JDBC_FETCH_SIZE);
             activeStatement.set(statement);
-            if (!statement.execute(prepared.executionSql())) {
-                throw new QueryExecutionException("该结果不是可读取的查询结果", null);
-            }
-            try (ResultSet resultSet = statement.getResultSet()) {
-                int skipped = 0;
-                while (skipped < offset && !cancelRequested.get() && resultSet.next()) skipped++;
+            try {
                 if (cancelRequested.get()) return new StreamResult(0, true);
-                if (skipped < offset) return new StreamResult(0, false);
-                ResultSetMetaData metadata = resultSet.getMetaData();
-                int columnCount = metadata.getColumnCount();
-                int visibleColumnCount = Math.max(0, columnCount - prepared.hiddenColumnCount());
-                List<List<String>> rows = new ArrayList<List<String>>(batchRows);
-                List<String> rowIds = new ArrayList<String>(batchRows);
-                List<List<String>> locators = new ArrayList<List<String>>(batchRows);
-                int rowCount = 0;
-                while (!cancelRequested.get() && resultSet.next()) {
-                    List<String> row = new ArrayList<String>(visibleColumnCount);
-                    for (int index = 1; index <= visibleColumnCount; index++) {
-                        row.add(displayValue(resultSet.getObject(index), clobMaxCharacters));
+                if (!statement.execute(prepared.executionSql())) {
+                    throw new QueryExecutionException("该结果不是可读取的查询结果", null);
+                }
+                try (ResultSet resultSet = statement.getResultSet()) {
+                    int skipped = 0;
+                    while (skipped < offset && !cancelRequested.get() && resultSet.next()) skipped++;
+                    if (cancelRequested.get()) return new StreamResult(0, true);
+                    if (skipped < offset) return new StreamResult(0, false);
+                    ResultSetMetaData metadata = resultSet.getMetaData();
+                    int columnCount = metadata.getColumnCount();
+                    int visibleColumnCount = Math.max(0, columnCount - prepared.hiddenColumnCount());
+                    List<List<String>> rows = new ArrayList<List<String>>(batchRows);
+                    List<String> rowIds = new ArrayList<String>(batchRows);
+                    List<List<String>> locators = new ArrayList<List<String>>(batchRows);
+                    int rowCount = 0;
+                    while (!cancelRequested.get() && resultSet.next()) {
+                        List<String> row = new ArrayList<String>(visibleColumnCount);
+                        for (int index = 1; index <= visibleColumnCount; index++) {
+                            row.add(displayValue(resultSet.getObject(index), clobMaxCharacters));
+                        }
+                        List<String> locator = prepared.hiddenColumnCount() == 0 ? Collections.<String>emptyList()
+                                : new ArrayList<String>(prepared.hiddenColumnCount());
+                        for (int index = visibleColumnCount + 1; index <= columnCount; index++) {
+                            locator.add(displayValue(resultSet.getObject(index), clobMaxCharacters));
+                        }
+                        rows.add(Collections.unmodifiableList(row));
+                        rowIds.add(nextRowId());
+                        locators.add(immutableRow(locator));
+                        rowCount++;
+                        if (rows.size() == batchRows) {
+                            listener.rows(Collections.unmodifiableList(new ArrayList<List<String>>(rows)),
+                                    Collections.unmodifiableList(new ArrayList<String>(rowIds)),
+                                    immutableRows(locators));
+                            rows.clear(); rowIds.clear(); locators.clear();
+                        }
                     }
-                    List<String> locator = prepared.hiddenColumnCount() == 0 ? Collections.<String>emptyList()
-                            : new ArrayList<String>(prepared.hiddenColumnCount());
-                    for (int index = visibleColumnCount + 1; index <= columnCount; index++) {
-                        locator.add(displayValue(resultSet.getObject(index), clobMaxCharacters));
-                    }
-                    rows.add(Collections.unmodifiableList(row));
-                    rowIds.add(nextRowId());
-                    locators.add(immutableRow(locator));
-                    rowCount++;
-                    if (rows.size() == batchRows) {
+                    if (!rows.isEmpty()) {
                         listener.rows(Collections.unmodifiableList(new ArrayList<List<String>>(rows)),
                                 Collections.unmodifiableList(new ArrayList<String>(rowIds)),
                                 immutableRows(locators));
-                        rows.clear(); rowIds.clear(); locators.clear();
                     }
+                    boolean cancelled = cancelRequested.get();
+                    LOG.info("全量结果流式读取完成 rows={} cancelled={} durationMs={}", rowCount, cancelled,
+                            Duration.between(started, Instant.now()).toMillis());
+                    return new StreamResult(rowCount, cancelled);
                 }
-                if (!rows.isEmpty()) {
-                    listener.rows(Collections.unmodifiableList(new ArrayList<List<String>>(rows)),
-                            Collections.unmodifiableList(new ArrayList<String>(rowIds)),
-                            immutableRows(locators));
-                }
-                boolean cancelled = cancelRequested.get();
-                LOG.info("全量结果流式读取完成 rows={} cancelled={} durationMs={}", rowCount, cancelled,
-                        Duration.between(started, Instant.now()).toMillis());
-                return new StreamResult(rowCount, cancelled);
+            } finally {
+                activeStatement.compareAndSet(statement, null);
             }
         } catch (SQLException exception) {
             if (cancelRequested.get()) return new StreamResult(0, true);
@@ -1670,46 +1693,50 @@ public final class QueryRunner implements AutoCloseable {
             statement.setFetchSize(JDBC_FETCH_SIZE);
             statement.setMaxRows(statementMaxRows + 1);
             activeStatement.set(statement);
-            if (cancelRequested.get()) return Collections.emptyList();
-            boolean hasResult = statement.execute(prepared.executionSql());
-            TransactionEffect effect = updateTransactionState(sqlStatement, hasResult);
-            if (effect == TransactionEffect.IMPLICIT_COMMIT) {
-                columnResolver.invalidate();
-            }
-
-            List<StatementResult> outputs = new ArrayList<StatementResult>();
-            while (true) {
-                int resultIndex = firstResultIndex + outputs.size();
-                StatementResult output;
-                if (hasResult) {
-                    try (ResultSet resultSet = statement.getResultSet()) {
-                        output = readResultSet(sqlStatement, prepared, resultSet, started, resultIndex, listener,
-                                statementMaxRows, statementBatchRows, statementClobMaxCharacters);
-                    }
-                } else {
-                    int updateCount = statement.getUpdateCount();
-                    if (updateCount == -1) break;
-                    output = new StatementResult(sqlStatement.text(), sqlStatement.type(),
-                            Collections.<String>emptyList(), Collections.<List<String>>emptyList(),
-                            updateCount, false, Duration.between(started, Instant.now()), null);
-                    listener.resultMetadata(resultIndex, sqlStatement, output.columnDetails());
+            try {
+                if (cancelRequested.get()) return Collections.emptyList();
+                boolean hasResult = statement.execute(prepared.executionSql());
+                TransactionEffect effect = updateTransactionState(sqlStatement, hasResult);
+                if (effect == TransactionEffect.IMPLICIT_COMMIT) {
+                    columnResolver.invalidate();
                 }
-                outputs.add(output);
-                listener.resultCompleted(resultIndex, output);
-                if (cancelRequested.get()) break;
-                hasResult = statement.getMoreResults(Statement.CLOSE_CURRENT_RESULT);
+
+                List<StatementResult> outputs = new ArrayList<StatementResult>();
+                while (true) {
+                    int resultIndex = firstResultIndex + outputs.size();
+                    StatementResult output;
+                    if (hasResult) {
+                        try (ResultSet resultSet = statement.getResultSet()) {
+                            output = readResultSet(sqlStatement, prepared, resultSet, started, resultIndex, listener,
+                                    statementMaxRows, statementBatchRows, statementClobMaxCharacters);
+                        }
+                    } else {
+                        int updateCount = statement.getUpdateCount();
+                        if (updateCount == -1) break;
+                        output = new StatementResult(sqlStatement.text(), sqlStatement.type(),
+                                Collections.<String>emptyList(), Collections.<List<String>>emptyList(),
+                                updateCount, false, Duration.between(started, Instant.now()), null);
+                        listener.resultMetadata(resultIndex, sqlStatement, output.columnDetails());
+                    }
+                    outputs.add(output);
+                    listener.resultCompleted(resultIndex, output);
+                    if (cancelRequested.get()) break;
+                    hasResult = statement.getMoreResults(Statement.CLOSE_CURRENT_RESULT);
+                }
+                if (outputs.isEmpty()) {
+                    StatementResult output = new StatementResult(sqlStatement.text(), sqlStatement.type(),
+                            Collections.<String>emptyList(), Collections.<List<String>>emptyList(),
+                            0, false, Duration.between(started, Instant.now()), null);
+                    listener.resultMetadata(firstResultIndex, sqlStatement, output.columnDetails());
+                    listener.resultCompleted(firstResultIndex, output);
+                    outputs.add(output);
+                }
+                LOG.info("SQL语句完成 index={} results={} durationMs={} transactionEffect={}", firstResultIndex,
+                        outputs.size(), Duration.between(started, Instant.now()).toMillis(), effect);
+                return outputs;
+            } finally {
+                activeStatement.compareAndSet(statement, null);
             }
-            if (outputs.isEmpty()) {
-                StatementResult output = new StatementResult(sqlStatement.text(), sqlStatement.type(),
-                        Collections.<String>emptyList(), Collections.<List<String>>emptyList(),
-                        0, false, Duration.between(started, Instant.now()), null);
-                listener.resultMetadata(firstResultIndex, sqlStatement, output.columnDetails());
-                listener.resultCompleted(firstResultIndex, output);
-                outputs.add(output);
-            }
-            LOG.info("SQL语句完成 index={} results={} durationMs={} transactionEffect={}", firstResultIndex,
-                    outputs.size(), Duration.between(started, Instant.now()).toMillis(), effect);
-            return outputs;
         } catch (SQLException exception) {
             LOG.warn("SQL语句失败 index={} sqlState={} errorCode={} durationMs={} message={}", firstResultIndex,
                     exception.getSQLState(), exception.getErrorCode(),

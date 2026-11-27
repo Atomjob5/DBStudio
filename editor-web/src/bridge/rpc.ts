@@ -476,7 +476,8 @@ export class RpcClient {
       case "query.cancel": {
         const executionId = String(body.executionId ?? "");
         if (!executionId) throw new Error("尚未取得当前执行编号");
-        return { path: `${ws}/executions/${encodeURIComponent(executionId)}`, method: "DELETE" };
+        const suffix = body.force ? "?force=true" : "";
+        return { path: `${ws}/executions/${encodeURIComponent(executionId)}${suffix}`, method: "DELETE" };
       }
       case "jvm.metrics": return { path: "/api/v1/jvm/metrics", method: "GET" };
       case "jvm.gc": return { path: "/api/v1/jvm/gc", method: "POST", body: {} };

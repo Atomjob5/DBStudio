@@ -29,6 +29,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -866,6 +868,129 @@ class QueryRunnerTest {
                                             new QueryRunner.ValueChange(2, QueryRunner.MutationValue.text("two")))))).join());
             assertTrue(insertConflict.getCause() instanceof QueryRunner.QueryExecutionException);
             assertTrue(insertConflict.getCause().getMessage().contains("存在多个不同的修改值"));
+        }
+    }
+
+    @Test
+    void ignoresCancelFailureAfterStatementIsClosed() throws Exception {
+        final AtomicBoolean statementClosed = new AtomicBoolean();
+        final CountDownLatch executing = new CountDownLatch(1);
+        final CountDownLatch allowFinish = new CountDownLatch(1);
+        final Statement statementProxy = (Statement) Proxy.newProxyInstance(
+                QueryRunnerTest.class.getClassLoader(),
+                new Class<?>[] { Statement.class },
+                (proxy, method, arguments) -> {
+                    String name = method.getName();
+                    if ("execute".equals(name)) {
+                        executing.countDown();
+                        assertTrue(allowFinish.await(2, TimeUnit.SECONDS));
+                        return false;
+                    }
+                    if ("getUpdateCount".equals(name)) return -1;
+                    if ("isClosed".equals(name)) return statementClosed.get();
+                    if ("cancel".equals(name)) {
+                        statementClosed.set(true);
+                        throw new SQLException("Closed Statement");
+                    }
+                    if ("close".equals(name)) {
+                        statementClosed.set(true);
+                        return null;
+                    }
+                    if (method.getReturnType() == boolean.class) return false;
+                    if (method.getReturnType() == int.class) return 0;
+                    return null;
+                });
+        final Connection connection = (Connection) Proxy.newProxyInstance(
+                QueryRunnerTest.class.getClassLoader(),
+                new Class<?>[] { Connection.class },
+                (proxy, method, arguments) -> {
+                    String name = method.getName();
+                    if ("createStatement".equals(name)) return statementProxy;
+                    if ("getAutoCommit".equals(name)) return true;
+                    if (method.getReturnType() == boolean.class) return false;
+                    if (method.getReturnType() == int.class) return 0;
+                    return null;
+                });
+
+        try (QueryRunner runner = new QueryRunner(session(connection), 10, 10)) {
+            java.util.concurrent.CompletableFuture<QueryExecution> running = runner.execute(
+                    Collections.singletonList(sql("SELECT 1", StatementType.QUERY)), true);
+            assertTrue(executing.await(2, TimeUnit.SECONDS));
+            assertTrue(runner.cancel());
+            allowFinish.countDown();
+            QueryExecution execution = running.get(2, TimeUnit.SECONDS);
+            assertTrue(execution.cancelled());
+        } finally {
+            allowFinish.countDown();
+        }
+    }
+
+    @Test
+    void throwsQueryExecutionExceptionWhenCancelFailsOnOpenActiveStatement() throws Exception {
+        final AtomicBoolean statementClosed = new AtomicBoolean();
+        final CountDownLatch executing = new CountDownLatch(1);
+        final CountDownLatch allowFinish = new CountDownLatch(1);
+        final Statement statementProxy = (Statement) Proxy.newProxyInstance(
+                QueryRunnerTest.class.getClassLoader(),
+                new Class<?>[] { Statement.class },
+                (proxy, method, arguments) -> {
+                    String name = method.getName();
+                    if ("execute".equals(name)) {
+                        executing.countDown();
+                        assertTrue(allowFinish.await(2, TimeUnit.SECONDS));
+                        return false;
+                    }
+                    if ("getUpdateCount".equals(name)) return -1;
+                    if ("isClosed".equals(name)) return statementClosed.get();
+                    if ("cancel".equals(name)) {
+                        throw new SQLException("Unknown thread id: 99", "HY000", 1094);
+                    }
+                    if ("close".equals(name)) {
+                        statementClosed.set(true);
+                        return null;
+                    }
+                    if (method.getReturnType() == boolean.class) return false;
+                    if (method.getReturnType() == int.class) return 0;
+                    return null;
+                });
+        final Connection connection = (Connection) Proxy.newProxyInstance(
+                QueryRunnerTest.class.getClassLoader(),
+                new Class<?>[] { Connection.class },
+                (proxy, method, arguments) -> {
+                    String name = method.getName();
+                    if ("createStatement".equals(name)) return statementProxy;
+                    if ("getAutoCommit".equals(name)) return true;
+                    if (method.getReturnType() == boolean.class) return false;
+                    if (method.getReturnType() == int.class) return 0;
+                    return null;
+                });
+
+        try (QueryRunner runner = new QueryRunner(session(connection), 10, 10)) {
+            java.util.concurrent.CompletableFuture<QueryExecution> running = runner.execute(
+                    Collections.singletonList(sql("SELECT 1", StatementType.QUERY)), true);
+            assertTrue(executing.await(2, TimeUnit.SECONDS));
+            QueryRunner.QueryExecutionException failure = assertThrows(
+                    QueryRunner.QueryExecutionException.class, runner::cancel);
+            assertTrue(failure.getMessage().contains("Unknown thread id: 99"));
+            assertTrue(failure.getCause() instanceof SQLException);
+            allowFinish.countDown();
+            running.get(2, TimeUnit.SECONDS);
+        } finally {
+            allowFinish.countDown();
+        }
+    }
+
+    @Test
+    void cancelsStreamRowsBeforeStatementExecution() throws Exception {
+        final Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:");
+        connection.setAutoCommit(false);
+        try (final QueryRunner runner = new QueryRunner(session(connection), 10, 10)) {
+            QueryRunner.StreamResult cancelled = runner.streamRows("SELECT 1", 0, 10,
+                    (rows, rowIds, rowLocators) -> { }, () -> assertTrue(runner.cancel())).join();
+
+            assertTrue(cancelled.cancelled());
+            assertEquals(0, cancelled.rowsRead());
+            assertFalse(runner.isRunning());
         }
     }
 

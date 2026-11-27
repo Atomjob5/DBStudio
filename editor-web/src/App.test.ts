@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus, { ElMessageBox } from "element-plus";
 import App from "./App.vue";
-import { notify, resetNotifications } from "./notifications";
+import { notificationRecords, notify, resetNotifications } from "./notifications";
 import { useConnectionStore } from "./stores/connection";
 import { useAppStore } from "./stores/app";
 import { useEditorStore } from "./stores/editor";
@@ -2549,6 +2549,199 @@ describe("App result loading status toolbar", () => {
     expect(wrapper.find(".result-loading").exists()).toBe(false);
     expect(wrapper.find('button[aria-label="取消执行"]').exists()).toBe(false);
     expect(wrapper.find(".execute-control.el-dropdown").exists()).toBe(true);
+  });
+
+  it("auto-aborts on soft-cancel failure without uncommitted transaction and resets editor cleanly", async () => {
+    const editors = useEditorStore();
+    const profile: SavedProfile = {
+      id: "profile-auto-abort", providerId: "mysql", name: "MySQL 代理库", settings: {},
+      rememberPassword: false, environmentId: "environment-dev", revision: "1"
+    };
+    editors.patch("bootstrap-editor", {
+      connection: profile, connectionState: "active", busy: true,
+      activeExecutionId: "execution-auto-abort", executionPhase: "running"
+    });
+    await nextTick();
+    rpcRequest.mockImplementation(async (type: string) => {
+      if (type === "query.cancel") {
+        return {
+          cancelled: true,
+          aborted: true,
+          requiresForceAbort: false,
+          message: "数据库取消指令失败（Unknown thread id: 42），已自动断开连接中止执行"
+        };
+      }
+      return {};
+    });
+
+    await wrapper.get('button[aria-label="取消执行"]').trigger("click");
+    await flushPromises();
+    expect(rpcRequest).toHaveBeenCalledWith("query.cancel", {
+      editorId: "bootstrap-editor", executionId: "execution-auto-abort"
+    });
+
+    rpcMock.listeners.get("query.executionComplete")?.forEach((listener) => listener({
+      editorId: "bootstrap-editor", executionId: "execution-auto-abort", cancelled: true,
+      failed: false, durationMs: 0, transactionDirty: false,
+      terminationReason: "connection-aborted",
+      terminationMessage: "数据库取消指令失败（Unknown thread id: 42），已自动断开连接中止执行"
+    }));
+    rpcMock.listeners.get("jdbc.connectionAborted")?.forEach((listener) => listener({
+      editorId: "bootstrap-editor", executionId: "execution-auto-abort",
+      transactionLost: false, resultChangesLost: false,
+      source: "cancel-fallback",
+      message: "数据库取消指令失败（Unknown thread id: 42），已自动断开连接中止执行"
+    }));
+    await flushPromises();
+
+    expect(editors.active).toMatchObject({ busy: false, executionPhase: "idle", transactionState: "none" });
+    expect(wrapper.find('button[aria-label="取消执行"]').exists()).toBe(false);
+    expect(notificationRecords.value.some((record) => record.tone === "error")).toBe(false);
+    const notice = notificationRecords.value.find((record) => record.title === "已通过断开连接取消执行");
+    expect(notice).toBeDefined();
+    expect(notice?.action).toBeUndefined();
+  });
+
+  it("degrades cancel button to force disconnect without toast action when uncommitted transaction exists", async () => {
+    const editors = useEditorStore();
+    const profile: SavedProfile = {
+      id: "profile-force-abort", providerId: "mysql", name: "MySQL 代理库", settings: {},
+      rememberPassword: false, environmentId: "environment-dev", revision: "1"
+    };
+    editors.patch("bootstrap-editor", {
+      connection: profile, connectionState: "active", busy: true,
+      activeExecutionId: "execution-dirty", executionPhase: "running",
+      transactionDirty: true, transactionState: "active"
+    });
+    await nextTick();
+    rpcRequest.mockImplementation(async (type: string, payload: Record<string, unknown>) => {
+      if (type === "query.cancel" && payload.force) return { aborted: true, alreadyCompleted: false };
+      if (type === "query.cancel") {
+        return {
+          cancelled: false,
+          aborted: false,
+          requiresForceAbort: true,
+          transactionDirty: true,
+          message: "数据库取消执行失败（Unknown thread id: 42）。当前会话存在未提交事务，未自动断开连接；如需强制中止，请点击工具栏“强制断开”并确认。"
+        };
+      }
+      return {};
+    });
+
+    await wrapper.get('button[aria-label="取消执行"]').trigger("click");
+    await flushPromises();
+
+    expect(editors.active?.executionPhase).toBe("force-abort-required");
+    const warning = notificationRecords.value.find((record) => record.tone === "warning");
+    expect(warning?.message).toContain("强制断开");
+    expect(warning?.action).toBeUndefined();
+
+    const forceButton = wrapper.get('button[aria-label="强制断开"]');
+    expect(forceButton.text()).toContain("强制断开");
+    expect(forceButton.classes()).toContain("el-button--danger");
+    expect(forceButton.classes()).toContain("is-force-abort");
+    expect(forceButton.attributes("disabled")).toBeUndefined();
+
+    const confirmSpy = vi.spyOn(ElMessageBox, "confirm")
+      .mockRejectedValueOnce("cancel")
+      .mockResolvedValueOnce("confirm" as never);
+
+    await forceButton.trigger("click");
+    await flushPromises();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(editors.active?.executionPhase).toBe("force-abort-required");
+    expect(rpcRequest).not.toHaveBeenCalledWith("query.cancel", expect.objectContaining({ force: true }));
+
+    await wrapper.get('button[aria-label="强制断开"]').trigger("click");
+    await flushPromises();
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    expect(rpcRequest).toHaveBeenCalledWith("query.cancel", {
+      editorId: "bootstrap-editor", executionId: "execution-dirty", force: true
+    });
+    expect(editors.active?.executionPhase).toBe("aborting");
+
+    rpcMock.listeners.get("jdbc.connectionAborted")?.forEach((listener) => listener({
+      editorId: "bootstrap-editor", executionId: "execution-dirty",
+      transactionLost: true, resultChangesLost: false,
+      source: "editor-force-abort",
+      message: "已强制断开当前数据库连接以中止执行"
+    }));
+    await flushPromises();
+
+    expect(editors.active).toMatchObject({
+      busy: false, executionPhase: "idle", transactionDirty: false, transactionState: "lost"
+    });
+    expect(wrapper.find('button[aria-label="强制断开"]').exists()).toBe(false);
+    expect(wrapper.find(".execute-control.el-dropdown").exists()).toBe(true);
+  });
+
+  it("restores result loading state on cancel failure and supports force-abort degradation during pagination", async () => {
+    let finishRequest: ((value: unknown) => void) | undefined;
+    let cancelAttempt = 0;
+    rpcRequest.mockImplementation(async (type: string, payload: Record<string, unknown>) => {
+      if (type === "query.cancel" && payload.force) return { aborted: true, alreadyCompleted: false };
+      if (type === "query.cancel") {
+        cancelAttempt++;
+        if (cancelAttempt === 1) throw new Error("网络抖动，取消失败");
+        return {
+          cancelled: false,
+          aborted: false,
+          requiresForceAbort: true,
+          transactionDirty: true,
+          message: "数据库取消执行失败，存在未提交事务"
+        };
+      }
+      if (type !== "query.fetchRows") return {};
+      return await new Promise((resolve) => { finishRequest = resolve; });
+    });
+    const editors = useEditorStore();
+    const queries = useQueryStore();
+    editors.add({ id: "editor-1", title: "查询 1", content: "", dirty: false, transactionDirty: true,
+      transactionState: "active", busy: false, executionPhase: "idle", transactionOperation: "idle",
+      connectionState: "active" });
+    queries.start("editor-1", "execution-1");
+    queries.addResult("editor-1", { resultIndex: 0, sql: "select 1 for update", type: "QUERY", columns: ["id"], rows: [["1"]],
+      updateCount: -1, truncated: true, durationMs: 3, complete: true });
+    queries.complete("editor-1", { durationMs: 3 });
+    await nextTick();
+
+    await wrapper.get('button[aria-label="下一页数据"]').trigger("click");
+    await flushPromises();
+    const pageCall = rpcRequest.mock.calls.find(([type]) => type === "query.fetchRows");
+    const executionId = String(pageCall?.[1]?.executionId);
+    rpcMock.listeners.get("query.pageStarted")?.forEach((listener) => listener({
+      editorId: "editor-1", executionId, resultIndex: 0
+    }));
+    await nextTick();
+
+    await wrapper.get('button[aria-label="取消执行"]').trigger("click");
+    await flushPromises();
+    const restoredCancel = wrapper.get('button[aria-label="取消执行"]');
+    expect(restoredCancel.classes()).not.toContain("is-loading");
+    expect(restoredCancel.attributes("disabled")).toBeUndefined();
+    expect(notificationRecords.value.some((record) => record.tone === "error"
+      && record.message.includes("网络抖动，取消失败"))).toBe(true);
+
+    await restoredCancel.trigger("click");
+    await flushPromises();
+    const forceButton = wrapper.get('button[aria-label="强制断开"]');
+    expect(forceButton.classes()).toContain("is-force-abort");
+    expect(notificationRecords.value.find((record) => record.tone === "warning")?.action).toBeUndefined();
+
+    vi.spyOn(ElMessageBox, "confirm").mockResolvedValueOnce("confirm" as never);
+    await forceButton.trigger("click");
+    await flushPromises();
+    expect(rpcRequest).toHaveBeenCalledWith("query.cancel", {
+      editorId: "editor-1", executionId, force: true
+    });
+
+    rpcMock.listeners.get("jdbc.connectionAborted")?.forEach((listener) => listener({
+      editorId: "editor-1", executionId, transactionLost: true, resultChangesLost: false,
+      source: "editor-force-abort", message: "已强制断开当前数据库连接以中止执行"
+    }));
+    finishRequest?.({ executionId, resultIndex: 0, offset: 1, rows: [], hasMore: true, nextOffset: 1, cancelled: true });
+    await flushPromises();
+    expect(wrapper.find('button[aria-label="强制断开"]').exists()).toBe(false);
   });
 
   it("drives SQL Timeline from the request through metadata and ignores an old execution", async () => {

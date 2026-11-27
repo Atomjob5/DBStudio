@@ -121,6 +121,11 @@ describe("RpcClient websocket recovery", () => {
     })).resolves.toEqual({ cancelled: true });
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/executions/execution-42"),
       expect.objectContaining({ method: "DELETE" }));
+    await expect(client.request("query.cancel", {
+      editorId: "editor-1", executionId: "execution-42", force: true
+    })).resolves.toEqual({ cancelled: true });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/executions/execution-42?force=true"),
+      expect.objectContaining({ method: "DELETE" }));
     await expect(client.request("query.cancel", { editorId: "editor-1" }))
       .rejects.toThrow("尚未取得当前执行编号");
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/executions/none"))).toBe(false);

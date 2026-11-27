@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.dbstudio.desktop.DatabaseContext;
+import com.dbstudio.desktop.persistence.ConnectionProfileRepository.SavedProfile;
+import com.dbstudio.desktop.query.QueryResultListener;
+import com.dbstudio.desktop.web.EditorSessionRegistry.EditorSession;
 import com.dbstudio.spi.ColumnInfo;
 import com.dbstudio.spi.ConnectionAdapter;
 import com.dbstudio.spi.ConnectionField;
@@ -29,18 +32,24 @@ import java.io.ByteArrayInputStream;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
 
 class WorkspaceSessionLifecycleTest {
     @TempDir Path directory;
@@ -271,6 +280,232 @@ class WorkspaceSessionLifecycleTest {
             releaseAbort.countDown();
             pool.close();
         }
+    }
+
+    @Test
+    void autoAbortsConnectionWhenSoftCancelFailsWithoutUncommittedTransaction() throws Exception {
+        AtomicInteger aborted = new AtomicInteger();
+        CountDownLatch executing = new CountDownLatch(1);
+        CountDownLatch abortCompleted = new CountDownLatch(1);
+        DatabaseProvider provider = cancellableExecutionProvider(aborted, executing, abortCompleted);
+        ConnectionProfile profile = new ConnectionProfile(
+                UUID.randomUUID(), "fake", "取消降级测试", Collections.<String, String>emptyMap(), "test-secret");
+        SavedProfile saved = new SavedProfile(profile, true, "dev", "1");
+        EditorConnectionLimiter limiter = new EditorConnectionLimiter();
+        limiter.setMaximum(4);
+        ObjectMapper mapper = new ObjectMapper();
+        Workspace workspace = new Workspace("cancel-fallback-ws", 100, 20, false,
+                mapper, directory.resolve("cancel-fallback-tmp"), limiter);
+        List<String> emitted = new CopyOnWriteArrayList<String>();
+        try {
+            attachSocketRecorder(workspace, emitted);
+            DatabaseContext context = new DatabaseContext(provider, profile, new char[0]);
+            workspace.registerContext(Workspace.bindingKey(saved), context);
+            EditorSession editor = workspace.editors().create();
+            workspace.bind(editor, saved, context);
+
+            CountDownLatch started = new CountDownLatch(1);
+            UUID executionId = workspace.execute(editor,
+                    Collections.singletonList(new SqlStatement("SELECT 1", 0, 8, StatementType.QUERY)),
+                    true, false, ignored -> started.countDown(), QueryResultListener.NONE,
+                    (id, exec, failure) -> { });
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            assertTrue(executing.await(2, TimeUnit.SECONDS));
+
+            Map<String, Object> result = workspace.cancelExecution(executionId.toString());
+            assertEquals(Boolean.TRUE, result.get("cancelled"));
+            assertEquals(Boolean.TRUE, result.get("aborted"));
+            assertEquals(Boolean.FALSE, result.get("requiresForceAbort"));
+            assertTrue(String.valueOf(result.get("message")).contains("Unknown thread id: 42"));
+            assertTrue(abortCompleted.await(2, TimeUnit.SECONDS));
+            assertEquals(1, aborted.get());
+            assertTrue(editor.activeExecutionId() == null);
+            assertFalse(editor.active());
+            assertTrue(awaitEventPayload(emitted, "\"type\":\"jdbc.connectionAborted\"", "\"source\":\"cancel-fallback\""));
+        } finally {
+            workspace.close();
+        }
+    }
+
+    @Test
+    void degradesToForceAbortWhenSoftCancelFailsWithUncommittedTransaction() throws Exception {
+        AtomicInteger aborted = new AtomicInteger();
+        CountDownLatch executing = new CountDownLatch(1);
+        CountDownLatch abortCompleted = new CountDownLatch(1);
+        DatabaseProvider provider = cancellableExecutionProvider(aborted, executing, abortCompleted);
+        ConnectionProfile profile = new ConnectionProfile(
+                UUID.randomUUID(), "fake", "事务强断测试", Collections.<String, String>emptyMap(), "test-secret");
+        SavedProfile saved = new SavedProfile(profile, true, "dev", "1");
+        EditorConnectionLimiter limiter = new EditorConnectionLimiter();
+        limiter.setMaximum(4);
+        ObjectMapper mapper = new ObjectMapper();
+        Workspace workspace = new Workspace("force-abort-ws", 100, 20, false,
+                mapper, directory.resolve("force-abort-tmp"), limiter);
+        List<String> emitted = new CopyOnWriteArrayList<String>();
+        try {
+            attachSocketRecorder(workspace, emitted);
+            DatabaseContext context = new DatabaseContext(provider, profile, new char[0]);
+            workspace.registerContext(Workspace.bindingKey(saved), context);
+            EditorSession editor = workspace.editors().create();
+            workspace.bind(editor, saved, context);
+
+            CountDownLatch dmlFinished = new CountDownLatch(1);
+            workspace.execute(editor,
+                    Collections.singletonList(new SqlStatement("UPDATE demo SET x = 1", 0, 19, StatementType.UPDATE)),
+                    true, false, ignored -> { }, QueryResultListener.NONE,
+                    (id, exec, failure) -> dmlFinished.countDown());
+            assertTrue(dmlFinished.await(2, TimeUnit.SECONDS));
+            assertTrue(editor.transactionDirty());
+
+            CountDownLatch longStarted = new CountDownLatch(1);
+            UUID longExecutionId = workspace.execute(editor,
+                    Collections.singletonList(new SqlStatement("SELECT 1", 0, 8, StatementType.QUERY)),
+                    true, false, ignored -> longStarted.countDown(), QueryResultListener.NONE,
+                    (id, exec, failure) -> { });
+            assertTrue(longStarted.await(2, TimeUnit.SECONDS));
+            assertTrue(executing.await(2, TimeUnit.SECONDS));
+
+            Map<String, Object> degraded = workspace.cancelExecution(longExecutionId.toString());
+            assertEquals(Boolean.FALSE, degraded.get("cancelled"));
+            assertEquals(Boolean.FALSE, degraded.get("aborted"));
+            assertEquals(Boolean.TRUE, degraded.get("requiresForceAbort"));
+            assertEquals(Boolean.TRUE, degraded.get("transactionDirty"));
+            assertEquals(0, aborted.get(), "有未提交事务时软取消失败不得自动断开连接");
+            assertEquals(longExecutionId, editor.activeExecutionId());
+
+            Map<String, Object> forced = workspace.forceAbortExecution(longExecutionId.toString());
+            assertEquals(Boolean.TRUE, forced.get("aborted"));
+            assertEquals(Boolean.FALSE, forced.get("alreadyCompleted"));
+            assertEquals(Boolean.TRUE, forced.get("transactionLost"));
+            assertTrue(abortCompleted.await(2, TimeUnit.SECONDS));
+            assertEquals(1, aborted.get());
+            assertTrue(editor.activeExecutionId() == null);
+            assertTrue(awaitEventPayload(emitted, "\"type\":\"jdbc.connectionAborted\"", "\"source\":\"editor-force-abort\""));
+
+            Map<String, Object> repeated = workspace.forceAbortExecution(longExecutionId.toString());
+            assertEquals(Boolean.FALSE, repeated.get("aborted"));
+            assertEquals(Boolean.TRUE, repeated.get("alreadyCompleted"));
+        } finally {
+            workspace.close();
+        }
+    }
+
+    private static void attachSocketRecorder(Workspace workspace, List<String> emitted) throws Exception {
+        WebSocketSession socket = Mockito.mock(WebSocketSession.class);
+        Mockito.when(socket.isOpen()).thenReturn(true);
+        Mockito.doAnswer(call -> {
+            emitted.add(((TextMessage) call.getArgument(0)).getPayload());
+            return null;
+        }).when(socket).sendMessage(Mockito.any(TextMessage.class));
+        workspace.events().attach(socket, "test-client");
+    }
+
+    private static boolean awaitEventPayload(List<String> emitted, String first, String second)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            for (String payload : emitted) {
+                if (payload.contains(first) && payload.contains(second)) return true;
+            }
+            Thread.sleep(10L);
+        }
+        return false;
+    }
+
+    private static DatabaseProvider cancellableExecutionProvider(final AtomicInteger aborted,
+                                                                   final CountDownLatch executing,
+                                                                   final CountDownLatch abortCompleted) {
+        final MetadataAdapter metadata = new MetadataAdapter() {
+            @Override public List<String> listCatalogs(DatabaseSession session) { return Collections.emptyList(); }
+            @Override public List<DatabaseObject> listObjects(DatabaseSession session, String catalog,
+                                                               DatabaseObjectType type) { return Collections.emptyList(); }
+            @Override public List<ColumnInfo> listColumns(DatabaseSession session, String catalog,
+                                                          String schema, String objectName) { return Collections.emptyList(); }
+            @Override public String definition(DatabaseSession session, DatabaseObject object) { return ""; }
+        };
+        final SqlDialect dialect = new SqlDialect() {
+            @Override public String id() { return "fake"; }
+            @Override public String quoteIdentifier(String identifier) { return identifier; }
+            @Override public Set<String> keywords() { return Collections.emptySet(); }
+            @Override public List<SqlStatement> split(String script) { return Collections.emptyList(); }
+            @Override public Optional<SqlStatement> currentStatement(String script, int cursorOffset) {
+                return Optional.empty();
+            }
+            @Override public StatementType classify(String sql) { return StatementType.QUERY; }
+            @Override public String format(String sql) { return sql; }
+        };
+        return new DatabaseProvider() {
+            @Override public String id() { return "fake"; }
+            @Override public String displayName() { return "Fake"; }
+            @Override public List<ConnectionField> connectionFields() { return Collections.emptyList(); }
+            @Override public DatabaseCapabilities capabilities() { return DatabaseCapabilities.of(); }
+            @Override public ConnectionAdapter connections() {
+                return new ConnectionAdapter() {
+                    @Override public ConnectionTestResult test(ConnectionProfile profile, char[] password) {
+                        return new ConnectionTestResult(true, "ok", "fake", Duration.ZERO);
+                    }
+                    @Override public DatabaseSession connect(ConnectionProfile profile, char[] password) {
+                        final AtomicBoolean closed = new AtomicBoolean();
+                        final AtomicBoolean autoCommit = new AtomicBoolean();
+                        final CountDownLatch abortSignal = new CountDownLatch(1);
+                        final Connection jdbc = (Connection) Proxy.newProxyInstance(
+                                Connection.class.getClassLoader(), new Class<?>[] { Connection.class },
+                                (proxy, method, args) -> {
+                                    String name = method.getName();
+                                    if ("createStatement".equals(name)) {
+                                        final AtomicBoolean stmtClosed = new AtomicBoolean();
+                                        return (Statement) Proxy.newProxyInstance(
+                                                Statement.class.getClassLoader(), new Class<?>[] { Statement.class },
+                                                (stmtProxy, stmtMethod, stmtArgs) -> {
+                                                    String stmtName = stmtMethod.getName();
+                                                    if ("execute".equals(stmtName)) {
+                                                        String sql = String.valueOf(stmtArgs[0]);
+                                                        if (sql.startsWith("UPDATE")) return false;
+                                                        executing.countDown();
+                                                        abortSignal.await(5, TimeUnit.SECONDS);
+                                                        throw new SQLException("Connection aborted");
+                                                    }
+                                                    if ("getUpdateCount".equals(stmtName)) {
+                                                        return -1;
+                                                    }
+                                                    if ("cancel".equals(stmtName)) {
+                                                        throw new SQLException("Unknown thread id: 42", "HY000", 1094);
+                                                    }
+                                                    if ("isClosed".equals(stmtName)) return stmtClosed.get();
+                                                    if ("close".equals(stmtName)) { stmtClosed.set(true); return null; }
+                                                    if (stmtMethod.getReturnType() == boolean.class) return false;
+                                                    if (stmtMethod.getReturnType() == int.class) return 0;
+                                                    return null;
+                                                });
+                                    }
+                                    if ("isClosed".equals(name)) return closed.get();
+                                    if ("isValid".equals(name)) return !closed.get();
+                                    if ("getAutoCommit".equals(name)) return autoCommit.get();
+                                    if ("setAutoCommit".equals(name)) { autoCommit.set((Boolean) args[0]); return null; }
+                                    if ("abort".equals(name)) {
+                                        aborted.incrementAndGet();
+                                        closed.set(true);
+                                        abortSignal.countDown();
+                                        abortCompleted.countDown();
+                                        return null;
+                                    }
+                                    if ("close".equals(name)) { closed.set(true); abortSignal.countDown(); return null; }
+                                    if (method.getReturnType() == boolean.class) return false;
+                                    if (method.getReturnType() == int.class) return 0;
+                                    return null;
+                                });
+                        return new DatabaseSession() {
+                            @Override public Connection jdbcConnection() { return jdbc; }
+                            @Override public String currentCatalog() { return ""; }
+                            @Override public boolean isClosed() { return closed.get(); }
+                            @Override public void close() throws SQLException { jdbc.close(); }
+                        };
+                    }
+                };
+            }
+            @Override public MetadataAdapter metadata() { return metadata; }
+            @Override public SqlDialect dialect() { return dialect; }
+        };
     }
 
     private static DatabaseProvider provider(final AtomicInteger opened) {

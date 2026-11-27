@@ -576,7 +576,7 @@ export interface EditorTab {
   busy: boolean;
   activeExecutionId?: string;
   executionStartedAt?: number;
-  executionPhase: "idle" | "starting" | "running" | "cancelling";
+  executionPhase: "idle" | "starting" | "running" | "cancelling" | "force-abort-required" | "aborting";
   executionTimelineStage?: ExecutionTimelineStage;
   transactionOperation: "idle" | "committing" | "rolling-back";
   connection?: EditorConnectionBinding;

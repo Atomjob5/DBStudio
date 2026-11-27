@@ -77,10 +77,14 @@
       </div>
 
       <el-tooltip v-if="activeExecutionRunning" :content="cancelExecutionTooltip" placement="bottom">
-        <el-button class="execute-control cancel-execution-control" type="warning" :icon="StopExecutionIcon"
-                   aria-label="取消执行" :loading="activeCancellationPhase === 'cancelling'"
+        <el-button class="execute-control cancel-execution-control"
+                   :class="{ 'is-force-abort': isForceAbortPhase }"
+                   :type="isForceAbortPhase ? 'danger' : 'warning'"
+                   :icon="isForceAbortPhase ? DisconnectIcon : StopExecutionIcon"
+                   :aria-label="isForceAbortPhase ? '强制断开' : '取消执行'"
+                   :loading="activeCancellationPhase === 'cancelling' || activeCancellationPhase === 'aborting'"
                    :disabled="!canCancelExecution" @click="cancelActive">
-          {{ activeCancellationPhase === "cancelling" ? "正在取消…" : "取消执行" }}
+          {{ cancelButtonLabel }}
         </el-button>
       </el-tooltip>
       <el-tooltip v-else :content="actionTooltip('执行当前语句', 'query.executeCurrent')" placement="bottom">
@@ -372,7 +376,7 @@
 <script setup lang="ts">
 import {
   BlockCommentIcon, ChevronDownIcon, ClearIcon, CloseIcon, CommitTransactionIcon, CompactSqlIcon,
-  FileIcon, FolderIcon, ConnectionManagerIcon, DatabaseObjectsIcon, ExecuteSqlIcon, ExitAppIcon, FormatSqlIcon, HelpCircleIcon as HelpIcon, ImportDataIcon,
+  DisconnectIcon, FileIcon, FolderIcon, ConnectionManagerIcon, DatabaseObjectsIcon, ExecuteSqlIcon, ExitAppIcon, FormatSqlIcon, HelpCircleIcon as HelpIcon, ImportDataIcon,
   LineCommentIcon, MoonIcon, MoreIcon, NewQueryIcon, OpenSqlIcon, QueryHistoryIcon,
   RollbackTransactionIcon, SaveSqlIcon, SettingsIcon, SqlInIcon, SqlLowercaseIcon, SqlUppercaseIcon,
   StopExecutionIcon, SunIcon, TaskManagerIcon
@@ -788,13 +792,30 @@ function openExecutionResult(editorId: string, executionId: string): void {
     return nextTick().then(() => syncResultHighlight("explicit"));
   });
 }
+type CancellationPhase = EditorTab["executionPhase"];
+type ActiveCancellationPhase = Exclude<CancellationPhase, "idle">;
+
+interface QueryCancelResponse {
+  cancelled?: boolean;
+  aborted?: boolean;
+  alreadyCompleted?: boolean;
+  requiresForceAbort?: boolean;
+  transactionDirty?: boolean;
+  message?: string;
+  reason?: string;
+}
+
+function isCancellationOrAbortPhase(phase?: CancellationPhase): boolean {
+  return phase === "cancelling" || phase === "force-abort-required" || phase === "aborting";
+}
+
 interface ResultLoadingState {
   editorId: string;
   resultIndex: number;
   resultExecutionId: string;
   mode: "next" | "all";
   executionId: string;
-  phase: "starting" | "running" | "cancelling";
+  phase: ActiveCancellationPhase;
   cancelRequested: boolean;
 }
 const seenPageBatches = new Map<string, Set<number>>();
@@ -974,15 +995,29 @@ const activeExecutionRunning = computed(() => Boolean(activeDatabaseBusy.value
   || (editors.active?.executionPhase && editors.active.executionPhase !== "idle")));
 const activeCancellationPhase = computed(() => activeResultLoading.value?.phase
   ?? editors.active?.executionPhase ?? "idle");
+const isForceAbortPhase = computed(() =>
+  activeCancellationPhase.value === "force-abort-required" || activeCancellationPhase.value === "aborting");
+const cancelButtonLabel = computed(() => {
+  switch (activeCancellationPhase.value) {
+    case "cancelling": return "正在取消…";
+    case "force-abort-required": return "强制断开";
+    case "aborting": return "正在断开…";
+    default: return "取消执行";
+  }
+});
 const canCancelExecution = computed(() => app.transportState === "ready"
   && (activeResultLoading.value
     ? activeResultLoading.value.phase === "running"
+      || activeResultLoading.value.phase === "force-abort-required"
     : Boolean(editors.active?.busy && editors.active.activeExecutionId
-      && editors.active.executionPhase === "running")));
+      && (editors.active.executionPhase === "running"
+        || editors.active.executionPhase === "force-abort-required"))));
 const cancelExecutionTooltip = computed(() => actionTooltip(activeCancellationPhase.value === "starting"
   ? "正在启动执行，获取执行编号后即可取消"
   : activeCancellationPhase.value === "cancelling" ? "已发送取消请求，正在等待数据库响应"
-    : app.transportState !== "ready" ? "事件通道恢复后可取消执行" : "取消执行", "query.cancel"));
+    : activeCancellationPhase.value === "force-abort-required" ? "常规取消失败且存在未提交事务；点击强制断开连接并中止执行"
+      : activeCancellationPhase.value === "aborting" ? "已发送强制断开请求，正在等待连接中止"
+        : app.transportState !== "ready" ? "事件通道恢复后可取消执行" : "取消执行", "query.cancel"));
 const hasActiveTransaction = computed(() => Boolean(editors.active?.transactionDirty
   && editors.active.transactionState === "active"));
 const canOperateTransaction = computed(() => Boolean(hasActiveTransaction.value && !activeDatabaseBusy.value
@@ -1027,9 +1062,13 @@ const transportStatusText = computed(() => app.transportState === "recovering" ?
 const activeExecutionText = computed(() => {
   const execution = activeExecution.value;
   if (activeResultLoading.value?.phase === "cancelling") return "正在取消…";
+  if (activeResultLoading.value?.phase === "force-abort-required") return "取消失败，可强制断开";
+  if (activeResultLoading.value?.phase === "aborting") return "正在断开…";
   if (activeResultLoading.value) return activeResultLoading.value.mode === "next"
     ? "正在加载下一页数据…" : "正在获取全部数据…";
   if (editors.active?.executionPhase === "cancelling") return "正在取消…";
+  if (editors.active?.executionPhase === "force-abort-required") return "取消失败，可强制断开";
+  if (editors.active?.executionPhase === "aborting") return "正在断开…";
   if (editors.active?.busy || execution?.busy) return "正在执行…";
   if (!execution) return "尚未执行 SQL";
   return `${execution.cancelled ? "执行已取消" : execution.failed ? "执行失败" : "执行完成"} · ${execution.durationMs} ms`;
@@ -1401,7 +1440,7 @@ function installEventHandlers(): void {
     const tab = editors.tabs.find((item) => item.id === data.editorId);
     if (tab?.activeExecutionId && tab.activeExecutionId !== data.executionId) return;
     const timelineSession = executionTimelineSessions.get(data.editorId);
-    if (tab?.busy && tab.executionPhase !== "cancelling" && timelineSession) {
+    if (tab?.busy && !isCancellationOrAbortPhase(tab.executionPhase) && timelineSession) {
       if (timelineSession.executionId && timelineSession.executionId !== data.executionId) return;
       if (!timelineSession.executionId && !tab.activeExecutionId
           && queries.execution(data.editorId, data.executionId)) return;
@@ -1444,7 +1483,7 @@ function installEventHandlers(): void {
       executionNotifications.start({ editorId: data.editorId, executionId: data.executionId,
         startedAt: tab.executionStartedAt, editorTitle: tab.title });
     }
-    if (tab?.busy && tab.executionPhase !== "cancelling") {
+    if (tab?.busy && !isCancellationOrAbortPhase(tab.executionPhase)) {
       editors.patch(data.editorId, { activeExecutionId: data.executionId,
         executionStartedAt: tab.executionStartedAt ?? Date.now(), executionPhase: "running",
         resultChangesDirty: presentation === "replace" ? false : tab.resultChangesDirty,
@@ -1461,6 +1500,7 @@ function installEventHandlers(): void {
       void rpc.request("query.cancel", { editorId: loading.editorId, executionId: loading.executionId }).catch(() => { });
       return;
     }
+    if (isCancellationOrAbortPhase(loading.phase)) return;
     resultLoading.value = { ...loading, phase: "running" };
   }));
   disposers.push(rpc.on("query.pageRows", (raw) => {
@@ -1539,7 +1579,7 @@ function installEventHandlers(): void {
     if (tab?.busy && timelineSession && data.executionId) {
       timelineSession.executionId ??= data.executionId;
     }
-    if (tab?.busy && tab.executionPhase !== "cancelling"
+    if (tab?.busy && !isCancellationOrAbortPhase(tab.executionPhase)
         && (!data.executionId || tab.activeExecutionId === data.executionId)) {
       const firstResultMeta = !timelineSession?.resultMetaReceived;
       if (timelineSession) {
@@ -1593,7 +1633,8 @@ function installEventHandlers(): void {
   }));
   disposers.push(rpc.on("query.executionComplete", (raw) => {
     const data = raw as { editorId: string; executionId: string; cancelled: boolean; failed: boolean;
-      durationMs: number; transactionDirty: boolean; resultChangesDirty?: boolean; terminationReason?: string };
+      durationMs: number; transactionDirty: boolean; resultChangesDirty?: boolean; terminationReason?: string;
+      terminationMessage?: string };
     flushPendingResultBatches(data.editorId, data.executionId);
     const tab = editors.tabs.find((item) => item.id === data.editorId);
     executionNotifications.complete(data);
@@ -1621,7 +1662,8 @@ function installEventHandlers(): void {
       void enrichExecutionCompletionStructures(data.editorId, completedResults);
     }
     scheduleDraft(data.editorId);
-    app.status = data.terminationReason === "connection-aborted" ? "连接已被任务管理器强制断开"
+    app.status = data.terminationReason === "connection-aborted"
+      ? (data.terminationMessage || "连接已被任务管理器强制断开")
       : `${data.cancelled ? "执行已取消" : data.failed ? "执行失败" : "执行完成"} · ${data.durationMs} ms`;
     const autoRefresh = autoRefreshState.value;
     if (autoRefresh?.refreshing && autoRefresh.editorId === data.editorId
@@ -1639,7 +1681,7 @@ function installEventHandlers(): void {
   }));
   disposers.push(rpc.on("jdbc.connectionAborted", (raw) => {
     const data = raw as { editorId: string; executionId?: string; transactionLost?: boolean;
-      resultChangesLost?: boolean; message?: string };
+      resultChangesLost?: boolean; source?: "task-manager" | "cancel-fallback" | "editor-force-abort"; message?: string };
     const abortedExecutionId = data.executionId
       ?? editors.tabs.find((item) => item.id === data.editorId)?.activeExecutionId;
     const tab = editors.tabs.find((item) => item.id === data.editorId);
@@ -1662,10 +1704,10 @@ function installEventHandlers(): void {
       transactionOperation: "idle", transactionDirty: false, resultChangesDirty: false,
       transactionState: data.transactionLost ? "lost" : "none", connectionState: "ready" });
     scheduleDraft(data.editorId);
-    notify.warning(data.message ?? "旧连接已丢弃，下次执行时将建立新连接", {
-      title: "JDBC 连接已强制断开",
-      priority: "important"
-    });
+    notify.warning(data.message ?? "旧连接已丢弃，下次执行时将建立新连接",
+      data.source === "cancel-fallback"
+        ? { title: "已通过断开连接取消执行", priority: "normal" }
+        : { title: "JDBC 连接已强制断开", priority: "important" });
   }));
   disposers.push(rpc.on("transaction.status", (raw) => {
     const data = raw as { editorId: string; dirty: boolean; resultChangesDirty?: boolean; message: string };
@@ -2278,7 +2320,7 @@ async function runAutoRefresh(epoch: number): Promise<void> {
     }
     if (editors.activeId === tab.id) activeResultIndex.value = response.executionId;
     const currentTab = editors.tabs.find((item) => item.id === tab.id);
-    if (currentTab?.busy && currentTab.executionPhase !== "cancelling") {
+    if (currentTab?.busy && !isCancellationOrAbortPhase(currentTab.executionPhase)) {
       editors.patch(tab.id, { activeExecutionId: response.executionId, executionPhase: "running" });
       queueExecutionTimelineStages(tab.id, response.executionId, timelineSession.attemptId);
     }
@@ -2389,7 +2431,7 @@ async function executeActive(scope: "current" | "script", selectedText = "", cur
     }
     if (editors.activeId === tab.id) activeResultIndex.value = response.executionId;
     const current = editors.tabs.find((item) => item.id === tab.id);
-    if (current?.busy && current.executionPhase !== "cancelling") {
+    if (current?.busy && !isCancellationOrAbortPhase(current.executionPhase)) {
       editors.patch(tab.id, { activeExecutionId: response.executionId, executionPhase: "running" });
       queueExecutionTimelineStages(tab.id, response.executionId, timelineSession.attemptId);
     }
@@ -2429,43 +2471,130 @@ async function ensureEditorCredentials(tab: EditorTab): Promise<boolean> {
   scheduleDraft(tab.id);
   return true;
 }
+let forceAbortConfirming = false;
+async function confirmForceAbortExecution(): Promise<boolean> {
+  if (forceAbortConfirming) return false;
+  forceAbortConfirming = true;
+  try {
+    await ElMessageBox.confirm(
+      "常规取消失败，当前会话存在未提交事务。强制断开会立即关闭当前数据库连接并中止执行，可能导致未提交的修改全部丢失。是否继续？",
+      "强制断开 JDBC 连接",
+      {
+        closeIcon: CloseIcon,
+        type: "error",
+        confirmButtonText: "强制断开",
+        cancelButtonText: "取消",
+        confirmButtonClass: "el-button--danger",
+        dangerouslyUseHTMLString: false
+      }
+    );
+    return true;
+  } catch {
+    return false;
+  } finally {
+    forceAbortConfirming = false;
+  }
+}
+interface CancelTargetOps {
+  editorId: string;
+  executionId: string;
+  phase: CancellationPhase;
+  throwOnNotCancelled: boolean;
+  setPhase(next: ActiveCancellationPhase): void;
+  beforeSoftCancel?(): void;
+  onSoftCancelError?(): void;
+}
+async function runForceAbortTarget(target: CancelTargetOps): Promise<void> {
+  const confirmed = await confirmForceAbortExecution();
+  if (!confirmed || target.phase !== "force-abort-required") return;
+  target.setPhase("aborting");
+  try {
+    await rpc.ensureOperational();
+    const response = await rpc.request<QueryCancelResponse>("query.cancel", {
+      editorId: target.editorId, executionId: target.executionId, force: true
+    });
+    if (response.alreadyCompleted || response.aborted === false) target.setPhase("running");
+  } catch (error) {
+    target.setPhase("force-abort-required");
+    notify.error(message(error));
+  }
+}
+async function runSoftCancelTarget(target: CancelTargetOps): Promise<void> {
+  target.beforeSoftCancel?.();
+  target.setPhase("cancelling");
+  try {
+    await rpc.ensureOperational();
+    const response = await rpc.request<QueryCancelResponse>("query.cancel", {
+      editorId: target.editorId, executionId: target.executionId
+    });
+    if (response.requiresForceAbort) {
+      target.setPhase("force-abort-required");
+      notify.warning(response.message
+        || "数据库取消执行失败，当前会话存在未提交事务；请点击工具栏“强制断开”并确认。");
+      return;
+    }
+    if (response.aborted) return;
+    if (target.throwOnNotCancelled && !response.cancelled) throw new Error("当前执行已经结束或无法取消");
+  } catch (error) {
+    target.setPhase("running");
+    target.onSoftCancelError?.();
+    notify.error(message(error));
+  }
+}
 async function cancelActive(): Promise<void> {
   const loading = activeResultLoading.value;
   if (loading) {
-    if (loading.phase === "cancelling") return;
-    resultLoading.value = { ...loading, phase: "cancelling", cancelRequested: true };
-    try {
-      await rpc.ensureOperational();
-      await rpc.request<{ cancelled: boolean }>("query.cancel", {
-        editorId: loading.editorId, executionId: loading.executionId
-      });
-    } catch (error) {
-      notify.error(message(error));
-    }
+    if (loading.phase !== "running" && loading.phase !== "force-abort-required") return;
+    const loadingTarget: CancelTargetOps = {
+      editorId: loading.editorId,
+      executionId: loading.executionId,
+      get phase() { return resultLoading.value?.executionId === loading.executionId ? resultLoading.value.phase : "idle"; },
+      throwOnNotCancelled: false,
+      setPhase(next) {
+        const current = resultLoading.value;
+        if (!current || current.executionId !== loading.executionId) return;
+        if (next === "aborting" && current.phase !== "force-abort-required") return;
+        if (next === "running" && current.phase !== "cancelling" && current.phase !== "aborting") return;
+        resultLoading.value = { ...current, phase: next,
+          cancelRequested: next === "cancelling" || next === "aborting" };
+      }
+    };
+    if (loading.phase === "force-abort-required") await runForceAbortTarget(loadingTarget);
+    else await runSoftCancelTarget(loadingTarget);
     return;
   }
   const tab = editors.active;
-  if (!tab?.busy || !tab.activeExecutionId || tab.executionPhase !== "running") return;
+  if (!tab?.busy || !tab.activeExecutionId
+      || (tab.executionPhase !== "running" && tab.executionPhase !== "force-abort-required")) return;
   const executionId = tab.activeExecutionId;
-  clearExecutionTimelineStageTimer(tab.id);
-  editors.patch(tab.id, { executionPhase: "cancelling" });
-  try {
-    await rpc.ensureOperational();
-    const response = await rpc.request<{ cancelled: boolean }>("query.cancel", {
-      editorId: tab.id, executionId
-    });
-    if (!response.cancelled) throw new Error("当前执行已经结束或无法取消");
-  } catch (error) {
-    const current = editors.tabs.find((item) => item.id === tab.id);
-    if (current?.busy && current.activeExecutionId === executionId) {
-      editors.patch(tab.id, { executionPhase: "running" });
+  const currentTab = () => editors.tabs.find((item) => item.id === tab.id);
+  const editorTarget: CancelTargetOps = {
+    editorId: tab.id,
+    executionId,
+    get phase() {
+      const current = currentTab();
+      return current?.busy && current.activeExecutionId === executionId ? current.executionPhase : "idle";
+    },
+    throwOnNotCancelled: true,
+    setPhase(next) {
+      const current = currentTab();
+      if (!current?.busy || current.activeExecutionId !== executionId) return;
+      if (next === "aborting" && current.executionPhase !== "force-abort-required") return;
+      if (next === "running" && current.executionPhase !== "cancelling" && current.executionPhase !== "aborting") return;
+      editors.patch(tab.id, { executionPhase: next });
+    },
+    beforeSoftCancel() { clearExecutionTimelineStageTimer(tab.id); },
+    onSoftCancelError() {
+      const current = currentTab();
+      if (!current?.busy || current.activeExecutionId !== executionId) return;
       const timelineSession = executionTimelineSessions.get(tab.id);
       if (timelineSession?.executionId === executionId) {
         advanceExecutionTimelineQueue(tab.id, timelineSession.attemptId, executionId);
       }
     }
-    notify.error(message(error));
-  }
+  };
+  if (tab.executionPhase === "force-abort-required") await runForceAbortTarget(editorTarget);
+  else await runSoftCancelTarget(editorTarget);
 }
 async function commitActive(): Promise<void> {
   const tab = editors.active;
@@ -3849,6 +3978,25 @@ function message(error: unknown): string { return error instanceof Error ? error
   color: var(--db-warning-ink);
   border-color: var(--db-warning-fill);
   background: var(--db-warning-fill);
+  opacity: 0.58;
+}
+.cancel-execution-control.is-force-abort {
+  color: #fff;
+  border-color: var(--db-danger-fill);
+  background: var(--db-danger-fill);
+}
+.cancel-execution-control.is-force-abort:hover,
+.cancel-execution-control.is-force-abort:focus-visible {
+  color: #fff;
+  border-color: color-mix(in srgb, var(--db-danger-fill) 88%, #fff);
+  background: color-mix(in srgb, var(--db-danger-fill) 88%, #fff);
+}
+.cancel-execution-control.is-force-abort.is-disabled,
+.cancel-execution-control.is-force-abort.is-disabled:hover,
+.cancel-execution-control.is-force-abort.is-loading {
+  color: #fff;
+  border-color: var(--db-danger-fill);
+  background: var(--db-danger-fill);
   opacity: 0.58;
 }
 .transaction-actions-shell {

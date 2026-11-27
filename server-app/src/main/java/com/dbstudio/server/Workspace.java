@@ -395,7 +395,7 @@ final class Workspace implements AutoCloseable {
                     }
                 })).whenComplete((result, failure) -> {
                         try {
-                            if (completed != null) completed.accept(result, failure);
+                            if (ownsLease(editor, active) && completed != null) completed.accept(result, failure);
                         } finally {
                             try {
                                 if (!active.runner.isTransactionDirty()) finishExecutionLease(editor, active);
@@ -753,7 +753,89 @@ final class Workspace implements AutoCloseable {
         return payload;
     }
 
+    Map<String, Object> cancelExecution(String executionId) {
+        EditorSession target = findActiveExecutionEditor(executionId);
+        if (target == null) return ApiPayloads.map("cancelled", false);
+        try {
+            boolean cancelled = target.cancel();
+            LOG.info("取消SQL执行 workspaceId={} editorId={} executionId={} cancelled={}",
+                    id, target.id(), executionId, cancelled);
+            return ApiPayloads.map("cancelled", cancelled);
+        } catch (QueryRunner.QueryExecutionException failure) {
+            return handleSoftCancelFailure(target, executionId, failure);
+        }
+    }
+
+    private synchronized Map<String, Object> handleSoftCancelFailure(EditorSession editor,
+                                                                     String executionId,
+                                                                     QueryRunner.QueryExecutionException failure) {
+        UUID currentId = editor.activeExecutionId();
+        if (currentId == null || !currentId.toString().equals(executionId)) {
+            return ApiPayloads.map("cancelled", true, "alreadyCompleted", true);
+        }
+        ActiveLease active = activeLeases.get(editor.id().toString());
+        if (active == null) {
+            return ApiPayloads.map("cancelled", true, "alreadyCompleted", true);
+        }
+        String reason = safeMessage(failure);
+        boolean hasUncommittedTransaction = active.runner.isTransactionDirty()
+                || editor.transactionDirty() || editor.resultChangesDirty();
+        if (!hasUncommittedTransaction) {
+            WorkspaceJdbcPool.Snapshot snapshot = active.pool.snapshot(active.lease.connectionId());
+            if (snapshot == null) {
+                return ApiPayloads.map("cancelled", true, "alreadyCompleted", true);
+            }
+            String abortMessage = "数据库取消指令失败（" + reason + "），已自动断开连接中止执行";
+            abortJdbcConnection(snapshot.connectionId, snapshot.stateVersion, "cancel-fallback", abortMessage);
+            LOG.warn("软取消SQL失败，无未提交事务已自动强制断开 workspaceId={} editorId={} executionId={} reason={}",
+                    id, editor.id(), executionId, reason);
+            return ApiPayloads.map("cancelled", true, "aborted", true,
+                    "requiresForceAbort", false, "message", abortMessage);
+        }
+        String degradedMessage = "数据库取消执行失败（" + reason
+                + "）。当前会话存在未提交事务，未自动断开连接；如需强制中止，请点击工具栏“强制断开”并确认。";
+        LOG.warn("软取消SQL失败，存在未提交事务降级为手动强制断开 workspaceId={} editorId={} executionId={} reason={}",
+                id, editor.id(), executionId, reason);
+        return ApiPayloads.map("cancelled", false, "aborted", false,
+                "requiresForceAbort", true, "transactionDirty", true,
+                "message", degradedMessage, "reason", reason);
+    }
+
+    synchronized Map<String, Object> forceAbortExecution(String executionId) {
+        EditorSession target = findActiveExecutionEditor(executionId);
+        if (target == null) return ApiPayloads.map("aborted", false, "alreadyCompleted", true);
+        String editorId = target.id().toString();
+        ActiveLease active = activeLeases.get(editorId);
+        if (active == null) return ApiPayloads.map("aborted", false, "alreadyCompleted", true);
+        WorkspaceJdbcPool.Snapshot snapshot = active.pool.snapshot(active.lease.connectionId());
+        if (snapshot == null) return ApiPayloads.map("aborted", false, "alreadyCompleted", true);
+        Map<String, Object> connection = abortJdbcConnection(snapshot.connectionId, snapshot.stateVersion,
+                "editor-force-abort", "已强制断开当前数据库连接以中止执行");
+        LOG.warn("用户强制断开JDBC连接以中止SQL执行 workspaceId={} editorId={} executionId={} connectionId={}",
+                id, editorId, executionId, snapshot.connectionId);
+        return ApiPayloads.map("aborted", true, "alreadyCompleted", false,
+                "editorId", editorId,
+                "transactionLost", Boolean.TRUE.equals(connection.get("transactionLost")),
+                "connection", connection);
+    }
+
+    private EditorSession findActiveExecutionEditor(String executionId) {
+        if (executionId == null || executionId.trim().isEmpty()) return null;
+        for (EditorSession editor : editors.all()) {
+            UUID activeId = editor.activeExecutionId();
+            if (activeId != null && activeId.toString().equals(executionId)) {
+                return editor;
+            }
+        }
+        return null;
+    }
+
     synchronized Map<String, Object> abortJdbcConnection(String connectionId, long expectedVersion) {
+        return abortJdbcConnection(connectionId, expectedVersion, "task-manager", "连接已被任务管理器强制断开");
+    }
+
+    private synchronized Map<String, Object> abortJdbcConnection(String connectionId, long expectedVersion,
+                                                                 String source, String reasonMessage) {
         WorkspaceJdbcPool pool = jdbcPoolOrNull(connectionId);
         if (pool == null) {
             WorkspaceJdbcPool.Snapshot terminal = recentJdbcConnections.get(connectionId);
@@ -791,16 +873,18 @@ final class Workspace implements AutoCloseable {
             if (executionId != null) {
                 limiter.completeExecution(active.lease.slotId(), executionId.toString(),
                         "connection-aborted", System.currentTimeMillis(), 0L, 0L,
-                        "连接已被任务管理器强制断开");
+                        reasonMessage);
                 events.emit("query.executionComplete", ApiPayloads.map("editorId", before.editorId,
                         "executionId", executionId.toString(), "cancelled", true, "failed", false,
                         "durationMs", 0, "transactionDirty", false, "resultChangesDirty", false,
-                        "terminationReason", "connection-aborted"));
+                        "terminationReason", "connection-aborted",
+                        "terminationMessage", reasonMessage));
             }
             events.emit("jdbc.connectionAborted", ApiPayloads.map("editorId", before.editorId,
                     "executionId", executionId == null ? null : executionId.toString(),
                     "transactionLost", transactionLost, "resultChangesLost", resultChangesLost,
-                    "message", "连接已被任务管理器强制断开"));
+                    "source", source,
+                    "message", reasonMessage));
             emitConnectionState(editor, "ready", "旧连接已丢弃，下次执行时将建立新连接");
         }
         Map<String, Object> payload = jdbcConnectionPayload(aborting);

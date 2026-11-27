@@ -1123,17 +1123,23 @@ public final class DbStudioApiController {
     }
 
     @DeleteMapping("/workspaces/{workspaceId}/executions/{executionId}")
-    public Map<String, Object> cancel(@PathVariable String workspaceId, @PathVariable String executionId) {
+    public Map<String, Object> cancel(@PathVariable String workspaceId,
+                                      @PathVariable String executionId,
+                                      @RequestParam(defaultValue = "false") boolean force) {
         Workspace workspace = workspaces.require(workspaceId);
-        for (EditorSession editor : workspace.editors().all()) {
-            if (editor.activeExecutionId() != null && editor.activeExecutionId().toString().equals(executionId)) {
-                boolean cancelled = editor.cancel();
-                LOG.info("取消SQL执行 workspace={} editor={} execution={} cancelled={}", workspaceId,
-                        editor.id(), executionId, cancelled);
-                return ApiPayloads.map("cancelled", cancelled);
+        if (force) {
+            Map<String, Object> result = workspace.forceAbortExecution(executionId);
+            Object editorId = result.get("editorId");
+            if (editorId != null && Boolean.TRUE.equals(result.get("transactionLost"))) {
+                try { workspaceRepository.updateTransactionState(workspaceId, editorId.toString(), "lost"); }
+                catch (SQLException exception) {
+                    LOG.warn("持久化强制断开后的事务未知状态失败 workspace={} editor={}",
+                            workspaceId, editorId, exception);
+                }
             }
+            return result;
         }
-        return ApiPayloads.map("cancelled", false);
+        return workspace.cancelExecution(executionId);
     }
 
     @GetMapping("/workspaces/{workspaceId}/jdbc-connections")

@@ -996,6 +996,46 @@ class LocalServerSecurityTest {
         assertTrue(rejected.getBody().contains("EDITOR_NOT_FOUND"));
     }
 
+    @Test
+    void mapsQueryExecutionAndRpcExceptionsWithoutGenericInternalErrorAndAcceptsForceCancel() {
+        ApiExceptionHandler handler = new ApiExceptionHandler();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(LocalRequestFilter.REQUEST_ID, "req-cancel-1");
+
+        ResponseEntity<Map<String, Object>> queryError = handler.queryExecution(
+                new com.dbstudio.desktop.query.QueryRunner.QueryExecutionException(
+                        "取消执行失败：Unknown thread id: 77", null), request);
+        assertEquals(HttpStatus.BAD_REQUEST, queryError.getStatusCode());
+        assertEquals("QUERY_EXECUTION_FAILED", queryError.getBody().get("code"));
+        assertTrue(String.valueOf(queryError.getBody().get("message")).contains("Unknown thread id: 77"));
+        assertEquals("req-cancel-1", queryError.getBody().get("requestId"));
+
+        ResponseEntity<Map<String, Object>> rpcError = handler.rpc(
+                new com.dbstudio.desktop.web.RpcException("EDITOR_NOT_FOUND", "查询标签不存在或已关闭"), request);
+        assertEquals(HttpStatus.BAD_REQUEST, rpcError.getStatusCode());
+        assertEquals("EDITOR_NOT_FOUND", rpcError.getBody().get("code"));
+        assertEquals("查询标签不存在或已关闭", rpcError.getBody().get("message"));
+
+        HttpHeaders headers = authenticatedHeaders();
+        String workspaceId = UUID.randomUUID().toString();
+        assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/workspaces/" + workspaceId), HttpMethod.PUT,
+                new HttpEntity<String>("{}", headers), String.class).getStatusCode());
+        openWorkspace(headers, workspaceId);
+
+        ResponseEntity<Map> cancelResponse = http.exchange(
+                url("/api/v1/workspaces/" + workspaceId + "/executions/" + UUID.randomUUID()),
+                HttpMethod.DELETE, new HttpEntity<Void>(headers), Map.class);
+        assertEquals(HttpStatus.OK, cancelResponse.getStatusCode());
+        assertEquals(Boolean.FALSE, cancelResponse.getBody().get("cancelled"));
+
+        ResponseEntity<Map> forceResponse = http.exchange(
+                url("/api/v1/workspaces/" + workspaceId + "/executions/" + UUID.randomUUID() + "?force=true"),
+                HttpMethod.DELETE, new HttpEntity<Void>(headers), Map.class);
+        assertEquals(HttpStatus.OK, forceResponse.getStatusCode());
+        assertEquals(Boolean.FALSE, forceResponse.getBody().get("aborted"));
+        assertEquals(Boolean.TRUE, forceResponse.getBody().get("alreadyCompleted"));
+    }
+
     private HttpHeaders authenticatedHeaders() {
         Map<String, String> request = new HashMap<String, String>();
         request.put("token", token.launchValue());
