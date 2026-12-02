@@ -616,15 +616,37 @@ export interface QueryResult {
 }
 
 export type ResultExportFormat = "csv" | "excel" | "sql";
+export type ResultExportHeaderMode = "name" | "comment" | "name_comment" | "two_rows";
+export type ResultExportLongCommentPolicy = "smart" | "truncate" | "full";
+
+export interface ResultExportHeaderOptions {
+  mode: ResultExportHeaderMode;
+  longCommentPolicy: ResultExportLongCommentPolicy;
+  maxCommentLength: number;
+  attachExcelNote: boolean;
+}
+
+export interface ResultExportTargetRequest {
+  executionId: string;
+  resultIndex: number;
+  title?: string;
+  rowIndices?: number[];
+  columnIndices?: number[];
+  columnRemarks?: string[];
+}
 
 export interface ResultExportRequest {
   format: ResultExportFormat;
   scope: "visible" | "full";
   editorId: string;
-  executionId: string;
-  resultIndex: number;
+  executionId?: string;
+  resultIndex?: number;
+  title?: string;
   rowIndices?: number[];
   columnIndices?: number[];
+  columnRemarks?: string[];
+  targets?: ResultExportTargetRequest[];
+  headerOptions?: ResultExportHeaderOptions;
 }
 
 export interface QueryColumn {

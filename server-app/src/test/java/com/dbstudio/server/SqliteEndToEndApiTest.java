@@ -196,6 +196,54 @@ class SqliteEndToEndApiTest {
             assertEquals(HttpStatus.OK, exportedSql.getStatusCode());
             assertTrue(exportedSql.getBody().contains("X'abcd'"), exportedSql.getBody());
 
+            // 7b. Multi-result CSV export with headerOptions and columnRemarks returns a ZIP archive
+            Map<String, Object> exec2 = new HashMap<String, Object>();
+            exec2.put("text", "SELECT id, name FROM users; SELECT count(*) AS total FROM users");
+            exec2.put("scope", "script");
+            Map<String, Object> started2 = exchange(HttpMethod.POST,
+                    "/api/v1/workspaces/" + workspaceId + "/editors/" + editorId + "/executions", exec2, cookie);
+            String execId2 = String.valueOf(started2.get("executionId"));
+            collectUntilExecutionComplete(events, 10);
+
+            Map<String, Object> target1 = new HashMap<String, Object>();
+            target1.put("executionId", execId2);
+            target1.put("resultIndex", 0);
+            target1.put("title", "用户明细");
+            target1.put("rowIndices", Collections.singletonList(0));
+            target1.put("columnIndices", Arrays.asList(0, 1));
+            target1.put("columnRemarks", Arrays.asList("编号", "姓名"));
+
+            Map<String, Object> target2 = new HashMap<String, Object>();
+            target2.put("executionId", execId2);
+            target2.put("resultIndex", 1);
+            target2.put("title", "总数");
+            target2.put("rowIndices", Collections.singletonList(0));
+            target2.put("columnIndices", Collections.singletonList(0));
+            target2.put("columnRemarks", Collections.singletonList("用户总数"));
+
+            Map<String, Object> hdrOpts = new HashMap<String, Object>();
+            hdrOpts.put("mode", "name_comment");
+            hdrOpts.put("longCommentPolicy", "smart");
+
+            Map<String, Object> multiExportBody = new HashMap<String, Object>();
+            multiExportBody.put("editorId", editorId);
+            multiExportBody.put("format", "csv");
+            multiExportBody.put("scope", "visible");
+            multiExportBody.put("targets", Arrays.asList(target1, target2));
+            multiExportBody.put("headerOptions", hdrOpts);
+
+            ResponseEntity<byte[]> exportedZip = exchangeRaw(HttpMethod.POST,
+                    "/api/v1/workspaces/" + workspaceId + "/result-exports",
+                    multiExportBody, cookie, byte[].class);
+            assertEquals(HttpStatus.OK, exportedZip.getStatusCode());
+            assertTrue(String.valueOf(exportedZip.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION))
+                    .contains(".zip"));
+            try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(
+                    new java.io.ByteArrayInputStream(exportedZip.getBody()))) {
+                assertTrue(zip.getNextEntry() != null);
+                assertTrue(zip.getNextEntry() != null);
+            }
+
             // 8. Metadata tree browsing & DDL
             Map<String, Object> nsRequest = new HashMap<String, Object>();
             nsRequest.put("editorId", editorId);

@@ -3925,7 +3925,7 @@ function handleResultTabsWheel(event: WheelEvent): void {
   if (translated.defaultPrevented) event.preventDefault();
 }
 async function exportResult(request: ResultExportRequest): Promise<void> {
-  if (!editors.active || activeExecution.value?.historical) {
+  if (!editors.active || (!request.targets?.length && activeExecution.value?.historical)) {
     notify.warning(request.scope === "full" ? "断线前快照不能重新执行完整导出" : "断线前快照不能通过服务端导出，可继续复制已加载内容");
     return;
   }
@@ -3934,8 +3934,13 @@ async function exportResult(request: ResultExportRequest): Promise<void> {
     return;
   }
   try {
-    await rpc.downloadResultExport({ ...request, executionId: request.executionId, resultIndex: request.resultIndex });
-    notify.success(request.scope === "full" ? "已开始流式导出完整结果" : "已开始下载当前可见结果");
+    await rpc.downloadResultExport(request);
+    const count = request.targets?.length ?? 1;
+    if (count > 1) {
+      notify.success(request.scope === "full" ? `已开始导出全部 ${count} 个完整结果集` : `已开始导出全部 ${count} 个结果集`);
+    } else {
+      notify.success(request.scope === "full" ? "已开始流式导出完整结果" : "已开始下载当前可见结果");
+    }
   } catch (error) {
     reportError(error);
   }

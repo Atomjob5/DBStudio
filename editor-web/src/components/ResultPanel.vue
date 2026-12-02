@@ -136,15 +136,24 @@
             <el-button text :icon="CopyIcon" :aria-label="copySelectionTitle" :disabled="!hasDataSelection" @click="copyCurrentSelection()" />
           </IconTooltip>
           <div class="result-export-control">
-            <el-dropdown :disabled="!activeResult?.columns.length || serverExportBlocked" @command="exportCommand">
-              <IconTooltip content="导出结果" placement="top">
-                <el-button text :icon="ExportDataIcon" aria-label="导出结果" />
+            <el-dropdown :disabled="!exportableResultTabs.length" @command="exportCommand">
+              <IconTooltip :content="exportToolbarTooltip" placement="top">
+                <el-button text :icon="ExportDataIcon" :aria-label="exportToolbarTooltip" />
               </IconTooltip>
               <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="csv">导出为 CSV</el-dropdown-item>
-                  <el-dropdown-item command="excel">导出为 Excel</el-dropdown-item>
-                  <el-dropdown-item command="sql" :disabled="!canExportAllSql">导出为 SQL 文件</el-dropdown-item>
+                <el-dropdown-menu class="result-export-dropdown-menu">
+                  <el-dropdown-item command="csv">
+                    {{ multiExportable ? '导出全部 CSV' : '导出为 CSV' }}
+                  </el-dropdown-item>
+                  <el-dropdown-item command="excel">
+                    {{ multiExportable ? '导出全部 Excel' : '导出为 Excel' }}
+                  </el-dropdown-item>
+                  <el-dropdown-item command="sql" :disabled="!canExportToolbarSql">
+                    {{ multiExportable ? '导出全部 SQL' : '导出为 SQL 文件' }}
+                  </el-dropdown-item>
+                  <el-dropdown-item divided command="advanced" class="result-export-advanced-item">
+                    高级导出…
+                  </el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -297,6 +306,11 @@
                            :show-snapshot="!singleRecordMode" :can-snapshot="canSnapshotSelection"
                            @close="closeDataMenu" @command="dataMenuCommand" />
     <ResultSnapshotDialog v-if="snapshotSource" v-model="snapshotVisible" :source="snapshotSource" :theme="app.theme" />
+    <ResultExportWizardDialog v-model="exportWizardVisible"
+                              :entry-mode="exportWizardEntryMode"
+                              :candidates="exportWizardCandidates"
+                              :active-candidate-key="exportWizardActiveKey"
+                              @confirm="confirmAdvancedExport" />
     <ResultValueDialog v-model="valueDialog.visible" :value="valueDialog.value"
                        :default-font-size="settings.seniorModeFontSize" />
     <ResultValueCompareDialog v-model="compareDialog" :left="compareValues.left" :right="compareValues.right"
@@ -374,6 +388,10 @@ import ResultHeaderContextMenu, { type HeaderMenuCommand } from "./ResultHeaderC
 import ResultHeaderTools from "./ResultHeaderTools.vue";
 import IconTooltip from "./IconTooltip.vue";
 import ResultDataContextMenu, { type DataMenuCommand } from "./ResultDataContextMenu.vue";
+import ResultExportWizardDialog, {
+  type ExportWizardCandidate,
+  type ExportWizardConfirmPayload
+} from "./ResultExportWizardDialog.vue";
 import ResultSnapshotDialog from "./ResultSnapshotDialog.vue";
 import { createResultSnapshot, snapshotTableTitle, type ResultSnapshotSource } from "../resultSnapshot";
 import ResultSingleRecordView, { type SingleRecordSelectionState } from "./ResultSingleRecordView.vue";
@@ -515,6 +533,10 @@ const snapshotVisible = ref(false);
 const snapshotSource = ref<ResultSnapshotSource | null>(null);
 const exportPromptVisible = ref(false);
 const pendingExportFormat = ref<ResultExportFormat>();
+const exportWizardVisible = ref(false);
+const exportWizardEntryMode = ref<"toolbar" | "selection">("toolbar");
+const exportWizardCandidates = ref<ExportWizardCandidate[]>([]);
+const exportWizardActiveKey = ref<string>();
 // A synthetic metadata cell in the single-record adapter can still use the
 // ordinary data menu for copying, but it must not expose SQL-generation
 // commands that would silently target the source value column.
@@ -1312,10 +1334,10 @@ function filterSelectedColumns(mode: "only" | "exclude"): void {
   sumSummary.value = undefined;
 }
 
-function canExportSqlColumns(indices: number[]): boolean {
-  const target = activeResult.value?.mutationTarget;
+function canExportSqlForResult(result: QueryResult | undefined, indices: number[], blocked = false): boolean {
+  const target = result?.mutationTarget;
   const reason = target?.reasonCode?.trim() ?? "";
-  if (serverExportBlocked.value || !target || !indices.length || !target.qualifiedName.trim()
+  if (blocked || !target || !indices.length || !target.qualifiedName.trim()
       || (reason && !["FOR_UPDATE_REQUIRED", "FOR_UPDATE_UNSUPPORTED", "NO_SAFE_ROW_KEY", "NON_TRANSACTIONAL_TABLE"].includes(reason))) return false;
   const mapped = new Map((target.columns ?? []).map((column) => [column.resultIndex, column]));
   return indices.every((index) => {
@@ -1324,15 +1346,29 @@ function canExportSqlColumns(indices: number[]): boolean {
   });
 }
 
+function canExportSqlColumns(indices: number[]): boolean {
+  return canExportSqlForResult(activeResult.value, indices, serverExportBlocked.value);
+}
+
 const canCopyHeaderData = computed(() => selectedOrderedColumns().length > 0 && displayRows.value.length > 0);
 const serverExportBlocked = computed(() => {
   const currentExecution = execution.value;
   return !currentExecution || currentExecution.historical === true || resultEdits.hasChanges(currentExecution.editorId);
 });
+const exportableResultTabs = computed(() => resultTabs.value.filter((tab) =>
+  tab.kind === "result"
+  && !!tab.result?.columns.length
+  && !tab.result.errorMessage
+  && tab.execution.historical !== true
+  && !resultEdits.hasChanges(tab.execution.editorId)));
+const multiExportable = computed(() => exportableResultTabs.value.length >= 2);
+const exportToolbarTooltip = computed(() => multiExportable.value
+  ? `导出结果（共 ${exportableResultTabs.value.length} 个结果集）`
+  : "导出结果");
 const canExportHeader = computed(() => !serverExportBlocked.value && selectedOrderedColumns().length > 0);
 const canExportHeaderSql = computed(() => canExportSqlColumns(selectedOrderedColumns().map((column) => column.index)));
-const canExportAllSql = computed(() => canExportSqlColumns(
-  activeResult.value?.columns.map((_column, index) => index) ?? []));
+const canExportToolbarSql = computed(() => exportableResultTabs.value.some((tab) =>
+  canExportSqlForResult(tab.result, tab.result?.columns.map((_column, index) => index) ?? [])));
 const canCopyHeaderIn = computed(() => selectionMode.value === "columns" && !!headerInPredicate());
 const canMoveSelectionLeft = computed(() => canMoveSelection("left"));
 const canMoveSelectionRight = computed(() => canMoveSelection("right"));
@@ -1353,6 +1389,11 @@ function headerMenuCommand(command: HeaderMenuCommand): void {
   if (command === "export-csv" || command === "export-excel" || command === "export-sql") {
     emitVisibleExport(command.replace("export-", "") as ResultExportFormat,
       displayRows.value.map((row) => row.sourceIndex), selectedOrderedColumns().map((column) => column.index));
+    return;
+  }
+  if (command === "export-advanced") {
+    openSelectionAdvancedExport(displayRows.value.map((row) => row.sourceIndex),
+      selectedOrderedColumns().map((column) => column.index));
     return;
   }
   if (command === "copy-headers-with-remarks") {
@@ -2300,6 +2341,10 @@ function dataMenuCommand(command: DataMenuCommand): void {
       exportDataRows.value, exportDataColumns.value);
     return;
   }
+  if (command === "export-advanced") {
+    openSelectionAdvancedExport(exportDataRows.value, exportDataColumns.value);
+    return;
+  }
   if (command === "clone") {
     void cloneSelectedResultRows();
     return;
@@ -2985,46 +3030,148 @@ function closeResultTab(key: string | number): void {
   if (tab?.execution.temporary) emit("close-result", tab.execution.executionId);
 }
 
+function buildExportCandidate(tab: ResultTabDescriptor,
+                              customRows?: number[],
+                              customColumns?: number[]): ExportWizardCandidate | undefined {
+  const result = tab.result;
+  if (!result?.columns.length) return undefined;
+  const isActive = tab.key === activeTab.value?.key;
+  const rowIndices = customRows
+    ?? (isActive ? displayRows.value.map((row) => row.sourceIndex) : result.rows.map((_row, index) => index));
+  const tabKey = `${tab.execution.executionId}:${result.resultIndex}`;
+  const rememberedColumns = selectedColumns.value[tabKey]?.filter((index) => index >= 0 && index < result.columns.length);
+  const columnIndices = customColumns
+    ?? (isActive
+      ? visibleColumnOptions.value.map((column) => column.index)
+      : (rememberedColumns?.length ? rememberedColumns : result.columns.map((_col, index) => index)));
+  const columnRemarks = result.columns.map((_label, index) => result.columnDetails?.[index]?.remarks ?? "");
+  const columns = result.columns.map((label, index) => ({
+    label,
+    remarks: columnRemarks[index] ?? ""
+  }));
+  const rawTable = result.mutationTarget?.qualifiedName?.split(".").pop() ?? "";
+  const tableName = rawTable.replace(/^[`"[]|[`"\]]$/g, "");
+  return {
+    key: tab.key,
+    label: tab.label,
+    executionId: tab.execution.executionId,
+    resultIndex: result.resultIndex,
+    rowCount: rowIndices.length,
+    truncated: customRows ? false : result.truncated,
+    sqlSupported: canExportSqlForResult(result, columnIndices),
+    tableName,
+    columns,
+    rowIndices,
+    columnIndices,
+    columnRemarks
+  };
+}
+
+function emitExportForTargets(format: ResultExportFormat, dataScope: "visible" | "full",
+                              targets: ExportWizardCandidate[],
+                              headerOptions?: ExportWizardConfirmPayload["headerOptions"]): void {
+  const editorId = execution.value?.editorId ?? exportableResultTabs.value[0]?.execution.editorId;
+  if (!editorId || !targets.length) return;
+  if (targets.length === 1) {
+    const target = targets[0];
+    emit("export-result", {
+      format,
+      scope: dataScope,
+      editorId,
+      executionId: target.executionId,
+      resultIndex: target.resultIndex,
+      title: target.label,
+      ...(dataScope === "visible" ? { rowIndices: target.rowIndices, columnIndices: target.columnIndices } : {}),
+      columnRemarks: target.columnRemarks,
+      ...(headerOptions ? { headerOptions } : {})
+    });
+    return;
+  }
+  emit("export-result", {
+    format,
+    scope: dataScope,
+    editorId,
+    executionId: targets[0].executionId,
+    resultIndex: targets[0].resultIndex,
+    targets: targets.map((target) => ({
+      executionId: target.executionId,
+      resultIndex: target.resultIndex,
+      title: target.label,
+      ...(dataScope === "visible" ? { rowIndices: target.rowIndices, columnIndices: target.columnIndices } : {}),
+      columnRemarks: target.columnRemarks
+    })),
+    ...(headerOptions ? { headerOptions } : {})
+  });
+}
+
 function emitVisibleExport(format: ResultExportFormat, rows: number[], columns: number[]): void {
   const currentExecution = execution.value;
   const result = activeResult.value;
   if (serverExportBlocked.value || !currentExecution || !result?.columns.length || !columns.length) return;
+  const columnRemarks = result.columns.map((_label, index) => result.columnDetails?.[index]?.remarks ?? "");
   emit("export-result", {
     format, scope: "visible", editorId: currentExecution.editorId,
     executionId: currentExecution.executionId, resultIndex: result.resultIndex,
-    rowIndices: rows, columnIndices: columns
+    rowIndices: rows, columnIndices: columns, columnRemarks
   });
 }
 
+function openSelectionAdvancedExport(rows: number[], columns: number[]): void {
+  const currentTab = activeTab.value;
+  if (serverExportBlocked.value || !currentTab || !rows.length || !columns.length) return;
+  const candidate = buildExportCandidate(currentTab, rows, columns);
+  if (!candidate) return;
+  exportWizardEntryMode.value = "selection";
+  exportWizardCandidates.value = [candidate];
+  exportWizardActiveKey.value = candidate.key;
+  exportWizardVisible.value = true;
+}
+
+function openToolbarAdvancedExport(): void {
+  const candidates = exportableResultTabs.value
+    .map((tab) => buildExportCandidate(tab))
+    .filter((item): item is ExportWizardCandidate => !!item);
+  if (!candidates.length) return;
+  exportWizardEntryMode.value = "toolbar";
+  exportWizardCandidates.value = candidates;
+  exportWizardActiveKey.value = activeTab.value?.key;
+  exportWizardVisible.value = true;
+}
+
+function confirmAdvancedExport(payload: ExportWizardConfirmPayload): void {
+  emitExportForTargets(payload.format, payload.dataScope, payload.targets, payload.headerOptions);
+}
+
 function exportCommand(command: string): void {
+  if (command === "advanced") {
+    openToolbarAdvancedExport();
+    return;
+  }
   if (!["csv", "excel", "sql"].includes(command)) return;
-  if (serverExportBlocked.value) return;
+  const targets = exportableResultTabs.value
+    .map((tab) => buildExportCandidate(tab))
+    .filter((item): item is ExportWizardCandidate => !!item);
+  if (!targets.length) return;
   const format = command as ResultExportFormat;
-  if (format === "sql" && !canExportAllSql.value) return;
-  if (activeResult.value?.truncated) {
+  if (format === "sql" && !targets.some((item) => item.sqlSupported)) return;
+  if (targets.some((item) => item.truncated)) {
     pendingExportFormat.value = format;
     exportPromptVisible.value = true;
     return;
   }
-  emitVisibleExport(format, displayRows.value.map((row) => row.sourceIndex),
-    visibleColumnOptions.value.map((column) => column.index));
+  emitExportForTargets(format, "visible", targets);
 }
 
 function exportPromptDecision(scope: "visible" | "full"): void {
   const format = pendingExportFormat.value;
   pendingExportFormat.value = undefined;
   exportPromptVisible.value = false;
-  const currentExecution = execution.value;
-  const result = activeResult.value;
-  if (!format || !currentExecution || !result || serverExportBlocked.value) return;
-  if (scope === "visible") {
-    emitVisibleExport(format, displayRows.value.map((row) => row.sourceIndex),
-      visibleColumnOptions.value.map((column) => column.index));
-    return;
-  }
-  if (format === "sql" && !canExportAllSql.value) return;
-  emit("export-result", { format, scope: "full", editorId: currentExecution.editorId,
-    executionId: currentExecution.executionId, resultIndex: result.resultIndex });
+  const targets = exportableResultTabs.value
+    .map((tab) => buildExportCandidate(tab))
+    .filter((item): item is ExportWizardCandidate => !!item);
+  if (!format || !targets.length) return;
+  if (format === "sql" && !targets.some((item) => item.sqlSupported)) return;
+  emitExportForTargets(format, scope, targets);
 }
 
 defineExpose({
@@ -3048,6 +3195,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .result-panel { position: relative; display: flex; flex-direction: column; background: var(--db-content); }
 .result-export-control { position: relative; display: inline-flex; align-items: center; }
+.result-export-dropdown-menu :deep(.result-export-advanced-item) {
+  color: var(--db-accent);
+  font-weight: 500;
+}
 .result-export-popconfirm-anchor { position: absolute; right: 0; top: 50%; width: 1px; height: 1px; }
 .result-loading {
   display: flex;

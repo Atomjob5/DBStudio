@@ -33,6 +33,8 @@
           <el-menu-item index="export-excel" :disabled="!canExportExcel">Excel</el-menu-item>
           <el-menu-item index="export-sql" :disabled="!canExportSql">SQL 文件</el-menu-item>
           <el-menu-item v-if="showSnapshot" index="snapshot" :disabled="!canSnapshot">截图</el-menu-item>
+          <el-menu-item index="export-advanced" :disabled="!canExportCsv && !canExportExcel"
+                        class="export-advanced-menu-item">高级导出…</el-menu-item>
         </el-sub-menu>
         <el-menu-item v-if="mode === 'rows' && showClone" index="clone" :disabled="!canClone || cloneBusy">
           {{ cloneBusy ? "正在克隆…" : "克隆" }}
@@ -55,7 +57,8 @@ import { fitContextMenuPosition } from "../contextMenuPosition";
 
 export type DataMenuCommand = "copy-data" | "copy-data-escaped" | "copy-in" | "copy-all" | "copy-all-escaped"
   | "copy-insert" | "copy-update" | "copy-delete"
-  | "copy-select" | "copy-equals" | "export-csv" | "export-excel" | "export-sql" | "clone" | "set-null" | "compare" | "sum" | "paste" | "paste-delimited" | "snapshot";
+  | "copy-select" | "copy-equals" | "export-csv" | "export-excel" | "export-sql" | "export-advanced"
+  | "clone" | "set-null" | "compare" | "sum" | "paste" | "paste-delimited" | "snapshot";
 const props = defineProps<{ visible: boolean; x: number; y: number; mode: "cells" | "rows";
   canIn: boolean; canSelect?: boolean; canEquals?: boolean; canInsert: boolean; canUpdate: boolean; canDelete: boolean;
   canCompare: boolean; canSum: boolean; canSetNull?: boolean;
@@ -94,7 +97,7 @@ watch([() => props.visible, () => props.x, () => props.y], async ([visible], pre
 });
 function selectCommand(index: string): void {
   if (["copy-data", "copy-data-escaped", "copy-in", "copy-all", "copy-all-escaped", "copy-insert", "copy-select", "copy-equals", "copy-update", "copy-delete",
-    "export-csv", "export-excel", "export-sql", "clone", "set-null", "compare", "sum", "paste", "paste-delimited", "snapshot"].includes(index)) {
+    "export-csv", "export-excel", "export-sql", "export-advanced", "clone", "set-null", "compare", "sum", "paste", "paste-delimited", "snapshot"].includes(index)) {
     emit("command", index as DataMenuCommand); emit("close");
   }
 }
@@ -122,4 +125,5 @@ onBeforeUnmount(removeListeners);
 .result-data-context-menu>.el-menu>.el-menu-item:first-of-type{margin-top:2px;border-top:1px solid var(--db-border-soft);border-radius:0;padding-top:2px}
 .result-data-context-submenu{border-radius:10px}.result-data-context-submenu .el-menu{min-width:190px;padding:5px}
 .result-data-context-submenu .el-menu-item{height:32px;border-radius:7px;line-height:32px}
+.result-data-context-submenu .export-advanced-menu-item{margin-top:3px;border-top:1px solid var(--db-border-soft);border-radius:0 0 7px 7px;padding-top:2px;color:var(--db-accent);font-weight:500}
 </style>

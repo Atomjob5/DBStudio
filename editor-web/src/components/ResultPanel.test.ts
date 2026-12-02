@@ -2216,4 +2216,123 @@ describe("ResultPanel streaming rendering", () => {
     ]);
     expect(queries.executions["editor-dup"].results[0].rows[2]).toEqual([null, "1", null]);
   });
+
+  it("exports all exportable result sets from toolbar and opens advanced export wizard from toolbar and context menus", async () => {
+    const queries = useQueryStore();
+    queries.start("editor-exp", "exec-exp");
+    queries.addResult("editor-exp", {
+      resultIndex: 0,
+      sql: "select id, status from orders",
+      type: "QUERY",
+      columns: ["ID", "STATUS"],
+      columnDetails: [
+        { label: "ID", name: "ID", remarks: "", catalog: "", schema: "", table: "ORDERS", typeName: "BIGINT" },
+        { label: "STATUS", name: "STATUS", remarks: "状态 (A-草稿)", catalog: "", schema: "", table: "ORDERS", typeName: "VARCHAR" }
+      ],
+      rows: [["1", "A"]],
+      updateCount: -1,
+      truncated: false,
+      durationMs: 2,
+      complete: true
+    });
+    queries.addResult("editor-exp", {
+      resultIndex: 1,
+      sql: "update orders set status = 'B'",
+      type: "DML",
+      columns: [],
+      rows: [],
+      updateCount: 1,
+      truncated: false,
+      durationMs: 1,
+      complete: true
+    });
+    queries.addResult("editor-exp", {
+      resultIndex: 2,
+      sql: "select cnt from stats",
+      type: "QUERY",
+      columns: ["CNT"],
+      columnDetails: [
+        { label: "CNT", name: "CNT", remarks: "总数", catalog: "", schema: "", table: "STATS", typeName: "BIGINT" }
+      ],
+      rows: [["42"]],
+      updateCount: -1,
+      truncated: false,
+      durationMs: 1,
+      complete: true
+    });
+    queries.complete("editor-exp", { busy: false });
+
+    const wrapper = mount(ResultPanel, {
+      attachTo: document.body,
+      props: { executions: queries.executionList("editor-exp"), activeResultIndex: "exec-exp" },
+      global: { plugins: [ElementPlus] }
+    });
+    await nextTick();
+
+    expect(wrapper.find(".result-export-count").exists()).toBe(false);
+    expect(wrapper.find(".result-export-menu-hint").exists()).toBe(false);
+
+    const exportDropdown = wrapper.find(".result-export-control").findComponent({ name: "ElDropdown" });
+
+    // Quick toolbar export sends both data result sets (skipping non-query DML resultIndex 1)
+    exportDropdown.vm.$emit("command", "excel");
+    await nextTick();
+    const quickEmitted = wrapper.emitted("export-result") ?? [];
+    expect(quickEmitted).toHaveLength(1);
+    expect(quickEmitted[0][0]).toMatchObject({
+      format: "excel",
+      scope: "visible",
+      editorId: "editor-exp",
+      targets: [
+        { executionId: "exec-exp", resultIndex: 0, columnRemarks: ["", "状态 (A-草稿)"] },
+        { executionId: "exec-exp", resultIndex: 2, columnRemarks: ["总数"] }
+      ]
+    });
+
+    // Toolbar advanced export opens wizard and emits headerOptions
+    exportDropdown.vm.$emit("command", "advanced");
+    await nextTick();
+    const wizard = wrapper.findComponent({ name: "ResultExportWizardDialog" });
+    expect(wizard.props("modelValue")).toBe(true);
+    expect(wizard.props("entryMode")).toBe("toolbar");
+    expect((wizard.props("candidates") as unknown[]).length).toBe(2);
+
+    wizard.vm.$emit("confirm", {
+      format: "csv",
+      dataScope: "visible",
+      targets: wizard.props("candidates"),
+      headerOptions: { mode: "comment", longCommentPolicy: "smart", maxCommentLength: 20, attachExcelNote: true }
+    });
+    await nextTick();
+    expect(wrapper.emitted("export-result")?.[1][0]).toMatchObject({
+      format: "csv",
+      headerOptions: { mode: "comment", longCommentPolicy: "smart", maxCommentLength: 20, attachExcelNote: true }
+    });
+
+    // Header context menu advanced export opens wizard in selection mode
+    const table = wrapper.findComponent({ name: "ResultVirtualGrid" });
+    const cols = table.props("columns") as Column[];
+    const headerVNode = cols[1].headerRenderer?.() as VNode;
+    headerVNode.props?.onContextmenu({ preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 20 });
+    await nextTick();
+    wrapper.findComponent({ name: "ResultHeaderContextMenu" }).vm.$emit("command", "export-advanced");
+    await nextTick();
+    expect(wizard.props("modelValue")).toBe(true);
+    expect(wizard.props("entryMode")).toBe("selection");
+
+    // Data context menu advanced export also opens wizard in selection mode
+    wizard.vm.$emit("update:modelValue", false);
+    await nextTick();
+    const rows = table.props("rows") as Array<{ sourceIndex: number; cells: Array<string | null> }>;
+    const cellVNode = cols[1].cellRenderer?.({ rowData: rows[0], rowIndex: 0 } as never) as VNode;
+    cellVNode.props?.onPointerdown({ button: 0, preventDefault: vi.fn(), ctrlKey: false, metaKey: false, shiftKey: false });
+    window.dispatchEvent(new Event("pointerup"));
+    await nextTick();
+    cellVNode.props?.onContextmenu({ preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 20, clientY: 30 });
+    await nextTick();
+    wrapper.findComponent({ name: "ResultDataContextMenu" }).vm.$emit("command", "export-advanced");
+    await nextTick();
+    expect(wizard.props("modelValue")).toBe(true);
+    expect(wizard.props("entryMode")).toBe("selection");
+  });
 });

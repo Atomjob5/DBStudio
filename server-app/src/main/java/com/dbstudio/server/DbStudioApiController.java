@@ -2389,27 +2389,70 @@ public final class DbStudioApiController {
         if (!"visible".equals(scope) && !"full".equals(scope)) {
             throw new ApiException("INVALID_EXPORT_SCOPE", "导出范围必须是 visible 或 full");
         }
-        final Object rawResultIndex = body == null ? null : body.get("resultIndex");
-        final int resultIndex = rawResultIndex == null ? -1 : exportIndex(rawResultIndex, "结果");
-        if (resultIndex < 0) throw new ApiException("INVALID_RESULT_INDEX", "结果序号无效");
-        final UUID executionId = resultExecution(editor, ApiPayloads.required(body, "executionId"));
-        if (editor.historicalExecution(executionId)) {
-            throw new ApiException("HISTORICAL_RESULT", "断线前结果快照不能通过服务端导出");
+        final ResultExportHeaderOptions headerOptions;
+        try {
+            headerOptions = ResultExportHeaderOptions.fromMap(ApiPayloads.object(body, "headerOptions"));
+        } catch (IllegalArgumentException exception) {
+            throw new ApiException("INVALID_EXPORT_OPTIONS", exception.getMessage());
         }
-        final StatementResult source = result(editor, executionId, resultIndex);
-        if (!source.hasRows()) throw new ApiException("RESULT_NOT_EXPORTABLE", "当前结果没有可导出的字段");
         final DatabaseContext context = workspace.requireEditorDatabase(editor);
-        final List<Integer> rows = "visible".equals(scope)
-                ? exportIndices(body, "rowIndices", source.rows().size(), "行", true) : Collections.<Integer>emptyList();
-        final List<Integer> columns = "visible".equals(scope)
-                ? exportIndices(body, "columnIndices", source.columns().size(), "字段", false) : allIndices(source.columns().size());
-        if ("sql".equals(format) && !resultExports.canExportSql(source, columns, context.provider().dialect())) {
-            throw new ApiException("SQL_EXPORT_UNSUPPORTED", "当前结果无法可靠映射到单一目标表");
+        final List<ResultExportService.ExportTarget> targets = new ArrayList<ResultExportService.ExportTarget>();
+        final Set<UUID> executionIds = new LinkedHashSet<UUID>();
+        Object rawTargets = body == null ? null : body.get("targets");
+        if (rawTargets instanceof List) {
+            List<?> rawList = (List<?>) rawTargets;
+            if (rawList.isEmpty()) {
+                throw new ApiException("INVALID_EXPORT_TARGET", "导出目标不能为空");
+            }
+            for (Object item : rawList) {
+                if (!(item instanceof Map)) {
+                    throw new ApiException("INVALID_EXPORT_TARGET", "导出目标格式无效");
+                }
+                @SuppressWarnings("unchecked")
+                Map<String, Object> entry = (Map<String, Object>) item;
+                targets.add(parseExportTarget(editor, entry, scope, executionIds));
+            }
+        } else {
+            targets.add(parseExportTarget(editor, body, scope, executionIds));
         }
-        workspace.beginResultExport(editor, executionId);
+        if ("sql".equals(format)) {
+            if (targets.size() == 1) {
+                ResultExportService.ExportTarget single = targets.get(0);
+                if (!resultExports.canExportSql(single.source(), single.columnIndices(), context.provider().dialect())) {
+                    throw new ApiException("SQL_EXPORT_UNSUPPORTED", "当前结果无法可靠映射到单一目标表");
+                }
+            } else {
+                boolean anySupported = false;
+                for (ResultExportService.ExportTarget target : targets) {
+                    if (resultExports.canExportSql(target.source(), target.columnIndices(), context.provider().dialect())) {
+                        anySupported = true;
+                        break;
+                    }
+                }
+                if (!anySupported) {
+                    throw new ApiException("SQL_EXPORT_UNSUPPORTED", "当前结果均无法可靠映射到单一目标表");
+                }
+            }
+        }
+        final List<UUID> acquiredExecutions = new ArrayList<UUID>(executionIds.size());
+        try {
+            for (UUID executionId : executionIds) {
+                workspace.beginResultExport(editor, executionId);
+                acquiredExecutions.add(executionId);
+            }
+        } catch (RuntimeException failure) {
+            for (UUID executionId : acquiredExecutions) {
+                workspace.endResultExport(editor, executionId);
+            }
+            throw failure;
+        }
         final java.util.concurrent.atomic.AtomicInteger exportState = new java.util.concurrent.atomic.AtomicInteger();
         final Runnable abandonBeforeStart = () -> {
-            if (exportState.compareAndSet(0, 2)) workspace.endResultExport(editor, executionId);
+            if (exportState.compareAndSet(0, 2)) {
+                for (UUID executionId : acquiredExecutions) {
+                    workspace.endResultExport(editor, executionId);
+                }
+            }
         };
         try {
             org.springframework.web.context.request.async.WebAsyncUtils.getAsyncManager(servletRequest)
@@ -2425,21 +2468,32 @@ public final class DbStudioApiController {
             try {
                 if ("full".equals(scope)) {
                     try (DatabaseSession session = context.openEditorSession()) {
-                        LOG.info("结果完整导出开始 workspace={} editor={} format={} resultIndex={} sqlFingerprint={}",
-                                workspaceId, editorId, format, resultIndex, SqlLogSupport.fingerprint(source.sql()));
-                        resultExports.writeFull(session, source, output, format, context.provider().dialect());
+                        LOG.info("结果完整导出开始 workspace={} editor={} format={} targets={} sqlFingerprint={}",
+                                workspaceId, editorId, format, targets.size(),
+                                SqlLogSupport.fingerprint(targets.get(0).source().sql()));
+                        resultExports.writeFullTargets(session, targets, output, format,
+                                context.provider().dialect(), headerOptions);
                     }
                 } else {
-                    resultExports.writeLoaded(source, output, format, rows, columns, context.provider().dialect());
+                    resultExports.writeLoadedTargets(targets, output, format,
+                            context.provider().dialect(), headerOptions);
                 }
             } catch (SQLException exception) {
                 throw new IOException("完整导出失败：" + SqlLogSupport.sanitizeMessage(exception.getMessage()), exception);
             } finally {
-                if (exportState.getAndSet(2) == 1) workspace.endResultExport(editor, executionId);
+                if (exportState.getAndSet(2) == 1) {
+                    for (UUID executionId : acquiredExecutions) {
+                        workspace.endResultExport(editor, executionId);
+                    }
+                }
             }
         };
-        String prefix = "full".equals(scope) ? "dbstudio-full-result" : "dbstudio-result";
-        String extension = "excel".equals(format) ? ".xlsx" : "sql".equals(format) ? ".sql" : ".csv";
+        boolean multi = targets.size() > 1;
+        boolean zipCsv = multi && "csv".equals(format);
+        String prefix = "full".equals(scope)
+                ? (multi ? "dbstudio-full-results" : "dbstudio-full-result")
+                : (multi ? "dbstudio-results" : "dbstudio-result");
+        String extension = zipCsv ? ".zip" : "excel".equals(format) ? ".xlsx" : "sql".equals(format) ? ".sql" : ".csv";
         try { return resultExportResponse(prefix + extension, format, responseBody); }
         catch (RuntimeException failure) { abandonBeforeStart.run(); throw failure; }
     }
@@ -3476,15 +3530,54 @@ public final class DbStudioApiController {
         return result;
     }
 
+    private static ResultExportService.ExportTarget parseExportTarget(EditorSession editor,
+                                                                      Map<String, Object> body,
+                                                                      String scope,
+                                                                      Set<UUID> executionIds) {
+        final Object rawResultIndex = body == null ? null : body.get("resultIndex");
+        final int resultIndex = rawResultIndex == null ? -1 : exportIndex(rawResultIndex, "结果");
+        if (resultIndex < 0) throw new ApiException("INVALID_RESULT_INDEX", "结果序号无效");
+        final UUID executionId = resultExecution(editor, ApiPayloads.required(body, "executionId"));
+        if (editor.historicalExecution(executionId)) {
+            throw new ApiException("HISTORICAL_RESULT", "断线前结果快照不能通过服务端导出");
+        }
+        final StatementResult source = result(editor, executionId, resultIndex);
+        if (!source.hasRows()) throw new ApiException("RESULT_NOT_EXPORTABLE", "当前结果没有可导出的字段");
+        final List<Integer> rows = "visible".equals(scope)
+                ? exportIndices(body, "rowIndices", source.rows().size(), "行", true) : Collections.<Integer>emptyList();
+        final List<Integer> columns = "visible".equals(scope)
+                ? exportIndices(body, "columnIndices", source.columns().size(), "字段", false) : allIndices(source.columns().size());
+        final String title = ApiPayloads.text(body, "title").trim();
+        final List<String> columnRemarks = parseColumnRemarks(body);
+        executionIds.add(executionId);
+        return new ResultExportService.ExportTarget(source, title, rows, columns, columnRemarks);
+    }
+
+    private static List<String> parseColumnRemarks(Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("columnRemarks");
+        if (!(raw instanceof List)) {
+            return Collections.emptyList();
+        }
+        List<?> values = (List<?>) raw;
+        List<String> remarks = new ArrayList<String>(values.size());
+        for (Object value : values) {
+            remarks.add(value == null ? "" : String.valueOf(value));
+        }
+        return remarks;
+    }
+
     private static ResponseEntity<StreamingResponseBody> resultExportResponse(String filename, String format,
                                                                                 StreamingResponseBody body) {
-        MediaType contentType = "excel".equals(format)
+        MediaType contentType = filename.endsWith(".zip")
+                ? MediaType.parseMediaType("application/zip")
+                : "excel".equals(format)
                 ? MediaType.parseMediaType(ConnectionWorkbookService.CONTENT_TYPE)
                 : "sql".equals(format)
                 ? new MediaType("text", "plain", StandardCharsets.UTF_8)
                 : new MediaType("text", "csv", StandardCharsets.UTF_8);
         return ResponseEntity.ok().contentType(contentType)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.CONTENT_DISPOSITION)
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
     }
 

@@ -26,6 +26,8 @@
           <el-menu-item index="export-csv" :disabled="!canExportCsv">CSV</el-menu-item>
           <el-menu-item index="export-excel" :disabled="!canExportExcel">Excel</el-menu-item>
           <el-menu-item index="export-sql" :disabled="!canExportSql">SQL 文件</el-menu-item>
+          <el-menu-item index="export-advanced" :disabled="!canExportCsv && !canExportExcel"
+                        class="export-advanced-menu-item">高级导出…</el-menu-item>
         </el-sub-menu>
         <el-menu-item index="sum" :disabled="!canSum">求和</el-menu-item>
         <el-menu-item index="move-left" :disabled="!canMoveLeft">移动到最左</el-menu-item>
@@ -39,7 +41,8 @@
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 export type HeaderMenuCommand = "copy-headers" | "copy-headers-with-remarks" | "copy-data"
-  | "copy-data-escaped" | "copy-all" | "copy-all-escaped" | "copy-in" | "export-csv" | "export-excel" | "export-sql"
+  | "copy-data-escaped" | "copy-all" | "copy-all-escaped" | "copy-in"
+  | "export-csv" | "export-excel" | "export-sql" | "export-advanced"
   | "sum" | "move-left" | "move-right" | "filter-only" | "filter-exclude";
 
 const props = withDefaults(defineProps<{ visible: boolean; x: number; y: number; canCopyData: boolean;
@@ -61,7 +64,7 @@ watch(() => props.visible, async (visible) => {
 function selectCommand(index: string): void {
   if (["copy-headers", "copy-headers-with-remarks", "copy-data", "copy-data-escaped", "copy-all",
     "copy-all-escaped", "copy-in",
-    "export-csv", "export-excel", "export-sql", "sum", "move-left", "move-right",
+    "export-csv", "export-excel", "export-sql", "export-advanced", "sum", "move-left", "move-right",
     "filter-only", "filter-exclude"].includes(index)) {
     emit("command", index as HeaderMenuCommand);
     emit("close");
@@ -109,4 +112,8 @@ onBeforeUnmount(removeListeners);
 .result-header-context-submenu { border-radius: 10px; }
 .result-header-context-submenu .el-menu { min-width: 180px; padding: 5px; }
 .result-header-context-submenu .el-menu-item { height: 32px; border-radius: 7px; line-height: 32px; }
+.result-header-context-submenu .export-advanced-menu-item {
+  margin-top: 3px; border-top: 1px solid var(--db-border-soft); border-radius: 0 0 7px 7px; padding-top: 2px;
+  color: var(--db-accent); font-weight: 500;
+}
 </style>

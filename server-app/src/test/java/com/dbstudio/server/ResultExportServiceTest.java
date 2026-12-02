@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.dbstudio.desktop.csv.CsvService;
+import com.dbstudio.desktop.query.ResultColumn;
 import com.dbstudio.desktop.query.ResultMutationTarget;
 import com.dbstudio.desktop.query.StatementResult;
+import com.dbstudio.server.ResultExportHeaderOptions.HeaderMode;
+import com.dbstudio.server.ResultExportHeaderOptions.LongCommentPolicy;
 import com.dbstudio.spi.SqlDialect;
 import com.dbstudio.spi.SqlStatement;
 import com.dbstudio.spi.StatementType;
@@ -16,9 +19,15 @@ import java.sql.Types;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import org.apache.poi.ss.usermodel.Comment;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
@@ -70,6 +79,130 @@ class ResultExportServiceTest {
 
         String text = new String(output.toByteArray(), StandardCharsets.UTF_8);
         assertEquals("insert into sample(id, payload) values(1, X'ABCD');\n", text);
+    }
+
+    @Test
+    void writesAllHeaderModesAndSmartLongCommentWithExcelNote() throws Exception {
+        StatementResult result = commentedResult();
+        List<Integer> rows = Collections.singletonList(0);
+        List<Integer> cols = Arrays.asList(0, 1, 2);
+
+        // 1. COMMENT mode falls back to column name when remark is empty, and smart-trims + attaches Excel note
+        ByteArrayOutputStream commentExcel = new ByteArrayOutputStream();
+        ResultExportHeaderOptions commentOpts = new ResultExportHeaderOptions(
+                HeaderMode.COMMENT, LongCommentPolicy.SMART, 20, true);
+        service.writeLoaded(result, commentExcel, "excel", rows, cols, dialect(), commentOpts,
+                Collections.<String>emptyList());
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(commentExcel.toByteArray()))) {
+            XSSFSheet sheet = workbook.getSheetAt(0);
+            assertEquals("id", sheet.getRow(0).getCell(0).getStringCellValue());
+            assertEquals("状态", sheet.getRow(0).getCell(1).getStringCellValue());
+            assertEquals("订单异常风控拦截及人工复核处理规则详细说…", sheet.getRow(0).getCell(2).getStringCellValue());
+            Comment statusNote = sheet.getRow(0).getCell(1).getCellComment();
+            assertTrue(statusNote != null);
+            assertEquals("状态 (A-草稿, C-已确认, E-已生效)", statusNote.getString().getString());
+            assertEquals("99", sheet.getRow(1).getCell(0).getStringCellValue());
+        }
+
+        // 2. NAME_COMMENT mode
+        ByteArrayOutputStream nameCommentCsv = new ByteArrayOutputStream();
+        ResultExportHeaderOptions nameCommentOpts = new ResultExportHeaderOptions(
+                HeaderMode.NAME_COMMENT, LongCommentPolicy.SMART, 20, true);
+        service.writeLoaded(result, nameCommentCsv, "csv", rows, cols, dialect(), nameCommentOpts,
+                Collections.<String>emptyList());
+        String csvText = new String(nameCommentCsv.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(csvText.startsWith("id,status (状态),policy (订单异常风控拦截及人工复核处理规则详细说…)"));
+
+        // 3. TWO_ROWS mode with client-side override remarks
+        ByteArrayOutputStream twoRowsExcel = new ByteArrayOutputStream();
+        ResultExportHeaderOptions twoRowsOpts = new ResultExportHeaderOptions(
+                HeaderMode.TWO_ROWS, LongCommentPolicy.TRUNCATE, 10, false);
+        service.writeLoaded(result, twoRowsExcel, "excel", rows, cols, dialect(), twoRowsOpts,
+                Arrays.asList("主键编号", "", ""));
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(twoRowsExcel.toByteArray()))) {
+            XSSFSheet sheet = workbook.getSheetAt(0);
+            assertEquals("主键编号", sheet.getRow(1).getCell(0).getStringCellValue());
+            assertEquals("状态 (A-草稿,…", sheet.getRow(1).getCell(1).getStringCellValue());
+            assertTrue(sheet.getRow(1).getCell(1).getCellComment() == null);
+            assertEquals("99", sheet.getRow(2).getCell(0).getStringCellValue());
+        }
+
+        // 4. FULL policy cleans newlines in CSV
+        ByteArrayOutputStream fullCsv = new ByteArrayOutputStream();
+        ResultExportHeaderOptions fullOpts = new ResultExportHeaderOptions(
+                HeaderMode.COMMENT, LongCommentPolicy.FULL, 20, false);
+        service.writeLoaded(result, fullCsv, "csv", rows, cols, dialect(), fullOpts,
+                Collections.<String>emptyList());
+        String fullText = new String(fullCsv.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(fullText.contains("状态 (A-草稿, C-已确认, E-已生效)"));
+    }
+
+    @Test
+    void writesMultiResultExcelZipCsvAndSqlTargets() throws Exception {
+        StatementResult r1 = result();
+        StatementResult r2 = new StatementResult("select 1", StatementType.QUERY,
+                Arrays.asList("cnt"), Collections.emptyList(), null,
+                Collections.singletonList(Collections.singletonList("42")),
+                -1, false, Duration.ZERO, null);
+        List<ResultExportService.ExportTarget> targets = Arrays.asList(
+                new ResultExportService.ExportTarget(r1, "订单表/结果?", Arrays.asList(0, 1), Arrays.asList(0, 1),
+                        Arrays.asList("主键", "名称")),
+                new ResultExportService.ExportTarget(r2, "统计结果", Collections.singletonList(0),
+                        Collections.singletonList(0), Collections.singletonList("总数量"))
+        );
+        ResultExportHeaderOptions opts = new ResultExportHeaderOptions(
+                HeaderMode.NAME_COMMENT, LongCommentPolicy.SMART, 20, true);
+
+        // Multi-result Excel creates 2 distinct sheets with sanitized names
+        ByteArrayOutputStream excelOut = new ByteArrayOutputStream();
+        service.writeLoadedTargets(targets, excelOut, "excel", dialect(), opts);
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(excelOut.toByteArray()))) {
+            assertEquals(2, workbook.getNumberOfSheets());
+            assertEquals("订单表_结果_", workbook.getSheetName(0));
+            assertEquals("统计结果", workbook.getSheetName(1));
+            assertEquals("id (主键)", workbook.getSheetAt(0).getRow(0).getCell(0).getStringCellValue());
+            assertEquals("cnt (总数量)", workbook.getSheetAt(1).getRow(0).getCell(0).getStringCellValue());
+        }
+
+        // Multi-result CSV packs entries into ZIP
+        ByteArrayOutputStream zipOut = new ByteArrayOutputStream();
+        service.writeLoadedTargets(targets, zipOut, "csv", dialect(), opts);
+        Map<String, String> entries = new LinkedHashMap<String, String>();
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(zipOut.toByteArray()))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[1024];
+                int read;
+                while ((read = zip.read(chunk)) >= 0) {
+                    buf.write(chunk, 0, read);
+                }
+                entries.put(entry.getName(), new String(buf.toByteArray(), StandardCharsets.UTF_8));
+            }
+        }
+        assertEquals(2, entries.size());
+        assertTrue(entries.keySet().stream().anyMatch(name -> name.endsWith(".csv")));
+        assertTrue(entries.values().stream().anyMatch(body -> body.contains("cnt (总数量)") && body.contains("42")));
+
+        // Multi-result SQL skips non-single-table r2 and writes section comment for r1
+        ByteArrayOutputStream sqlOut = new ByteArrayOutputStream();
+        service.writeLoadedTargets(targets, sqlOut, "sql", dialect(), opts);
+        String sqlText = new String(sqlOut.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(sqlText.contains("-- === 订单表/结果? (sample) ==="));
+        assertTrue(sqlText.contains("insert into sample(id, name)"));
+        assertTrue(!sqlText.contains("统计结果"));
+    }
+
+    private StatementResult commentedResult() {
+        List<ResultColumn> details = Arrays.asList(
+                new ResultColumn("id", "id", "", "", "", "BIGINT", ""),
+                new ResultColumn("status", "status", "", "", "", "VARCHAR", "状态 (A-草稿,\nC-已确认, E-已生效)"),
+                new ResultColumn("policy", "policy", "", "", "", "VARCHAR",
+                        "订单异常风控拦截及人工复核处理规则详细说明超长测试文本"));
+        return new StatementResult("select id, status, policy from sample", StatementType.QUERY,
+                Arrays.asList("id", "status", "policy"), details, null,
+                Collections.singletonList(Arrays.asList("99", "C", "LOW")),
+                -1, false, Duration.ZERO, null);
     }
 
     private SqlDialect sqliteDialect() {

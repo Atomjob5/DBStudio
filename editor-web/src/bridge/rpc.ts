@@ -286,10 +286,17 @@ export class RpcClient {
       return;
     }
     const body = { ...request, clientId: this.browserClientId };
-    const blob = await this.fetchBlob(`/api/v1/workspaces/${this.workspaceId}/result-exports`, "POST", body, 120_000);
-    const prefix = request.scope === "full" ? "dbstudio-full-result" : "dbstudio-result";
-    const extension = request.format === "excel" ? "xlsx" : request.format === "sql" ? "sql" : "csv";
-    downloadBlob(blob, `${prefix}.${extension}`);
+    const { blob, filename } = await this.fetchBlobWithDisposition(
+      `/api/v1/workspaces/${this.workspaceId}/result-exports`, "POST", body, 120_000
+    );
+    const multi = (request.targets?.length ?? 1) > 1;
+    const prefix = request.scope === "full"
+      ? (multi ? "dbstudio-full-results" : "dbstudio-full-result")
+      : (multi ? "dbstudio-results" : "dbstudio-result");
+    const extension = multi && request.format === "csv"
+      ? "zip"
+      : request.format === "excel" ? "xlsx" : request.format === "sql" ? "sql" : "csv";
+    downloadBlob(blob, filename || `${prefix}.${extension}`);
   }
 
   private async initializeAuthentication(): Promise<void> {
@@ -559,6 +566,12 @@ export class RpcClient {
   }
 
   private async fetchBlob(path: string, method: string, body?: unknown, timeoutMs = 30_000): Promise<Blob> {
+    const result = await this.fetchBlobWithDisposition(path, method, body, timeoutMs);
+    return result.blob;
+  }
+
+  private async fetchBlobWithDisposition(path: string, method: string, body?: unknown,
+                                         timeoutMs = 30_000): Promise<{ blob: Blob; filename?: string }> {
     const controller = new AbortController(); const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
       const headers: Record<string, string> = {};
@@ -572,7 +585,9 @@ export class RpcClient {
         Object.assign(error, { code: failure.code, details: failure.details, requestId: failure.requestId });
         throw error;
       }
-      return response.blob();
+      const disposition = response.headers.get("content-disposition") || "";
+      const matched = disposition.match(/filename="?([^";]+)"?/i);
+      return { blob: await response.blob(), filename: matched?.[1]?.trim() || undefined };
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") throw new Error(`请求超时：${path}`);
       throw error;

@@ -197,3 +197,9 @@ export const ViewNodeIcon = /* @__PURE__ */ createIcon("ViewNodeIcon", [rect(3, 
 export const ColumnNodeIcon = /* @__PURE__ */ createIcon("ColumnNodeIcon", [rect(4, 4, 16, 16), path("M10 4v16M14 9h3M14 14h3")]);
 export const UploadCloudIcon = /* @__PURE__ */ createIcon("UploadCloudIcon", [path("M12 16V7m-4 4 4-4 4 4"), path("M20 16.5a4 4 0 0 0-1.2-7.8A6 6 0 0 0 7 7.5a4.5 4.5 0 0 0-.5 9")]);
 export const EmptyResultIcon = /* @__PURE__ */ createIcon("EmptyResultIcon", [...table, path("M13 13h5M13 17h3")]);
+export const AdvancedExportIcon = /* @__PURE__ */ createIcon("AdvancedExportIcon", [
+  path("M4 6h16M4 12h16M4 18h16", SECONDARY),
+  circle(9, 6, 2),
+  circle(15, 12, 2),
+  circle(11, 18, 2)
+]);
