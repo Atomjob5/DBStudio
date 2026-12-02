@@ -241,7 +241,7 @@ describe("App result loading status toolbar", () => {
     await nextTick();
 
     expect(vm.helpVisible).toBe(true);
-    expect(vm.helpInitialVersion).toBe("v1.5");
+    expect(vm.helpInitialVersion).toBe(`v${CURRENT_APP_VERSION}`);
     expect(wrapper.find('.app-toast-card[data-notification-id="system:upgrade"]').exists()).toBe(false);
     expect(wrapper.get('button[aria-label="更多操作"]').classes()).not.toContain("has-upgrade-dot");
     expect(window.localStorage.getItem(VERSION_LAST_SEEN_KEY)).toBe(CURRENT_APP_VERSION);

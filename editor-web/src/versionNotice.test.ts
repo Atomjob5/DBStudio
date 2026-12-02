@@ -25,6 +25,7 @@ describe("version upgrade notice", () => {
 
   it("compares semantic versions numerically", () => {
     expect(compareReleaseVersions("1.10.0", "1.3.0")).toBeGreaterThan(0);
+    expect(compareReleaseVersions("1.5.3", "1.5.2")).toBeGreaterThan(0);
     expect(compareReleaseVersions("1.5.2", "1.5.1")).toBeGreaterThan(0);
     expect(compareReleaseVersions("1.5.1", "1.5.0")).toBeGreaterThan(0);
     expect(compareReleaseVersions("v1.5.0", "1.5.0")).toBe(0);
@@ -42,7 +43,7 @@ describe("version upgrade notice", () => {
     expect(resolveUpgradeNotice("1.5.0")).toEqual({
       version: "1.5.0",
       previousVersion: "1.1.1",
-      helpVersion: "v1.5"
+      helpVersion: "v1.5.0"
     });
 
     markVersionSeen("1.5.0");
@@ -52,14 +53,14 @@ describe("version upgrade notice", () => {
     expect(resolveUpgradeNotice("1.5.1")).toEqual({
       version: "1.5.1",
       previousVersion: "1.5.0",
-      helpVersion: "v1.5"
+      helpVersion: "v1.5.1"
     });
 
     markVersionSeen("1.5.1");
-    expect(resolveUpgradeNotice("1.5.2")).toEqual({
-      version: "1.5.2",
+    expect(resolveUpgradeNotice("1.5.3")).toEqual({
+      version: "1.5.3",
       previousVersion: "1.5.1",
-      helpVersion: "v1.5"
+      helpVersion: "v1.5.3"
     });
   });
 
@@ -71,7 +72,7 @@ describe("version upgrade notice", () => {
     expect(resolveUpgradeNotice("1.5.0")).toEqual({
       version: "1.5.0",
       previousVersion: "1.1.1",
-      helpVersion: "v1.5"
+      helpVersion: "v1.5.0"
     });
 
     window.localStorage.setItem("dbstudio.release-notes.seen.v1.5.0", "1");

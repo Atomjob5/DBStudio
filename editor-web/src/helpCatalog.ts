@@ -2,12 +2,10 @@ import releases from "./helpReleases.json";
 
 type Commit = keyof typeof releases.firstRelease;
 export const pendingVersion = releases.pending;
-export const helpVersions = [...new Set([pendingVersion, ...releases.tags.slice().reverse().map(series)])];
+export const helpVersions = [...new Set([pendingVersion, ...releases.tags.slice().reverse()])];
 
-function series(tag: string): string { return tag.split(".").slice(0, 2).join("."); }
 function versionOf(commit: Commit): string {
-  const release = releases.firstRelease[commit];
-  return release ? series(release) : pendingVersion;
+  return releases.firstRelease[commit] ?? pendingVersion;
 }
 
 export interface HelpStep { text: string; commit: Commit; version: string }
@@ -50,7 +48,8 @@ export const helpCatalog = [
     topic("系统与环境", "d5c39b6", "按业务系统和环境组织数据库链接。", { kind: "tree", surface: "核心系统", target: "DEV", result: "本地开发库" },
       "在左侧「连接管理」的操作菜单选择「新增系统」，再为该系统新增环境。", "展开环境管理其链接；在筛选框输入系统、环境或链接名称可缩小目录。"),
     topic("连接配置", "b61681e", "保存数据库类型、地址和所属环境，供查询标签选用。", { kind: "detail", surface: "新增链接", target: "保存", result: "本地开发库" },
-      "在连接管理选择「新增链接」，指定系统、环境、数据库类型，按表单填写连接参数。", "已有链接可通过菜单编辑、克隆、重命名或删除。保存后在目标编辑标签的连接选择器中选用。"),
+      "在连接管理选择「新增链接」，指定系统、环境、数据库类型，按表单填写连接参数。", "已有链接可通过菜单编辑、克隆、重命名或删除。保存后在目标编辑标签的连接选择器中选用。",
+      added("3be8d10", "新建 SQLite 链接时，可点「浏览…」选择本地已存在的数据库文件，无需填写密码。")),
     topic("连接导入", "a2c2cf6", "批量导入链接，并按系统和环境归类。", { kind: "setting", surface: "归类所选", target: "应用分类", result: "核心系统 / DEV" },
       "在连接管理中选择「批量导入链接」。使用 Excel 时，先下载模板并填写系统、环境与连接参数，再导入预览。",
       added("4534d10", "也可拖入 Navicat 的 .ncx 或 DBeaver 的 .json，按需附加凭据文件。"),
@@ -110,7 +109,8 @@ export const helpCatalog = [
   ] },
   { title: "执行与事务", topics: [
     topic("执行范围", "b61681e", "按需要运行选区、光标处的语句或整个脚本。", { kind: "editor", surface: "SELECT 1;", target: "执行当前语句", result: "结果 1 → 1" },
-      "为当前标签选择连接。有选区时点击执行可运行选中的 SQL；无选区时将光标放在目标语句上。", "要运行整个编辑器的内容，从执行按钮下拉菜单选择「执行整个脚本」。"),
+      "为当前标签选择连接。有选区时点击执行可运行选中的 SQL；无选区时将光标放在目标语句上。", "要运行整个编辑器的内容，从执行按钮下拉菜单选择「执行整个脚本」。",
+      added("bc1202e", "查询运行中可点工具栏「取消执行」中止语句；若常规取消失败且存在未提交事务，按钮会降级为红色「强制断开」，确认后中断当前连接。")),
     topic("独立结果集", "0fc991d", "保留原查询结果，在新的结果标签查看本次执行。", { kind: "menu", surface: "执行", target: "在新结果集执行当前语句", result: "结果 2" },
       "在执行下拉菜单选择「在新结果集执行当前语句」。", "在下方结果标签间切换以查看两次输出，结束后可关闭临时结果。"),
     topic("超时预警", "3ae3b4d", "后台查询超过指定时间时发出提醒。", { kind: "setting", surface: "设置 · 编辑器", target: "SQL 执行超时预警", result: "5 分钟" },
@@ -163,7 +163,9 @@ export const helpCatalog = [
       "导入时选择数据库连接，从「更多操作 → 导入 CSV / TSV」选择文件，指定编码、分隔符和目标表，再点「预览文件」。",
       "将源字段映射到目标字段，留空可跳过对应列。核对前五行预览，确认列位置和编码后点「开始导入」。",
       "导出时从结果工具栏选择 CSV、Excel 或 SQL 文件。需要导出选区时，右键单元格、行号或表头选择「导出为」。SQL 导出需要能确定目标表。",
-      "结果标记为「已截断」时，可选择「导出可见数据」或「导出全部数据」。完整导出期间保持连接。"),
+      "结果标记为「已截断」时，可选择「导出可见数据」或「导出全部数据」。完整导出期间保持连接。",
+      added("77484bd", "存在多个结果集时，结果工具栏提供「导出全部 CSV」（打包为 ZIP）、「导出全部 Excel」（多 Sheet）与「导出全部 SQL」。"),
+      added("77484bd", "从结果工具栏或右键「导出为」选择「高级导出…」，可分步设置导出范围与「重新加载全部数据」开关、导出格式、四种表头展示方式及长注释精简/截断与 Excel 批注保留。")),
     topic("网格截图", "e90c707", "把选中的网格数据排版为可分享的 PNG。", { kind: "detail", surface: "截图预览", target: "保存 PNG", result: "orders.png" },
       "选择结果数据，从右键「导出为 → 截图」打开预览。", "可修改标题、主题、窗口按钮、转置、字段名、类型和描述、行号、换行及紧凑布局。核对预览后点「保存 PNG」。"),
   ] },
@@ -219,6 +221,10 @@ export const helpCatalog = [
       added("0116621", "快捷键与常规复制默认按原文输出；需要转义分隔符、引号或换行符时，右键单元格、行号或表头选择「复制数据（转义）」或「复制列名和数据（转义）」。")),
     topic("性能配置", "7b880b9", "设置大型结果释放后触发自动内存回收的条件。", { kind: "toggle", surface: "性能", target: "自动内存回收", result: "等待后端空闲" },
       "在设置的「性能」区域启用自动内存回收，并指定行数阈值。", "达到阈值的结果释放后，后端会等待空闲再请求回收，可在任务管理器查看等待状态。"),
+    topic("MCP 服务", "1342826", "向本机 AI 客户端暴露受控只读数据库能力。", { kind: "setting", surface: "MCP 服务", target: "配置 MCP 服务", result: "已启用 · 只读" },
+      "在「更多操作 → 设置 → MCP 服务」点击「配置 MCP 服务」，打开「启用本机 MCP 服务」开关并复制服务地址。",
+      "在「数据库授权」点击「管理」，勾选允许 AI 客户端只读访问的数据库连接（需先在连接配置中勾选「记住密码」）。",
+      "在「客户端接入」切换通用 JSON、Codex 或 cURL 格式并点击「复制配置」；需要撤销接入时点「重置令牌」或「断开全部」。"),
   ] },
 ];
 
@@ -228,6 +234,6 @@ export const availableHelpVersions = helpVersions.filter(version => helpCatalog.
 export function resolveHelpVersion(version: string): string {
   const normalized = version.replace(/^v/i, "").trim();
   if (!normalized) return "";
-  const seriesVersion = `v${normalized.split(".").slice(0, 2).join(".")}`;
-  return availableHelpVersions.includes(seriesVersion) ? seriesVersion : "";
+  const exactVersion = `v${normalized}`;
+  return availableHelpVersions.includes(exactVersion) ? exactVersion : "";
 }
