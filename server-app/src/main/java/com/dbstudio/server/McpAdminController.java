@@ -1,0 +1,174 @@
+package com.dbstudio.server;
+
+import com.dbstudio.desktop.security.SecretStoreException;
+import com.dbstudio.mcp.McpAccessPolicy;
+import com.dbstudio.mcp.McpConfig;
+import com.dbstudio.mcp.McpConfigService;
+import com.dbstudio.mcp.McpEditorBridge.EditorContextSnapshot;
+import com.dbstudio.mcp.McpJdbcPool;
+import com.dbstudio.mcp.McpSessionRegistry;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.servlet.http.HttpServletRequest;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * DBStudio 前端管理界面与编辑器上下文回传的本地 HTTP API。
+ */
+@RestController
+@RequestMapping("/api/v1")
+public final class McpAdminController {
+    private final McpConfigService configService;
+    private final McpAccessPolicy accessPolicy;
+    private final McpSessionRegistry sessionRegistry;
+    private final McpJdbcPool jdbcPool;
+    private final WorkspaceMcpEditorBridge editorBridge;
+    private final WorkspaceRegistry workspaces;
+
+    public McpAdminController(McpConfigService configService,
+                              McpAccessPolicy accessPolicy,
+                              McpSessionRegistry sessionRegistry,
+                              McpJdbcPool jdbcPool,
+                              WorkspaceMcpEditorBridge editorBridge,
+                              WorkspaceRegistry workspaces) {
+        this.configService = configService;
+        this.accessPolicy = accessPolicy;
+        this.sessionRegistry = sessionRegistry;
+        this.jdbcPool = jdbcPool;
+        this.editorBridge = editorBridge;
+        this.workspaces = workspaces;
+    }
+
+    @GetMapping("/mcp/config")
+    public Map<String, Object> getConfig(HttpServletRequest request) throws SQLException, SecretStoreException {
+        McpConfig config = configService.loadConfig();
+        return buildStatusPayload(config, request);
+    }
+
+    @PutMapping("/mcp/config")
+    public Map<String, Object> updateConfig(@RequestBody(required = false) McpConfig body,
+                                            HttpServletRequest request) throws SQLException, SecretStoreException {
+        McpConfig saved = configService.saveConfig(body == null ? McpConfig.defaults() : body);
+        return buildStatusPayload(saved, request);
+    }
+
+    @PostMapping("/mcp/token/reveal")
+    public Map<String, Object> revealToken() throws SecretStoreException {
+        String token = configService.ensureToken();
+        return ApiPayloads.map(
+                "token", token,
+                "maskedToken", configService.maskedToken(),
+                "tokenConfigured", true);
+    }
+
+    @PostMapping("/mcp/token/rotate")
+    public Map<String, Object> rotateToken() throws SecretStoreException {
+        String token = configService.rotateToken();
+        sessionRegistry.invalidateAll();
+        return ApiPayloads.map(
+                "token", token,
+                "maskedToken", configService.maskedToken(),
+                "tokenConfigured", true,
+                "activeSessions", sessionRegistry.activeCount());
+    }
+
+    @DeleteMapping("/mcp/sessions")
+    public Map<String, Object> clearSessions() {
+        sessionRegistry.invalidateAll();
+        jdbcPool.invalidateAll();
+        return ApiPayloads.map(
+                "cleared", true,
+                "activeSessions", sessionRegistry.activeCount());
+    }
+
+    @PostMapping("/workspaces/{workspaceId}/mcp/editor-context")
+    public Map<String, Object> submitEditorContext(@PathVariable String workspaceId,
+                                                   @RequestBody Map<String, Object> body) {
+        workspaces.require(workspaceId);
+        String requestId = ApiPayloads.required(body, "requestId");
+        boolean available = ApiPayloads.bool(body, "available", false);
+        String editorId = ApiPayloads.text(body, "editorId");
+        String title = ApiPayloads.text(body, "title");
+        String connectionId = ApiPayloads.text(body, "connectionId");
+        String namespace = ApiPayloads.text(body, "namespace");
+        String fullSql = ApiPayloads.text(body, "fullSql");
+        String selectedSql = ApiPayloads.text(body, "selectedSql");
+        String currentStatementSql = ApiPayloads.text(body, "currentStatementSql");
+        int cursorOffset = intValue(body, "cursorOffset", 0);
+        String message = ApiPayloads.text(body, "message");
+        EditorContextSnapshot snapshot = new EditorContextSnapshot(
+                available,
+                available ? "live_editor" : "none",
+                workspaceId,
+                editorId,
+                title,
+                connectionId,
+                namespace,
+                fullSql,
+                selectedSql,
+                currentStatementSql,
+                cursorOffset,
+                message);
+        boolean accepted = editorBridge.completeCapture(workspaceId, requestId, snapshot);
+        return ApiPayloads.map("accepted", accepted);
+    }
+
+    private Map<String, Object> buildStatusPayload(McpConfig config, HttpServletRequest request)
+            throws SQLException, SecretStoreException {
+        McpAccessPolicy.ScopeSummary summary = accessPolicy.summarize(config);
+        Map<String, McpAccessPolicy.PasswordStatus> rawPasswordStatus = accessPolicy.passwordStatusByProfileId();
+        Map<String, Map<String, Object>> passwordStatus = new LinkedHashMap<String, Map<String, Object>>();
+        for (Map.Entry<String, McpAccessPolicy.PasswordStatus> entry : rawPasswordStatus.entrySet()) {
+            passwordStatus.put(entry.getKey(), ApiPayloads.map(
+                    "requiresPassword", entry.getValue().requiresPassword(),
+                    "hasSavedPassword", entry.getValue().hasSavedPassword()));
+        }
+
+        List<Map<String, Object>> unsaved = new ArrayList<Map<String, Object>>();
+        for (McpAccessPolicy.AuthorizedConnection conn : accessPolicy.findUnsavedPasswordProfiles(config.scope())) {
+            unsaved.add(ApiPayloads.map(
+                    "connectionId", conn.saved().profile().id().toString(),
+                    "name", conn.saved().profile().name(),
+                    "systemName", conn.system().name(),
+                    "environmentName", conn.environment().name()));
+        }
+
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("config", config);
+        result.put("endpointUrl", "http://127.0.0.1:" + request.getLocalPort() + "/mcp");
+        result.put("tokenConfigured", configService.isTokenConfigured());
+        result.put("maskedToken", configService.maskedToken());
+        result.put("activeSessions", sessionRegistry.activeCount());
+        result.put("summary", ApiPayloads.map(
+                "connectionCount", summary.connectionCount(),
+                "environmentCount", summary.environmentCount(),
+                "systemCount", summary.systemCount()));
+        result.put("passwordStatus", passwordStatus);
+        result.put("unsavedPasswordConnections", unsaved);
+        return result;
+    }
+
+    private static int intValue(Map<String, Object> body, String key, int fallback) {
+        if (body == null) return fallback;
+        Object raw = body.get(key);
+        if (raw instanceof Number) return ((Number) raw).intValue();
+        if (raw instanceof String) {
+            try {
+                return Integer.parseInt(((String) raw).trim());
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+}

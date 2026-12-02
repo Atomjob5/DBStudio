@@ -94,8 +94,8 @@ describe("SettingsDrawer compact result settings", () => {
     await flushPromises();
     const rows = wrapper.findAll("button.navigation-setting-row");
 
-    expect(rows).toHaveLength(3);
-    expect(rows.map((row) => row.text())).toEqual(["配置配色方案", "配置快捷键", "管理 SQL 片段"]);
+    expect(rows).toHaveLength(4);
+    expect(rows.map((row) => row.text())).toEqual(["配置配色方案", "配置快捷键", "配置 MCP 服务", "管理 SQL 片段"]);
     expect(rows.every((row) => row.attributes("type") === "button")).toBe(true);
     expect(rows.every((row) => row.find(".setting-label > span").exists())).toBe(true);
     expect(rows.every((row) => row.find(".navigation-setting-arrow").exists())).toBe(true);
@@ -105,8 +105,10 @@ describe("SettingsDrawer compact result settings", () => {
     await rows[0].trigger("click");
     await rows[1].trigger("click");
     await rows[2].trigger("click");
+    await rows[3].trigger("click");
     expect(wrapper.emitted("openAppearance")).toHaveLength(1);
     expect(wrapper.emitted("openShortcuts")).toHaveLength(1);
+    expect(wrapper.emitted("openMcp")).toHaveLength(1);
     expect(wrapper.emitted("openCompletionSnippets")).toHaveLength(1);
     wrapper.unmount();
   });
@@ -184,6 +186,8 @@ describe("SettingsDrawer compact result settings", () => {
     await wrapper.findAll(".navigation-setting-row")[1].trigger("click");
     expect(wrapper.emitted("openShortcuts")).toHaveLength(1);
     await wrapper.findAll(".navigation-setting-row")[2].trigger("click");
+    expect(wrapper.emitted("openMcp")).toHaveLength(1);
+    await wrapper.findAll(".navigation-setting-row")[3].trigger("click");
     expect(wrapper.emitted("openCompletionSnippets")).toHaveLength(1);
     wrapper.unmount();
   });

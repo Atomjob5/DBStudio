@@ -30,6 +30,9 @@ import com.dbstudio.desktop.query.StatementResult;
 import com.dbstudio.desktop.security.SecretStore;
 import com.dbstudio.desktop.web.EditorSessionRegistry.EditorSession;
 import com.dbstudio.desktop.web.RpcException;
+import com.dbstudio.mcp.McpJdbcPool;
+import com.dbstudio.mcp.McpJsonRpcHandler;
+import com.dbstudio.mcp.McpSessionRegistry;
 import com.dbstudio.spi.ColumnInfo;
 import com.dbstudio.spi.CompletionColumnComments;
 import com.dbstudio.spi.CompletionMetadataListener;
@@ -208,6 +211,9 @@ public final class DbStudioApiController {
     private final ObjectMapper objectMapper;
     private final ConnectionWorkbookService connectionWorkbooks;
     private final ConnectionProfileCloneService connectionClones;
+    private final McpJdbcPool mcpJdbcPool;
+    private final McpSessionRegistry mcpSessionRegistry;
+    private final McpJsonRpcHandler mcpJsonRpcHandler;
     private final CompletionSnapshotService completionSnapshots = new CompletionSnapshotService();
 
     public DbStudioApiController(ProviderRegistry providers, ConnectionProfileRepository profiles,
@@ -218,7 +224,10 @@ public final class DbStudioApiController {
                                  ConfigurableApplicationContext application,
                                  WorkspaceRepository workspaceRepository, ApplicationRunLifecycle runLifecycle,
                                  ObjectMapper objectMapper, ConnectionWorkbookService connectionWorkbooks,
-                                 ConnectionProfileCloneService connectionClones) {
+                                 ConnectionProfileCloneService connectionClones,
+                                 McpJdbcPool mcpJdbcPool,
+                                 McpSessionRegistry mcpSessionRegistry,
+                                 McpJsonRpcHandler mcpJsonRpcHandler) {
         this.providers = providers; this.profiles = profiles; this.catalog = catalog; this.history = history;
         this.settings = settings; this.secrets = secrets; this.csv = csv; this.resultExports = resultExports;
         this.workspaces = workspaces; this.application = application;
@@ -226,6 +235,9 @@ public final class DbStudioApiController {
         this.objectMapper = objectMapper;
         this.connectionWorkbooks = connectionWorkbooks;
         this.connectionClones = connectionClones;
+        this.mcpJdbcPool = mcpJdbcPool;
+        this.mcpSessionRegistry = mcpSessionRegistry;
+        this.mcpJsonRpcHandler = mcpJsonRpcHandler;
     }
 
     @PutMapping("/workspaces/{workspaceId}")
@@ -324,6 +336,7 @@ public final class DbStudioApiController {
         Object rows = body == null ? null : body.get("rows");
         Map<String, Object> result = connectionWorkbooks.commit(rows);
         cacheImportedPasswords(workspace, rows, result);
+        mcpJdbcPool.invalidateAll();
         connectionsChanged();
         return result;
     }
@@ -359,7 +372,10 @@ public final class DbStudioApiController {
 
     @DeleteMapping("/connection-systems/{id}")
     public Map<String, Object> deleteConnectionSystem(@PathVariable String id) throws SQLException {
-        catalog.deleteSystem(id); connectionsChanged(); return ApiPayloads.map("deleted", true);
+        catalog.deleteSystem(id);
+        mcpJdbcPool.invalidateAll();
+        connectionsChanged();
+        return ApiPayloads.map("deleted", true);
     }
 
     @PostMapping("/connection-environments")
@@ -380,7 +396,10 @@ public final class DbStudioApiController {
 
     @DeleteMapping("/connection-environments/{id}")
     public Map<String, Object> deleteConnectionEnvironment(@PathVariable String id) throws SQLException {
-        catalog.deleteEnvironment(id); connectionsChanged(); return ApiPayloads.map("deleted", true);
+        catalog.deleteEnvironment(id);
+        mcpJdbcPool.invalidateAll();
+        connectionsChanged();
+        return ApiPayloads.map("deleted", true);
     }
 
     @PostMapping("/workspaces/{workspaceId}/connection-profiles")
@@ -421,6 +440,7 @@ public final class DbStudioApiController {
         }
         if (!environmentId.equals(current.environmentId())) {
             profiles.moveToEnvironment(id, environmentId);
+            mcpJdbcPool.invalidateProfile(id);
             connectionsChanged();
         }
         SavedProfile moved = profiles.find(id).orElseThrow(
@@ -431,7 +451,9 @@ public final class DbStudioApiController {
     @DeleteMapping("/workspaces/{workspaceId}/connection-profiles/{profileId}")
     public Map<String, Object> deleteConnectionProfile(@PathVariable String workspaceId,
                                                         @PathVariable String profileId) throws Exception {
-        profiles.softDelete(profileId(profileId));
+        UUID id = profileId(profileId);
+        profiles.softDelete(id);
+        mcpJdbcPool.invalidateProfile(id);
         connectionsChanged();
         return ApiPayloads.map("deleted", true);
     }
@@ -2662,6 +2684,9 @@ public final class DbStudioApiController {
         }
         SavedProfile saved = profiles.find(profile.id()).orElseThrow(
                 () -> new ApiException("PROFILE_NOT_FOUND", "数据库链接保存失败"));
+        if (forcedId != null) {
+            mcpJdbcPool.invalidateProfile(saved.profile().id());
+        }
         connectionsChanged();
         return profileMap(saved);
     }
@@ -2944,6 +2969,7 @@ public final class DbStudioApiController {
 
     private void connectionsChanged() {
         workspaces.broadcast("connections.changed", ApiPayloads.map("revision", Instant.now().toString()));
+        mcpSessionRegistry.broadcastNotification(mcpJsonRpcHandler.resourcesChangedNotificationJson());
     }
 
     private static UUID profileId(String raw) {

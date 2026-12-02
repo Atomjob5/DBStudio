@@ -67,6 +67,7 @@ final class WorkspaceEventChannel implements AutoCloseable {
 
     private static boolean transientEvent(String type) {
         return type != null && (type.startsWith("query.") || type.startsWith("task.")
+                || type.startsWith("mcp.")
                 || "metadata.completionProgress".equals(type) || "jdbc.connections.changed".equals(type));
     }
 

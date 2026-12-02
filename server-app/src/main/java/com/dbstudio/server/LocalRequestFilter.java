@@ -1,24 +1,29 @@
 package com.dbstudio.server;
 
 import com.dbstudio.desktop.logging.SqlLogSupport;
+import com.dbstudio.desktop.security.SecretStoreException;
+import com.dbstudio.mcp.McpConfig;
+import com.dbstudio.mcp.McpConfigService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.UUID;
 import javax.servlet.FilterChain;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
-import org.springframework.http.MediaType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * 本机 HTTP 安全与诊断过滤器。
  *
- * <p>所有请求先校验 Loopback Host/Origin 和可选本地令牌，再建立短生命周期 MDC。请求结束后
- * 自动恢复线程上下文，防止 Tomcat 线程复用时串联上一次请求的 Workspace 或 requestId。</p>
+ * <p>所有 {@code /api/v1} 请求校验 Loopback Host/Origin 与可选浏览器会话令牌；
+ * {@code /mcp} 端点校验 Loopback Host、跨站 Origin、MCP 开关状态以及 Bearer 访问令牌。</p>
  */
 @Component
 public final class LocalRequestFilter extends OncePerRequestFilter {
@@ -27,11 +32,19 @@ public final class LocalRequestFilter extends OncePerRequestFilter {
     private final LocalAccessToken token;
     private final ObjectMapper mapper;
     private final WorkspaceRegistry workspaces;
+    private final McpConfigService mcpConfig;
 
     public LocalRequestFilter(LocalAccessToken token, ObjectMapper mapper, WorkspaceRegistry workspaces) {
+        this(token, mapper, workspaces, null);
+    }
+
+    @Autowired
+    public LocalRequestFilter(LocalAccessToken token, ObjectMapper mapper, WorkspaceRegistry workspaces,
+                              McpConfigService mcpConfig) {
         this.token = token;
         this.mapper = mapper;
         this.workspaces = workspaces;
+        this.mcpConfig = mcpConfig;
     }
 
     @Override
@@ -53,17 +66,23 @@ public final class LocalRequestFilter extends OncePerRequestFilter {
         long started = System.nanoTime();
         try (LoggingContext ignored = LoggingContext.open(requestId, workspaceId, clientId, null, null)) {
             LOG.debug("HTTP请求开始 method={} path={}", request.getMethod(), request.getRequestURI());
-            if (request.getRequestURI().startsWith("/api/v1")) {
+            String path = request.getRequestURI();
+            if ("/mcp".equals(path) || path.startsWith("/mcp/")) {
+                response.setHeader("Cache-Control", "no-store");
+                if (!handleMcpSecurity(request, response, requestId)) {
+                    return;
+                }
+            } else if (path.startsWith("/api/v1")) {
                 response.setHeader("Cache-Control", "no-store");
                 if (!validHost(request) || !validOrigin(request)) {
-                    LOG.warn("拒绝非本机HTTP请求 method={} path={}", request.getMethod(), request.getRequestURI());
+                    LOG.warn("拒绝非本机HTTP请求 method={} path={}", request.getMethod(), path);
                     reject(response, requestId, HttpServletResponse.SC_FORBIDDEN,
                             "LOCAL_ACCESS_REQUIRED", "请求来源不是当前 DBStudio 本地服务");
                     return;
                 }
-                boolean exchange = "/api/v1/auth/exchange".equals(request.getRequestURI());
+                boolean exchange = "/api/v1/auth/exchange".equals(path);
                 if (!exchange && !token.authenticated(request)) {
-                    LOG.warn("拒绝未认证HTTP请求 method={} path={}", request.getMethod(), request.getRequestURI());
+                    LOG.warn("拒绝未认证HTTP请求 method={} path={}", request.getMethod(), path);
                     reject(response, requestId, HttpServletResponse.SC_UNAUTHORIZED,
                             "UNAUTHORIZED", "本地会话未认证或已经失效");
                     return;
@@ -86,6 +105,62 @@ public final class LocalRequestFilter extends OncePerRequestFilter {
                     request.getRequestURI(), response.getStatus(),
                     (System.nanoTime() - started) / 1_000_000L);
         }
+    }
+
+    private boolean handleMcpSecurity(HttpServletRequest request, HttpServletResponse response, String requestId)
+            throws IOException {
+        if (!validMcpHost(request) || !validMcpOrigin(request)) {
+            LOG.warn("拒绝非法MCP来源请求 method={} path={}", request.getMethod(), request.getRequestURI());
+            reject(response, requestId, HttpServletResponse.SC_FORBIDDEN,
+                    "LOCAL_ACCESS_REQUIRED", "MCP 请求来源不是合法的本机地址");
+            return false;
+        }
+        if (mcpConfig == null) {
+            reject(response, requestId, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
+                    "MCP_UNAVAILABLE", "MCP 服务尚未初始化");
+            return false;
+        }
+        final McpConfig config;
+        try {
+            config = mcpConfig.loadConfig();
+        } catch (SQLException exception) {
+            LOG.warn("读取 MCP 配置失败", exception);
+            reject(response, requestId, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "MCP_CONFIG_ERROR", "无法读取 MCP 配置");
+            return false;
+        }
+        if (!config.enabled()) {
+            reject(response, requestId, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
+                    "MCP_DISABLED", "DBStudio MCP 服务尚未开启，请在 DBStudio 设置中启用");
+            return false;
+        }
+        String bearer = extractBearerToken(request);
+        boolean valid;
+        try {
+            valid = mcpConfig.verifyToken(bearer);
+        } catch (SecretStoreException exception) {
+            LOG.warn("校验 MCP 令牌失败", exception);
+            valid = false;
+        }
+        if (!valid) {
+            response.setHeader("WWW-Authenticate", "Bearer realm=\"dbstudio-mcp\"");
+            LOG.warn("拒绝未认证MCP请求 method={} path={}", request.getMethod(), request.getRequestURI());
+            reject(response, requestId, HttpServletResponse.SC_UNAUTHORIZED,
+                    "UNAUTHORIZED", "MCP 访问令牌缺失或无效");
+            return false;
+        }
+        return true;
+    }
+
+    private static String extractBearerToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header == null) return null;
+        String trimmed = header.trim();
+        if (trimmed.length() < 8) return null;
+        if ("bearer ".equalsIgnoreCase(trimmed.substring(0, 7))) {
+            return trimmed.substring(7).trim();
+        }
+        return null;
     }
 
     private static String protectedWorkspaceId(HttpServletRequest request) {
@@ -111,12 +186,31 @@ public final class LocalRequestFilter extends OncePerRequestFilter {
                 || (request.getLocalPort() == 80 && host.equals("127.0.0.1")));
     }
 
+    private boolean validMcpHost(HttpServletRequest request) {
+        String host = request.getHeader("Host");
+        if (host == null) return false;
+        int port = request.getLocalPort();
+        return host.equals("127.0.0.1:" + port)
+                || host.equalsIgnoreCase("localhost:" + port)
+                || (port == 80 && (host.equals("127.0.0.1") || host.equalsIgnoreCase("localhost")));
+    }
+
     private boolean validOrigin(HttpServletRequest request) {
         String origin = request.getHeader("Origin");
         if (origin == null || origin.isEmpty()) {
             return !"/api/v1/events".equals(request.getRequestURI());
         }
         return origin.equals("http://127.0.0.1:" + request.getLocalPort());
+    }
+
+    private boolean validMcpOrigin(HttpServletRequest request) {
+        String origin = request.getHeader("Origin");
+        if (origin == null || origin.isEmpty()) {
+            return true;
+        }
+        int port = request.getLocalPort();
+        return origin.equals("http://127.0.0.1:" + port)
+                || origin.equalsIgnoreCase("http://localhost:" + port);
     }
 
     private void reject(HttpServletResponse response, String requestId, int status, String code, String message)

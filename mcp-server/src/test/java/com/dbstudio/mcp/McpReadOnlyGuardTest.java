@@ -1,0 +1,48 @@
+package com.dbstudio.mcp;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.dbstudio.mysql.MySqlDatabaseProvider;
+import com.dbstudio.spi.DatabaseProvider;
+import com.dbstudio.sqlite.SqliteDatabaseProvider;
+import org.junit.jupiter.api.Test;
+
+class McpReadOnlyGuardTest {
+    private final DatabaseProvider mysql = new MySqlDatabaseProvider();
+    private final DatabaseProvider sqlite = new SqliteDatabaseProvider();
+
+    @Test
+    void allowsSafeReadOnlyQueries() {
+        assertTrue(McpReadOnlyGuard.inspect(mysql, "SELECT * FROM users WHERE id = 1").allowed());
+        assertTrue(McpReadOnlyGuard.inspect(mysql, "/* comment */\nSELECT REPLACE(name, 'a', 'b') FROM users").allowed());
+        assertTrue(McpReadOnlyGuard.inspect(mysql, "WITH cte AS (SELECT id FROM users) SELECT * FROM cte").allowed());
+        assertTrue(McpReadOnlyGuard.inspect(mysql, "SHOW TABLES").allowed());
+        assertTrue(McpReadOnlyGuard.inspect(mysql, "DESCRIBE users").allowed());
+        assertTrue(McpReadOnlyGuard.inspect(sqlite, "PRAGMA table_info('users')").allowed());
+        assertTrue(McpReadOnlyGuard.inspect(mysql, "SELECT 'DELETE FROM users' AS label").allowed());
+    }
+
+    @Test
+    void rejectsDmlDdlMultiStatementLockingAndExports() {
+        assertRejected(mysql, "", "EMPTY_SQL");
+        assertRejected(mysql, "INSERT INTO users(name) VALUES ('a')", "NON_QUERY_FORBIDDEN");
+        assertRejected(mysql, "UPDATE users SET name = 'a' WHERE id = 1", "NON_QUERY_FORBIDDEN");
+        assertRejected(mysql, "DELETE FROM users WHERE id = 1", "NON_QUERY_FORBIDDEN");
+        assertRejected(mysql, "DROP TABLE users", "NON_QUERY_FORBIDDEN");
+        assertRejected(mysql, "CREATE TABLE t (id INT)", "NON_QUERY_FORBIDDEN");
+        assertRejected(mysql, "SELECT 1; DELETE FROM users", "MULTI_STATEMENT_FORBIDDEN");
+        assertRejected(mysql, "SELECT * FROM users FOR UPDATE", "LOCKING_QUERY_FORBIDDEN");
+        assertRejected(sqlite, "WITH d AS (SELECT 1) DELETE FROM users", "NON_QUERY_FORBIDDEN");
+        assertRejected(mysql, "SELECT * FROM users INTO OUTFILE '/tmp/out.txt'", "FILE_EXPORT_FORBIDDEN");
+        assertRejected(sqlite, "PRAGMA writable_schema = ON", "NON_QUERY_FORBIDDEN");
+        assertRejected(mysql, "EXPLAIN ANALYZE SELECT * FROM users", "NON_QUERY_FORBIDDEN");
+    }
+
+    private static void assertRejected(DatabaseProvider provider, String sql, String expectedCode) {
+        McpReadOnlyGuard.ValidationResult result = McpReadOnlyGuard.inspect(provider, sql);
+        assertFalse(result.allowed(), "Expected rejection for: " + sql);
+        assertEquals(expectedCode, result.rejectionCode());
+    }
+}

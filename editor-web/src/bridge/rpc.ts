@@ -416,7 +416,11 @@ export class RpcClient {
   }
 
   private route(type: string, body: Record<string, unknown>): { path: string; method: string; body?: unknown } {
-    if (!this.workspaceId && !["settings.get", "settings.update", "history.list", "history.search", "history.detail", "history.filters"].includes(type)) {
+    if (!this.workspaceId && ![
+      "settings.get", "settings.update",
+      "history.list", "history.search", "history.detail", "history.filters",
+      "mcp.config.get", "mcp.config.update", "mcp.token.reveal", "mcp.token.rotate", "mcp.sessions.clear"
+    ].includes(type)) {
       throw new Error("尚未选择工作空间");
     }
     const ws = `/api/v1/workspaces/${this.workspaceId}`;
@@ -516,6 +520,12 @@ export class RpcClient {
       case "history.list": return { path: `/api/v1/history?limit=${encodeURIComponent(String(body.limit ?? 200))}`, method: "GET" };
       case "settings.get": return { path: "/api/v1/settings", method: "GET" };
       case "settings.update": return { path: "/api/v1/settings", method: "PUT", body };
+      case "mcp.config.get": return { path: "/api/v1/mcp/config", method: "GET" };
+      case "mcp.config.update": return { path: "/api/v1/mcp/config", method: "PUT", body };
+      case "mcp.token.reveal": return { path: "/api/v1/mcp/token/reveal", method: "POST", body: {} };
+      case "mcp.token.rotate": return { path: "/api/v1/mcp/token/rotate", method: "POST", body: {} };
+      case "mcp.sessions.clear": return { path: "/api/v1/mcp/sessions", method: "DELETE" };
+      case "mcp.editorContextReply": return { path: `${ws}/mcp/editor-context`, method: "POST", body };
       case "csv.preview": return { path: `${ws}/csv/preview`, method: "POST", body };
       case "csv.import": return { path: `${ws}/csv/imports`, method: "POST", body };
       case "app.closeDecision": return body.allow

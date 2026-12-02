@@ -4,6 +4,8 @@ import { historyContextId } from "../history";
 import { DEFAULT_SHORTCUT_BINDINGS, serializeShortcutBindings } from "../shortcuts";
 import { DEFAULT_COLOR_SCHEMES, serializeColorSchemeSettings } from "../appearance";
 import type { JvmMetrics } from "../jvmResources";
+import { cloneMcpConfig, createDefaultMcpConfig, findUnsavedPasswordConnections, summarizeScope,
+  type McpConfig, type McpPasswordStatus, type McpStatusResponse } from "../mcp";
 
 const mockJvm: JvmMetrics = {
   processId: 'demo', startedAt: Date.now(), javaVersion: '21 (演示)', javaVendor: 'Mock JVM', uptimeMs: 0,
@@ -112,6 +114,34 @@ const mockSettings: Record<string, string> = {
   "appearance.colorSchemes": serializeColorSchemeSettings(DEFAULT_COLOR_SCHEMES),
   "keyboard.shortcuts": serializeShortcutBindings(DEFAULT_SHORTCUT_BINDINGS),
 };
+let mockMcpConfig: McpConfig = createDefaultMcpConfig();
+let mockMcpToken = "dbst_mock_token_9f2a8c1b";
+let mockMcpSessions = 0;
+
+function buildMockMcpStatus(): McpStatusResponse {
+  const passwordStatus: Record<string, McpPasswordStatus> = {};
+  for (const profile of profiles) {
+    const usesPassword = profile.providerId !== "sqlite";
+    passwordStatus[profile.id] = {
+      requiresPassword: usesPassword,
+      hasSavedPassword: !usesPassword || Boolean(profile.rememberPassword),
+    };
+  }
+  return {
+    config: cloneMcpConfig(mockMcpConfig),
+    endpointUrl: "http://127.0.0.1:8088/mcp",
+    tokenConfigured: Boolean(mockMcpToken),
+    maskedToken: mockMcpToken.length > 10
+      ? `${mockMcpToken.slice(0, 7)}••••${mockMcpToken.slice(-4)}`
+      : "••••",
+    activeSessions: mockMcpSessions,
+    summary: summarizeScope(mockMcpConfig.scope, systems, environments, profiles),
+    passwordStatus,
+    unsavedPasswordConnections: findUnsavedPasswordConnections(
+      mockMcpConfig.scope, systems, environments, profiles, passwordStatus,
+    ),
+  };
+}
 
 function metadata(payload: Record<string, unknown>): unknown[] {
   if (payload.kind === "root") return [{ id: "catalog-demo", label: "eastwealthcrawler", kind: "catalog", leaf: false, catalog: "eastwealthcrawler" }];
@@ -587,5 +617,33 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
       || type === "files.folderColors" || type === "files.list") return [];
   if (type.startsWith("files.")) throw { code: "MOCK_FILES_UNAVAILABLE", message: "模拟模式不访问本机磁盘，请启动本地 Java 服务体验文件管理" };
   if (type === "query.cancel") return payload.force ? { aborted: true, alreadyCompleted: false } : { cancelled: true };
+  if (type === "mcp.config.get") return buildMockMcpStatus();
+  if (type === "mcp.config.update") {
+    mockMcpConfig = cloneMcpConfig(payload as Partial<McpConfig>);
+    if (!mockMcpConfig.enabled) mockMcpSessions = 0;
+    return buildMockMcpStatus();
+  }
+  if (type === "mcp.token.reveal") {
+    return {
+      token: mockMcpToken,
+      maskedToken: `${mockMcpToken.slice(0, 7)}••••${mockMcpToken.slice(-4)}`,
+      tokenConfigured: true,
+    };
+  }
+  if (type === "mcp.token.rotate") {
+    mockMcpToken = `dbst_mock_${Math.random().toString(36).slice(2, 12)}`;
+    mockMcpSessions = 0;
+    return {
+      token: mockMcpToken,
+      maskedToken: `${mockMcpToken.slice(0, 7)}••••${mockMcpToken.slice(-4)}`,
+      tokenConfigured: true,
+      activeSessions: 0,
+    };
+  }
+  if (type === "mcp.sessions.clear") {
+    mockMcpSessions = 0;
+    return { cleared: true, activeSessions: 0 };
+  }
+  if (type === "mcp.editorContextReply") return { accepted: true };
   return {};
 };

@@ -353,7 +353,8 @@
                   @update:execution-warning-minutes="updateExecutionWarningMinutes"
                   @clear-completion-caches="clearCompletionCaches" @open-shortcuts="openShortcutSettings"
                   @open-appearance="appearanceDrawer = true"
-                  @open-completion-snippets="openCompletionSnippetSettings" />
+                  @open-completion-snippets="openCompletionSnippetSettings"
+                  @open-mcp="mcpDrawer = true" />
   <AppearanceColorSchemeDrawer v-model="appearanceDrawer" :schemes="settings.colorSchemes" :active-mode="app.theme"
                                :saving="appearanceSaving"
                                @save="saveColorSchemes" />
@@ -362,6 +363,8 @@
                           @recording="settings.shortcutRecordingActive = $event" />
   <SqlSnippetSettingsDrawer v-model="completionSnippetDrawer" :snippets="settings.completionSnippets"
                             :saving="completionSnippetSaving" @update-snippets="updateCompletionSnippets" />
+  <McpSettingsDrawer v-model="mcpDrawer" :systems="connections.systems" :environments="connections.environments"
+                     :profiles="connections.profiles" :providers="connections.providers" />
   <CompletionSchemaDialog v-model="completionSchemaDialog" :namespaces="completionSchemaNamespaces"
                           :initial-selected-keys="completionSchemaInitialKeys" :refresh="completionSchemaRefresh"
                           @confirm="completeSchemaSelection" @cancel="cancelSchemaSelection" />
@@ -406,6 +409,7 @@ import ResultPanel from "./components/ResultPanel.vue";
 import SettingsDrawer from "./components/SettingsDrawer.vue";
 import ShortcutSettingsDrawer from "./components/ShortcutSettingsDrawer.vue";
 import SqlSnippetSettingsDrawer from "./components/SqlSnippetSettingsDrawer.vue";
+import McpSettingsDrawer from "./components/McpSettingsDrawer.vue";
 import AppNotificationStack from "./components/AppNotificationStack.vue";
 import AppStatusBar from "./components/AppStatusBar.vue";
 import NotificationCenterDrawer from "./components/NotificationCenterDrawer.vue";
@@ -431,6 +435,7 @@ import { serializeSqlCompletionSnippets } from "./completion/snippets";
 import { createExecutionNotificationScheduler } from "./executionNotifications";
 import { QueryEventBatcher } from "./resultEventBatcher";
 import { normalizeExecutionWarningMinutes, serializeExecutionWarningMinutes } from "./executionWarningSettings";
+import { extractCurrentSqlStatement } from "./mcp";
 import { markVersionSeen, resolveUpgradeNotice, type UpgradeNotice } from "./versionNotice";
 import {
   dismissNotificationToast,
@@ -473,6 +478,7 @@ const helpInitialVersion = ref("");
 const moreButton = ref<{ $el: HTMLButtonElement }>();
 const shortcutDrawer = ref(false); const shortcutSaving = ref(false); const csvDialog = ref(false);
 const completionSnippetDrawer = ref(false); const completionSnippetSaving = ref(false);
+const mcpDrawer = ref(false);
 const editorTabMenuBusy = ref(false);
 const leftWidth = ref<string | number>(248); const lastLeftWidth = ref(248); const editorHeight = ref("62%");
 const activeTool = ref<"objects" | "connections" | "files">("connections"); const panelOpen = ref(true);
@@ -494,6 +500,7 @@ const monacoEditor = ref<{
   runSelectionAction(action: SqlEditorSelectionAction): boolean;
   captureSqlTransformTarget(key?: string): SqlTransformTarget | undefined;
   applySqlTransform(target: SqlTransformTarget, replacement: string): SqlTransformApplyResult;
+  captureEditorContext(key?: string): { fullSql: string; selectedSql: string; cursorOffset: number } | undefined;
   registerExecutionSources(executionId: string, sources: QueryExecutionSource[], key?: string): void;
   releaseExecutionSources(executionId: string): void;
   releaseEditorSources(key?: string): void;
@@ -1739,6 +1746,29 @@ function installEventHandlers(): void {
     if (data.message && data.editorId === editors.activeId) app.status = data.message;
   }));
   disposers.push(rpc.on("connections.changed", () => { void refreshConnectionCatalog(); }));
+  disposers.push(rpc.on("mcp.editor.openSql", (raw) => {
+    const data = raw as { connectionId?: string; namespace?: string; title?: string; sql?: string };
+    const sql = typeof data.sql === "string" ? data.sql : "";
+    if (!sql.trim()) return;
+    const title = data.title?.trim() || "MCP SQL";
+    const connectionId = data.connectionId?.trim() || undefined;
+    const namespace = data.namespace?.trim() || "";
+    void newEditor(sql, undefined, title, undefined, false, connectionId)
+      .then((tab) => {
+        if (!tab) return;
+        const suffix = namespace ? `（建议命名空间：${namespace}）` : "";
+        notify.info(`已从 MCP 创建 SQL 草稿「${tab.title}」，未自动执行${suffix}`, {
+          title: "MCP SQL 草稿已打开",
+        });
+      })
+      .catch(reportError);
+  }));
+  disposers.push(rpc.on("mcp.editor.captureRequest", (raw) => {
+    const data = raw as { requestId?: string };
+    const requestId = data.requestId?.trim();
+    if (!requestId) return;
+    void handleMcpEditorCaptureRequest(requestId);
+  }));
   disposers.push(rpc.on("transaction.autoRolledBack", (raw) => {
     const data = raw as { message?: string };
     for (const tab of editors.tabs) if (tab.transactionDirty) {
@@ -2035,11 +2065,26 @@ function flushDrafts(): void {
 }
 
 async function newEditor(content = "", filePath?: string, title?: string, fileHandle?: FileSystemFileHandle,
-                         inheritActiveConnection = true): Promise<EditorTab | undefined> {
+                         inheritActiveConnection = true, explicitProfileId?: string): Promise<EditorTab | undefined> {
   await rpc.ensureOperational();
-  const inherited = inheritActiveConnection && editors.active?.connection && connections.current(editors.active.connection.id)
-    ? editors.active.connection.id : undefined;
-  const created = await rpc.request<{ id: string; title: string; connection?: EditorConnectionBinding; connectionState: EditorConnectionState }>("editor.create", inherited ? { profileId: inherited } : {});
+  const requestedProfileId = explicitProfileId && connections.current(explicitProfileId)
+    ? explicitProfileId
+    : inheritActiveConnection && editors.active?.connection && connections.current(editors.active.connection.id)
+      ? editors.active.connection.id
+      : undefined;
+  let created: { id: string; title: string; connection?: EditorConnectionBinding; connectionState: EditorConnectionState };
+  try {
+    created = await rpc.request<{ id: string; title: string; connection?: EditorConnectionBinding; connectionState: EditorConnectionState }>(
+      "editor.create",
+      requestedProfileId ? { profileId: requestedProfileId } : {},
+    );
+  } catch (error) {
+    if (!explicitProfileId) throw error;
+    created = await rpc.request<{ id: string; title: string; connection?: EditorConnectionBinding; connectionState: EditorConnectionState }>(
+      "editor.create",
+      {},
+    );
+  }
   const tab: EditorTab = { id: created.id, title: title ?? created.title, content, filePath, fileHandle,
     dirty: Boolean(content && !filePath), transactionDirty: false, busy: false,
     executionPhase: "idle", transactionOperation: "idle",
@@ -2048,6 +2093,45 @@ async function newEditor(content = "", filePath?: string, title?: string, fileHa
   scheduleDraft(tab.id);
   if (tab.connection) void ensureCompletionForEditor(tab);
   return tab;
+}
+
+function editorConnectionNamespace(connection?: EditorConnectionBinding): string {
+  if (!connection) return "";
+  if (connection.providerId === "sqlite") return "main";
+  return connection.settings.schema?.trim()
+    || connection.settings.database?.trim()
+    || connection.settings.catalog?.trim()
+    || "";
+}
+
+async function handleMcpEditorCaptureRequest(requestId: string): Promise<void> {
+  const tab = editors.active;
+  if (!tab) {
+    await rpc.request("mcp.editorContextReply", {
+      requestId,
+      available: false,
+      message: "当前工作空间没有激活的 SQL 编辑标签",
+    }).catch(() => undefined);
+    return;
+  }
+  const captured = monacoEditor.value?.captureEditorContext(tab.id);
+  const fullSql = captured ? captured.fullSql : editorContent(tab);
+  const selectedSql = captured ? captured.selectedSql : "";
+  const cursorOffset = captured ? captured.cursorOffset : 0;
+  const currentStatementSql = extractCurrentSqlStatement(fullSql, cursorOffset);
+  await rpc.request("mcp.editorContextReply", {
+    requestId,
+    available: true,
+    editorId: tab.id,
+    title: tab.title,
+    connectionId: tab.connection?.id ?? "",
+    namespace: editorConnectionNamespace(tab.connection),
+    fullSql,
+    selectedSql,
+    currentStatementSql,
+    cursorOffset,
+    message: "",
+  }).catch(() => undefined);
 }
 
 function markEditorDirty(change?: { editorId: string; content: string }): void {

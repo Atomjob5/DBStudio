@@ -181,6 +181,7 @@ public final class WorkspaceRegistry implements AutoCloseable {
         validateId(id);
         Workspace workspace = runtimes.get(id);
         if (workspace == null) throw new ApiException("WORKSPACE_NOT_OPEN", "工作空间尚未打开");
+        workspace.touch();
         return workspace;
     }
 
@@ -189,12 +190,16 @@ public final class WorkspaceRegistry implements AutoCloseable {
         if (clientId == null || !clientId.equals(owners.get(id))) {
             throw new ApiException("WORKSPACE_OWNERSHIP_REQUIRED", "当前窗口没有占用该工作空间");
         }
+        workspace.touch();
         return workspace;
     }
 
     synchronized void browserConnected(String id, String clientId) {
         if (!clientId.equals(owners.get(id))) throw new ApiException("WORKSPACE_OWNERSHIP_REQUIRED", "当前窗口没有占用该工作空间");
-        cancelTransactionExpiry(id); resultCleanup.cancel(id); require(id).browserConnected();
+        cancelTransactionExpiry(id); resultCleanup.cancel(id);
+        Workspace workspace = require(id);
+        workspace.touch();
+        workspace.browserConnected();
         LOG.info("Workspace事件通道已连接 workspaceId={} clientId={}", id, clientId);
     }
 

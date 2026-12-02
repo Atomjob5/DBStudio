@@ -921,6 +921,25 @@ function positionAfterText(startLineNumber: number, startColumn: number, text: s
     : { lineNumber: startLineNumber + lines.length - 1, column: lines.at(-1)!.length + 1 };
 }
 
+function captureEditorContext(key = props.modelKey): {
+  fullSql: string;
+  selectedSql: string;
+  cursorOffset: number;
+} | undefined {
+  const model = models.get(key);
+  if (!model) return undefined;
+  const fullSql = model.getValue();
+  const editor = instance.value;
+  if (!editor || editor.getModel() !== model) {
+    return { fullSql, selectedSql: "", cursorOffset: 0 };
+  }
+  const selection = editor.getSelection();
+  const selectedSql = selection && !selection.isEmpty() ? model.getValueInRange(selection) : "";
+  const position = editor.getPosition();
+  const cursorOffset = position ? model.getOffsetAt(position) : 0;
+  return { fullSql, selectedSql, cursorOffset };
+}
+
 defineExpose({
   getValue,
   setValue,
@@ -929,6 +948,7 @@ defineExpose({
   runSelectionAction,
   captureSqlTransformTarget,
   applySqlTransform,
+  captureEditorContext,
   registerExecutionSources,
   releaseExecutionSources,
   releaseEditorSources,

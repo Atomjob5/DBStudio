@@ -9,6 +9,7 @@ import com.dbstudio.desktop.persistence.ConnectionCatalogRepository;
 import com.dbstudio.desktop.persistence.QueryHistoryRepository;
 import com.dbstudio.desktop.persistence.SettingsRepository;
 import com.dbstudio.desktop.persistence.WorkspaceRepository;
+import com.dbstudio.desktop.security.MemorySecretStore;
 import com.dbstudio.desktop.security.SecretStore;
 import com.dbstudio.desktop.security.SystemSecretStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -64,7 +65,9 @@ public class AppConfiguration {
     @Bean public com.dbstudio.desktop.files.DirectoryBrowserService directoryBrowser() {
         return new com.dbstudio.desktop.files.DirectoryBrowserService();
     }
-    @Bean public SecretStore secretStore() { return new SystemSecretStore(); }
+    @Bean public SecretStore secretStore(@Value("${dbstudio.secret-store:system}") String mode) {
+        return "memory".equalsIgnoreCase(mode) ? new MemorySecretStore() : new SystemSecretStore();
+    }
     @Bean public CsvService csvService() { return new CsvService(); }
     @Bean public ResultExportService resultExportService(CsvService csv) {
         return new ResultExportService(csv);

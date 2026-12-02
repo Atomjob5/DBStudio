@@ -76,6 +76,7 @@ final class Workspace implements AutoCloseable {
     private final Map<UUID, Set<UUID>> disconnectedResults = new java.util.HashMap<UUID, Set<UUID>>();
     private final Map<UUID, Set<UUID>> abandonedResults = new java.util.HashMap<UUID, Set<UUID>>();
     private volatile boolean autoCommit;
+    private volatile long lastInteractionAt = System.currentTimeMillis();
     private static final long JDBC_TERMINAL_RETENTION_MILLIS = TimeUnit.MINUTES.toMillis(5);
 
     Workspace(String id, int maxRows, int streamBatchRows, boolean autoCommit,
@@ -116,6 +117,8 @@ final class Workspace implements AutoCloseable {
     String id() { return id; }
     String name() { return name; }
     void setName(String value) { name = value == null || value.trim().isEmpty() ? id : value.trim(); }
+    long lastInteractionAt() { return lastInteractionAt; }
+    void touch() { lastInteractionAt = System.currentTimeMillis(); }
     EditorSessionRegistry editors() { return editors; }
     WorkspaceEventChannel events() { return events; }
     int activeTasks() { return activeTasks.get(); }

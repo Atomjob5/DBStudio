@@ -29,6 +29,16 @@
         </button>
       </section>
 
+      <section class="settings-section mcp-settings">
+        <div class="section-heading">
+          <div><strong>MCP 服务</strong><span>向本机 AI 客户端暴露受控只读数据库能力</span></div>
+        </div>
+        <button type="button" class="navigation-setting-row" @click="$emit('openMcp')">
+          <span class="setting-label"><span>配置 MCP 服务</span></span>
+          <el-icon class="navigation-setting-arrow" aria-hidden="true"><ChevronRightIcon /></el-icon>
+        </button>
+      </section>
+
       <section class="settings-section editor-settings">
         <div class="section-heading"><div><strong>编辑器</strong><span>控制 SQL 编辑区域的显示与排版</span></div></div>
         <el-form-item class="compact-setting-row">
@@ -448,7 +458,7 @@ const emit = defineEmits<{ "update:modelValue": [value: boolean]; "update:theme"
   "update:completionCandidateLimit": [value: number];
   "update:completionPreciseMatchingEnabled": [value: boolean];
   "update:executionWarningMinutes": [value: number[]];
-  clearCompletionCaches: []; openShortcuts: []; openCompletionSnippets: [] }>();
+  clearCompletionCaches: []; openShortcuts: []; openCompletionSnippets: []; openMcp: [] }>();
 const executionWarningOptions = computed(() => [...new Set([
   ...DEFAULT_EXECUTION_WARNING_MINUTES,
   ...normalizeExecutionWarningMinutes(props.executionWarningMinutes)

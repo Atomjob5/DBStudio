@@ -25,6 +25,7 @@ public final class FatJarVerifier {
         if (!jarFile.isFile() || !distIndex.isFile()) throw new IllegalStateException("Build outputs are missing");
         try (ZipFile jar = new ZipFile(jarFile)) {
             assertNoNestedEditorWeb(jar);
+            requireLibrary(jar, "mcp-server-");
             requireLibrary(jar, "database-mysql-");
             requireLibrary(jar, "database-oracle-");
             requireLibrary(jar, "database-oceanbase-oracle-");

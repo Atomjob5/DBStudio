@@ -36,6 +36,7 @@
         <module>database-oceanbase-oracle</module>
         <module>database-sqlite</module>
         <module>application-core</module>
+        <module>mcp-server</module>
         <module>editor-web</module>
         <module>server-app</module>
     </modules>
