@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.dbstudio</groupId>
         <artifactId>dbstudio-parent</artifactId>
-        <version>1.5.3</version>
+        <version>1.5.4</version>
     </parent>
     <artifactId>mcp-server</artifactId>
     <name>DBStudio MCP Server Core</name>

@@ -3310,7 +3310,7 @@ test("help center covers every topic and preserves the active query", async ({ p
   await page.keyboard.press("Tab");
   await expect(version).toBeFocused();
   await version.press("v");
-  await expect(version).toHaveValue("v1.5.3");
+  await expect(version).toHaveValue("v1.5.4");
   await version.selectOption("");
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
@@ -3399,8 +3399,9 @@ test("help center covers every topic and preserves the active query", async ({ p
   const picker = dialog.getByRole("combobox", { name: "目录", exact: true });
   await expect(picker).toBeVisible();
   await checkHeader();
-  await expect(version.locator("option")).toHaveText(["全部版本", "v1.5.3", "v1.5.1", "v1.5.0", "v1.1.1", "v1.1.0", "v1.0.0"]);
+  await expect(version.locator("option")).toHaveText(["全部版本", "v1.5.4", "v1.5.3", "v1.5.1", "v1.5.0", "v1.1.1", "v1.1.0", "v1.0.0"]);
   for (const [release, title, topicVersion, step] of [
+    ["v1.5.4", "SQL 排版", "v1.0.0", "仙女棒图标"], ["v1.5.4", "数据导入导出", "v1.0.0", "重命名 Sheet"],
     ["v1.5.3", "复制格式", "v1.0.0", "按原文输出"], ["v1.5.3", "结果编辑", "v1.0.0", "SELECT a.field"],
     ["v1.5.3", "数据导入导出", "v1.0.0", "导出全部 CSV"],
     ["v1.5.1", "帮助中心", "v1.5.0", "查看新增功能"],
