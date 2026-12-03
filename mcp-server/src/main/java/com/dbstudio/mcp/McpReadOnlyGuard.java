@@ -10,8 +10,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -56,6 +58,14 @@ public final class McpReadOnlyGuard {
         SqlStatement statement = statements.get(0);
         String text = statement.text();
         List<SqlDiagnostic> diagnostics = dialect.syntaxDiagnostics(text);
+
+        if (statement.type() == StatementType.OTHER && !diagnostics.isEmpty()) {
+            String firstMessage = diagnostics.get(0).message();
+            String reason = firstMessage == null || firstMessage.trim().isEmpty()
+                    ? "SQL 语法错误，请检查关键字拼写与语句结构"
+                    : "SQL 语法错误: " + firstMessage;
+            return ValidationResult.rejected("SQL_SYNTAX_ERROR", reason, statement, diagnostics);
+        }
 
         if (statement.type() != StatementType.QUERY) {
             return ValidationResult.rejected("NON_QUERY_FORBIDDEN",
@@ -149,6 +159,22 @@ public final class McpReadOnlyGuard {
     public static SqlStatement requireReadOnlyQuery(DatabaseProvider provider, String rawSql) {
         ValidationResult result = inspect(provider, rawSql);
         if (!result.allowed()) {
+            if (!result.diagnostics().isEmpty()) {
+                List<Map<String, Object>> diagList = new ArrayList<Map<String, Object>>(result.diagnostics().size());
+                for (SqlDiagnostic d : result.diagnostics()) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("code", d.code());
+                    item.put("category", d.category());
+                    item.put("severity", d.severity());
+                    item.put("message", d.message());
+                    item.put("startOffset", d.startOffset());
+                    item.put("endOffset", d.endOffset());
+                    diagList.add(item);
+                }
+                Map<String, Object> details = new LinkedHashMap<String, Object>();
+                details.put("diagnostics", diagList);
+                throw new McpToolException(result.rejectionCode(), result.rejectionReason(), details, null);
+            }
             throw new McpToolException(result.rejectionCode(), result.rejectionReason());
         }
         return result.statement();

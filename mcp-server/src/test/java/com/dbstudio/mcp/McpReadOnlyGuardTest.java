@@ -40,6 +40,19 @@ class McpReadOnlyGuardTest {
         assertRejected(mysql, "EXPLAIN ANALYZE SELECT * FROM users", "NON_QUERY_FORBIDDEN");
     }
 
+    @Test
+    void reportsSyntaxErrorsDistinctFromNonQueryForbidden() {
+        McpReadOnlyGuard.ValidationResult mysqlSyntax = McpReadOnlyGuard.inspect(mysql, "selec * frm CUSTOMERS");
+        assertFalse(mysqlSyntax.allowed());
+        assertEquals("SQL_SYNTAX_ERROR", mysqlSyntax.rejectionCode());
+        assertFalse(mysqlSyntax.diagnostics().isEmpty());
+
+        McpReadOnlyGuard.ValidationResult sqliteSyntax = McpReadOnlyGuard.inspect(sqlite, "selec * frm CUSTOMERS");
+        assertFalse(sqliteSyntax.allowed());
+        assertEquals("SQL_SYNTAX_ERROR", sqliteSyntax.rejectionCode());
+        assertFalse(sqliteSyntax.diagnostics().isEmpty());
+    }
+
     private static void assertRejected(DatabaseProvider provider, String sql, String expectedCode) {
         McpReadOnlyGuard.ValidationResult result = McpReadOnlyGuard.inspect(provider, sql);
         assertFalse(result.allowed(), "Expected rejection for: " + sql);

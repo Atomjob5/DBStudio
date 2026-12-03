@@ -16,11 +16,13 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -46,6 +48,8 @@ public final class McpJdbcPool implements AutoCloseable {
     private static final long DEFAULT_MIN_LEASE_MILLIS = TimeUnit.SECONDS.toMillis(45);
     private static final long MIN_NETWORK_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(15);
     private static final long NETWORK_TIMEOUT_GRACE_MILLIS = TimeUnit.SECONDS.toMillis(15);
+    private static final long DEFAULT_HEALTH_CHECK_IDLE_MILLIS = TimeUnit.SECONDS.toMillis(30);
+    private static final long NAMESPACE_CACHE_TTL_MILLIS = TimeUnit.SECONDS.toMillis(60);
 
     private final SecretStore secrets;
     private final int maxPoolSize;
@@ -53,7 +57,10 @@ public final class McpJdbcPool implements AutoCloseable {
     private final long idleEvictMillis;
     private final long leaseGraceMillis;
     private final long minLeaseMillis;
+    private final long healthCheckIdleMillis;
     private final List<PoolEntry> entries = new ArrayList<PoolEntry>();
+    private final ConcurrentHashMap<UUID, CachedNamespaces> namespaceCache =
+            new ConcurrentHashMap<UUID, CachedNamespaces>();
     private final ScheduledExecutorService reaper;
     private final ExecutorService abortExecutor;
     private int pendingCreates;
@@ -61,22 +68,30 @@ public final class McpJdbcPool implements AutoCloseable {
 
     public McpJdbcPool(SecretStore secrets) {
         this(secrets, DEFAULT_MAX_POOL_SIZE, DEFAULT_ACQUIRE_TIMEOUT_MILLIS,
-                IDLE_EVICT_MILLIS, DEFAULT_LEASE_GRACE_MILLIS, DEFAULT_MIN_LEASE_MILLIS);
+                IDLE_EVICT_MILLIS, DEFAULT_LEASE_GRACE_MILLIS, DEFAULT_MIN_LEASE_MILLIS,
+                DEFAULT_HEALTH_CHECK_IDLE_MILLIS);
     }
 
     McpJdbcPool(SecretStore secrets, int maxPoolSize, long acquireTimeoutMillis,
                 long idleEvictMillis, long leaseGraceMillis) {
-        this(secrets, maxPoolSize, acquireTimeoutMillis, idleEvictMillis, leaseGraceMillis, 0L);
+        this(secrets, maxPoolSize, acquireTimeoutMillis, idleEvictMillis, leaseGraceMillis, 0L, 0L);
+    }
+
+    McpJdbcPool(SecretStore secrets, int maxPoolSize, long acquireTimeoutMillis,
+                long idleEvictMillis, long leaseGraceMillis, long healthCheckIdleMillis) {
+        this(secrets, maxPoolSize, acquireTimeoutMillis, idleEvictMillis, leaseGraceMillis, 0L, healthCheckIdleMillis);
     }
 
     private McpJdbcPool(SecretStore secrets, int maxPoolSize, long acquireTimeoutMillis,
-                        long idleEvictMillis, long leaseGraceMillis, long minLeaseMillis) {
+                        long idleEvictMillis, long leaseGraceMillis, long minLeaseMillis,
+                        long healthCheckIdleMillis) {
         this.secrets = secrets;
         this.maxPoolSize = Math.max(1, maxPoolSize);
         this.acquireTimeoutMillis = Math.max(0L, acquireTimeoutMillis);
         this.idleEvictMillis = Math.max(50L, idleEvictMillis);
         this.leaseGraceMillis = Math.max(10L, leaseGraceMillis);
         this.minLeaseMillis = Math.max(0L, minLeaseMillis);
+        this.healthCheckIdleMillis = Math.max(0L, healthCheckIdleMillis);
         this.reaper = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
             @Override public Thread newThread(Runnable runnable) {
                 Thread thread = new Thread(runnable, "dbstudio-mcp-pool-reaper");
@@ -119,7 +134,7 @@ public final class McpJdbcPool implements AutoCloseable {
             Connection jdbc = session.jdbcConnection();
             applyNetworkTimeout(jdbc, computeNetworkTimeoutMillis(timeoutSeconds));
             ensureNonAutoCommit(jdbc);
-            String resolvedNamespace = applyNamespaceIfRequested(target.provider(), session, requestedNamespace);
+            String resolvedNamespace = applyNamespaceIfRequested(target, session, requestedNamespace);
             if (enforceReadOnlyTransaction) {
                 enterReadOnlyTransaction(target.provider(), jdbc);
             }
@@ -140,6 +155,7 @@ public final class McpJdbcPool implements AutoCloseable {
 
     public void invalidateProfile(UUID profileId) {
         if (profileId == null) return;
+        namespaceCache.remove(profileId);
         List<DatabaseSession> toClose = new ArrayList<DatabaseSession>();
         synchronized (this) {
             Iterator<PoolEntry> iterator = entries.iterator();
@@ -158,7 +174,26 @@ public final class McpJdbcPool implements AutoCloseable {
         closeAllQuietly(toClose);
     }
 
+    public void invalidateSoft() {
+        namespaceCache.clear();
+        List<DatabaseSession> idleToClose = new ArrayList<DatabaseSession>();
+        synchronized (this) {
+            Iterator<PoolEntry> iterator = entries.iterator();
+            while (iterator.hasNext()) {
+                PoolEntry entry = iterator.next();
+                entry.invalidated = true;
+                if (!entry.inUse) {
+                    idleToClose.add(entry.session);
+                    iterator.remove();
+                }
+            }
+            notifyAll();
+        }
+        closeAllQuietly(idleToClose);
+    }
+
     public void invalidateAll() {
+        namespaceCache.clear();
         List<DatabaseSession> idleToClose = new ArrayList<DatabaseSession>();
         List<DatabaseSession> inUseToAbort = new ArrayList<DatabaseSession>();
         synchronized (this) {
@@ -184,99 +219,120 @@ public final class McpJdbcPool implements AutoCloseable {
 
         long acquireDeadline = System.currentTimeMillis() + acquireTimeoutMillis;
         PoolEntry reused = null;
+        long reusedIdleMillis = 0L;
         boolean reservedCreate = false;
-        List<DatabaseSession> toClose = new ArrayList<DatabaseSession>();
-        List<DatabaseSession> toAbort = new ArrayList<DatabaseSession>();
 
-        try {
-            synchronized (this) {
-                while (true) {
-                    if (closed) throw new McpToolException("MCP_DISABLED", "MCP 连接池已关闭");
-                    long now = System.currentTimeMillis();
-                    reclaimExpiredLeasesLocked(now, toAbort);
+        while (true) {
+            List<DatabaseSession> toClose = new ArrayList<DatabaseSession>();
+            List<DatabaseSession> toAbort = new ArrayList<DatabaseSession>();
+            reused = null;
+            reusedIdleMillis = 0L;
 
-                    Iterator<PoolEntry> iterator = entries.iterator();
-                    while (iterator.hasNext()) {
-                        PoolEntry entry = iterator.next();
-                        if (!entry.inUse && (entry.invalidated || !revision.equals(entry.revision))) {
-                            toClose.add(entry.session);
-                            iterator.remove();
-                            continue;
+            try {
+                synchronized (this) {
+                    while (true) {
+                        if (closed) throw new McpToolException("MCP_DISABLED", "MCP 连接池已关闭");
+                        long now = System.currentTimeMillis();
+                        reclaimExpiredLeasesLocked(now, toAbort);
+
+                        Iterator<PoolEntry> iterator = entries.iterator();
+                        while (iterator.hasNext()) {
+                            PoolEntry entry = iterator.next();
+                            if (!entry.inUse && (entry.invalidated || !revision.equals(entry.revision))) {
+                                toClose.add(entry.session);
+                                iterator.remove();
+                                continue;
+                            }
+                            if (!entry.inUse && entry.profileId.equals(profileId)) {
+                                reusedIdleMillis = Math.max(0L, now - entry.lastUsedAt);
+                                entry.inUse = true;
+                                entry.borrowedAt = now;
+                                entry.leaseDeadlineMillis = now + leaseTimeoutMillis;
+                                entry.lastUsedAt = now;
+                                reused = entry;
+                                break;
+                            }
                         }
-                        if (!entry.inUse && entry.profileId.equals(profileId)) {
-                            entry.inUse = true;
-                            entry.borrowedAt = now;
-                            entry.leaseDeadlineMillis = now + leaseTimeoutMillis;
-                            entry.lastUsedAt = now;
-                            reused = entry;
+                        if (reused != null) {
                             break;
                         }
-                    }
-                    if (reused != null) {
-                        break;
-                    }
 
-                    evictExcessIdleLocked(toClose);
-                    if (entries.size() + pendingCreates < maxPoolSize) {
-                        pendingCreates++;
-                        reservedCreate = true;
-                        break;
-                    }
+                        evictExcessIdleLocked(toClose);
+                        if (entries.size() + pendingCreates < maxPoolSize) {
+                            pendingCreates++;
+                            reservedCreate = true;
+                            break;
+                        }
 
-                    long remaining = acquireDeadline - now;
-                    if (remaining <= 0L) {
-                        throw new McpToolException("POOL_BUSY", "MCP 并发数据库连接已达上限，请稍后重试");
-                    }
-                    long waitMillis = remaining;
-                    long earliestLease = earliestLeaseDeadlineLocked();
-                    if (earliestLease > now) {
-                        waitMillis = Math.min(waitMillis, Math.max(1L, earliestLease - now));
-                    }
-                    try {
-                        wait(waitMillis);
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        throw new McpToolException("POOL_BUSY", "MCP 并发数据库连接已达上限，请稍后重试");
+                        long remaining = acquireDeadline - now;
+                        if (remaining <= 0L) {
+                            throw new McpToolException("POOL_BUSY", "MCP 并发数据库连接已达上限，请稍后重试");
+                        }
+                        long waitMillis = remaining;
+                        long earliestLease = earliestLeaseDeadlineLocked();
+                        if (earliestLease > now) {
+                            waitMillis = Math.min(waitMillis, Math.max(1L, earliestLease - now));
+                        }
+                        try {
+                            wait(waitMillis);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new McpToolException("POOL_BUSY", "MCP 并发数据库连接已达上限，请稍后重试");
+                        }
                     }
                 }
+            } finally {
+                closeAllQuietly(toClose);
+                abortAndCloseAsync(toAbort, "expiredLease");
             }
-        } finally {
-            closeAllQuietly(toClose);
-            abortAndCloseAsync(toAbort, "expiredLease");
-        }
 
-        if (reused != null) {
-            boolean healthy = false;
-            Throwable healthError = null;
-            try {
-                healthy = isConnectionHealthy(reused.session);
-            } catch (Throwable failure) {
-                healthError = failure;
+            if (reservedCreate) {
+                break;
             }
-            if (healthy) {
-                return reused;
-            }
-            synchronized (this) {
-                entries.remove(reused);
-                if (healthError == null && !closed && entries.size() + pendingCreates < maxPoolSize) {
-                    pendingCreates++;
-                    reservedCreate = true;
-                } else {
-                    notifyAll();
+
+            if (reused != null) {
+                boolean healthy = false;
+                Throwable healthError = null;
+                try {
+                    if (healthCheckIdleMillis > 0L && reusedIdleMillis < healthCheckIdleMillis) {
+                        healthy = !reused.session.isClosed();
+                    } else {
+                        healthy = isConnectionHealthy(reused.session);
+                    }
+                } catch (Throwable failure) {
+                    healthError = failure;
                 }
-            }
-            closeQuietly(reused.session);
-            if (healthError instanceof Error) {
-                throw (Error) healthError;
-            }
-            if (healthError instanceof RuntimeException) {
-                throw (RuntimeException) healthError;
-            }
-            if (!reservedCreate) {
+                boolean validReuse = false;
+                boolean removedReused = false;
+                synchronized (this) {
+                    if (healthy && !closed && !reused.invalidated && entries.contains(reused)) {
+                        validReuse = true;
+                    } else {
+                        removedReused = entries.remove(reused);
+                        if (healthError == null && !closed && entries.size() + pendingCreates < maxPoolSize) {
+                            pendingCreates++;
+                            reservedCreate = true;
+                        } else if (removedReused) {
+                            notifyAll();
+                        }
+                    }
+                }
+                if (validReuse) {
+                    return reused;
+                }
+                closeQuietly(reused.session);
+                if (healthError instanceof Error) {
+                    throw (Error) healthError;
+                }
+                if (healthError instanceof RuntimeException) {
+                    throw (RuntimeException) healthError;
+                }
+                if (reservedCreate) {
+                    break;
+                }
                 if (closed) {
                     throw new McpToolException("MCP_DISABLED", "MCP 连接池已关闭");
                 }
-                throw new McpToolException("POOL_BUSY", "MCP 并发数据库连接已达上限，请稍后重试");
             }
         }
 
@@ -511,13 +567,46 @@ public final class McpJdbcPool implements AutoCloseable {
         }
     }
 
-    private static String applyNamespaceIfRequested(DatabaseProvider provider, DatabaseSession session,
+    public void cacheNamespaces(McpAccessPolicy.AuthorizedConnection target, List<DatabaseNamespace> primary) {
+        if (target == null || primary == null) return;
+        UUID profileId = target.saved().profile().id();
+        String revision = target.saved().revision();
+        CachedNamespaces existing = namespaceCache.get(profileId);
+        List<DatabaseNamespace> extended = existing != null && revision.equals(existing.revision)
+                ? existing.extended : null;
+        namespaceCache.put(profileId, new CachedNamespaces(
+                revision, System.currentTimeMillis(),
+                Collections.unmodifiableList(new ArrayList<DatabaseNamespace>(primary)),
+                extended));
+    }
+
+    public DatabaseNamespace resolveTargetNamespace(McpAccessPolicy.AuthorizedConnection target,
+                                                    DatabaseSession session,
                                                     String requestedNamespace) throws SQLException {
+        if (requestedNamespace != null && !requestedNamespace.trim().isEmpty()) {
+            DatabaseNamespace matched = findNamespaceCached(target, session, requestedNamespace.trim());
+            if (matched == null) {
+                throw new McpToolException("NAMESPACE_NOT_FOUND", "未找到命名空间: " + requestedNamespace);
+            }
+            return matched;
+        }
+        List<DatabaseNamespace> all = listPrimaryNamespacesCached(target, session);
+        for (DatabaseNamespace ns : all) {
+            if (ns.current()) return ns;
+        }
+        if (!all.isEmpty()) return all.get(0);
+        return new DatabaseNamespace("", "", "", NamespaceKind.SCHEMA, true);
+    }
+
+    private String applyNamespaceIfRequested(McpAccessPolicy.AuthorizedConnection targetConnection,
+                                                   DatabaseSession session,
+                                                   String requestedNamespace) throws SQLException {
         if (requestedNamespace == null || requestedNamespace.trim().isEmpty()) {
             return currentNamespaceLabel(session);
         }
         String target = requestedNamespace.trim();
-        DatabaseNamespace matched = findNamespace(provider, session, target);
+        DatabaseProvider provider = targetConnection.provider();
+        DatabaseNamespace matched = findNamespaceCached(targetConnection, session, target);
         if (matched == null) {
             throw new McpToolException("NAMESPACE_NOT_FOUND", "未找到命名空间: " + target);
         }
@@ -537,6 +626,52 @@ public final class McpJdbcPool implements AutoCloseable {
             }
         }
         return matched.label();
+    }
+
+    private List<DatabaseNamespace> listPrimaryNamespacesCached(McpAccessPolicy.AuthorizedConnection target,
+                                                              DatabaseSession session) throws SQLException {
+        UUID profileId = target.saved().profile().id();
+        String revision = target.saved().revision();
+        long now = System.currentTimeMillis();
+        CachedNamespaces cached = namespaceCache.get(profileId);
+        if (cached != null && revision.equals(cached.revision)
+                && (now - cached.fetchedAtMillis) < NAMESPACE_CACHE_TTL_MILLIS) {
+            return cached.primary;
+        }
+        List<DatabaseNamespace> primary = Collections.unmodifiableList(
+                new ArrayList<DatabaseNamespace>(target.provider().metadata().listNamespaces(session)));
+        namespaceCache.put(profileId, new CachedNamespaces(revision, now, primary, null));
+        return primary;
+    }
+
+    private DatabaseNamespace findNamespaceCached(McpAccessPolicy.AuthorizedConnection target,
+                                                    DatabaseSession session,
+                                                    String requestedTarget) throws SQLException {
+        UUID profileId = target.saved().profile().id();
+        String revision = target.saved().revision();
+        long now = System.currentTimeMillis();
+        CachedNamespaces cached = namespaceCache.get(profileId);
+        if (cached != null && revision.equals(cached.revision)
+                && (now - cached.fetchedAtMillis) < NAMESPACE_CACHE_TTL_MILLIS) {
+            DatabaseNamespace hit = matchNamespace(cached.primary, requestedTarget);
+            if (hit != null) return hit;
+            if (cached.extended != null) {
+                hit = matchNamespace(cached.extended, requestedTarget);
+                if (hit != null) return hit;
+            }
+        }
+
+        List<DatabaseNamespace> primary = Collections.unmodifiableList(
+                new ArrayList<DatabaseNamespace>(target.provider().metadata().listNamespaces(session)));
+        DatabaseNamespace found = matchNamespace(primary, requestedTarget);
+        if (found != null) {
+            namespaceCache.put(profileId, new CachedNamespaces(revision, System.currentTimeMillis(), primary, null));
+            return found;
+        }
+        List<DatabaseNamespace> extended = Collections.unmodifiableList(
+                new ArrayList<DatabaseNamespace>(target.provider().metadata().listCompletionNamespaces(session)));
+        namespaceCache.put(profileId, new CachedNamespaces(revision, System.currentTimeMillis(), primary, extended));
+        return matchNamespace(extended, requestedTarget);
     }
 
     static DatabaseNamespace findNamespace(DatabaseProvider provider, DatabaseSession session, String target)
@@ -577,7 +712,7 @@ public final class McpJdbcPool implements AutoCloseable {
     private static boolean isConnectionHealthy(DatabaseSession session) {
         try {
             if (session == null || session.isClosed()) return false;
-            return session.jdbcConnection().isValid(2);
+            return session.jdbcConnection().isValid(1);
         } catch (SQLException | RuntimeException exception) {
             return false;
         }
@@ -593,6 +728,7 @@ public final class McpJdbcPool implements AutoCloseable {
 
     @Override
     public void close() {
+        namespaceCache.clear();
         List<PoolEntry> toClose;
         synchronized (this) {
             closed = true;
@@ -630,6 +766,21 @@ public final class McpJdbcPool implements AutoCloseable {
             this.provider = provider;
             this.profile = profile;
             this.session = session;
+        }
+    }
+
+    private static final class CachedNamespaces {
+        private final String revision;
+        private final long fetchedAtMillis;
+        private final List<DatabaseNamespace> primary;
+        private final List<DatabaseNamespace> extended;
+
+        private CachedNamespaces(String revision, long fetchedAtMillis,
+                                 List<DatabaseNamespace> primary, List<DatabaseNamespace> extended) {
+            this.revision = revision == null ? "" : revision;
+            this.fetchedAtMillis = fetchedAtMillis;
+            this.primary = primary;
+            this.extended = extended;
         }
     }
 }

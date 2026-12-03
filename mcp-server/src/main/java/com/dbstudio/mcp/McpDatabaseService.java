@@ -15,7 +15,6 @@ import com.dbstudio.spi.ExecutionPlan;
 import com.dbstudio.spi.ExecutionPlanAdapter;
 import com.dbstudio.spi.MetadataAdapter;
 import com.dbstudio.spi.MetadataPage;
-import com.dbstudio.spi.NamespaceKind;
 import com.dbstudio.spi.ObjectIndexColumnInfo;
 import com.dbstudio.spi.ObjectIndexInfo;
 import com.dbstudio.spi.ObjectPartitionInfo;
@@ -57,6 +56,7 @@ public final class McpDatabaseService {
     private static final Logger AUDIT = LoggerFactory.getLogger("com.dbstudio.mcp.audit");
     private static final int DEFAULT_SEARCH_LIMIT = 50;
     private static final int MAX_SEARCH_LIMIT = 200;
+    private static final int MAX_SEARCH_REMARKS_CHARS = 200;
 
     private final McpConfigService configService;
     private final McpAccessPolicy accessPolicy;
@@ -96,6 +96,7 @@ public final class McpDatabaseService {
                     @Override public List<Map<String, Object>> execute(DatabaseSession session, String ignored)
                             throws SQLException {
                         List<DatabaseNamespace> list = target.provider().metadata().listNamespaces(session);
+                        jdbcPool.cacheNamespaces(target, list);
                         List<Map<String, Object>> result = new ArrayList<Map<String, Object>>(list.size());
                         for (DatabaseNamespace ns : list) {
                             result.add(map(
@@ -121,6 +122,8 @@ public final class McpDatabaseService {
         String keyword = optionalText(args, "keyword").toLowerCase(Locale.ROOT);
         int limit = clampInt(args, "limit", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT);
         int offset = Math.max(0, optionalInt(args, "offset", 0));
+        boolean compact = optionalBoolean(args, "compact", false);
+        int maxPayloadBytes = Math.max(4096, config.limits().maxPayloadBytes() / 2);
         List<DatabaseObjectType> types = resolveObjectTypes(target.provider(), args.get("objectTypes"));
 
         Map<String, Object> response = jdbcPool.withSession(target, requestedNs, false,
@@ -128,7 +131,7 @@ public final class McpDatabaseService {
                 new McpJdbcPool.SessionCallback<Map<String, Object>>() {
                     @Override public Map<String, Object> execute(DatabaseSession session, String resolvedLabel)
                             throws SQLException {
-                        DatabaseNamespace ns = resolveTargetNamespace(target.provider(), session, requestedNs);
+                        DatabaseNamespace ns = jdbcPool.resolveTargetNamespace(target, session, requestedNs);
                         List<DatabaseObject> matched = new ArrayList<DatabaseObject>();
                         MetadataAdapter metadata = target.provider().metadata();
                         for (DatabaseObjectType type : types) {
@@ -151,24 +154,54 @@ public final class McpDatabaseService {
                         int from = Math.min(offset, total);
                         int to = Math.min(total, from + limit);
                         List<Map<String, Object>> pageItems = new ArrayList<Map<String, Object>>(to - from);
+                        int approximateBytes = 256;
+                        boolean truncated = false;
+                        String truncationReason = "";
+                        String nsLabel = ns.label();
                         for (int i = from; i < to; i++) {
                             DatabaseObject obj = matched.get(i);
-                            pageItems.add(map(
-                                    "type", obj.type().name(),
-                                    "name", obj.name(),
-                                    "catalog", obj.catalog(),
-                                    "schema", obj.schema(),
-                                    "remarks", obj.remarks(),
-                                    "qualifiedName", target.provider().dialect().qualifiedName(
-                                            obj.catalog(), obj.schema(), obj.name())));
+                            Map<String, Object> item;
+                            if (compact) {
+                                item = map(
+                                        "type", obj.type().name(),
+                                        "name", obj.name());
+                            } else {
+                                item = new LinkedHashMap<String, Object>();
+                                item.put("type", obj.type().name());
+                                item.put("name", obj.name());
+                                if (obj.catalog() != null && !obj.catalog().isEmpty()
+                                        && !obj.catalog().equalsIgnoreCase(nsLabel)) {
+                                    item.put("catalog", obj.catalog());
+                                }
+                                if (obj.schema() != null && !obj.schema().isEmpty()
+                                        && !obj.schema().equalsIgnoreCase(nsLabel)) {
+                                    item.put("schema", obj.schema());
+                                }
+                                if (obj.remarks() != null && !obj.remarks().isEmpty()) {
+                                    item.put("remarks", truncateChars(obj.remarks(), MAX_SEARCH_REMARKS_CHARS));
+                                }
+                                item.put("qualifiedName", target.provider().dialect().qualifiedName(
+                                        obj.catalog(), obj.schema(), obj.name()));
+                            }
+                            int itemBytes = estimateJsonMapBytes(item);
+                            if (!pageItems.isEmpty() && approximateBytes + itemBytes > maxPayloadBytes) {
+                                truncated = true;
+                                truncationReason = "maxPayloadBytes";
+                                break;
+                            }
+                            pageItems.add(item);
+                            approximateBytes += itemBytes;
                         }
                         return map(
                                 "connectionId", connectionId,
-                                "namespace", ns.label(),
+                                "namespace", nsLabel,
                                 "total", total,
                                 "offset", offset,
                                 "limit", limit,
-                                "hasMore", to < total,
+                                "hasMore", (from + pageItems.size()) < total,
+                                "truncated", truncated,
+                                "truncationReason", truncationReason,
+                                "compact", compact,
                                 "items", pageItems);
                     }
                 });
@@ -189,7 +222,7 @@ public final class McpDatabaseService {
                 new McpJdbcPool.SessionCallback<Map<String, Object>>() {
                     @Override public Map<String, Object> execute(DatabaseSession session, String ignored)
                             throws SQLException {
-                        DatabaseNamespace ns = resolveTargetNamespace(target.provider(), session, requestedNs);
+                        DatabaseNamespace ns = jdbcPool.resolveTargetNamespace(target, session, requestedNs);
                         MetadataAdapter metadata = target.provider().metadata();
                         DatabaseObject object = findObjectWithFallback(
                                 target.provider(), metadata, session, ns, objectName);
@@ -305,7 +338,7 @@ public final class McpDatabaseService {
                 new McpJdbcPool.SessionCallback<Map<String, Object>>() {
                     @Override public Map<String, Object> execute(DatabaseSession session, String ignored)
                             throws SQLException {
-                        DatabaseNamespace ns = resolveTargetNamespace(target.provider(), session, requestedNs);
+                        DatabaseNamespace ns = jdbcPool.resolveTargetNamespace(target, session, requestedNs);
                         MetadataAdapter metadata = target.provider().metadata();
                         DatabaseObject object = resolveObjectForDdl(
                                 target.provider(), metadata, session, ns, objectName, rawType);
@@ -464,7 +497,14 @@ public final class McpDatabaseService {
         String connectionId = requiredText(args, "connectionId");
         String sql = requiredText(args, "sql");
         String requestedNs = optionalText(args, "namespace");
-        int maxRows = clampInt(args, "maxRows", config.limits().maxRows(), 1, config.limits().maxRows());
+        int globalMaxRows = config.limits().maxRows();
+        boolean hasRequestedMaxRows = args != null && args.has("maxRows") && args.get("maxRows").isNumber();
+        int requestedMaxRows = hasRequestedMaxRows ? args.get("maxRows").asInt(globalMaxRows) : globalMaxRows;
+        int maxRows = Math.max(1, Math.min(globalMaxRows, requestedMaxRows));
+        boolean maxRowsClamped = hasRequestedMaxRows && requestedMaxRows > globalMaxRows;
+        String warning = maxRowsClamped
+                ? ("请求的 maxRows(" + requestedMaxRows + ") 超过当前全局上限(" + globalMaxRows + ")，已按 " + globalMaxRows + " 行执行")
+                : "";
         int timeoutSeconds = config.limits().queryTimeoutSeconds();
         int maxCellChars = config.limits().maxCellChars();
         int maxPayloadBytes = config.limits().maxPayloadBytes();
@@ -491,6 +531,10 @@ public final class McpDatabaseService {
                                         "columns", Collections.emptyList(),
                                         "rows", Collections.emptyList(),
                                         "rowCount", 0,
+                                        "effectiveMaxRows", maxRows,
+                                        "globalMaxRows", globalMaxRows,
+                                        "maxRowsClamped", maxRowsClamped,
+                                        "warning", warning,
                                         "truncated", false,
                                         "truncationReason", "");
                             }
@@ -547,6 +591,10 @@ public final class McpDatabaseService {
                                         "columns", columns,
                                         "rows", rows,
                                         "rowCount", rows.size(),
+                                        "effectiveMaxRows", maxRows,
+                                        "globalMaxRows", globalMaxRows,
+                                        "maxRowsClamped", maxRowsClamped,
+                                        "warning", warning,
                                         "truncated", truncated,
                                         "truncationReason", truncationReason,
                                         "cellTruncated", anyCellTruncated);
@@ -620,23 +668,6 @@ public final class McpDatabaseService {
             throw new McpToolException("MCP_DISABLED", "DBStudio MCP 服务尚未启用");
         }
         return config;
-    }
-
-    private static DatabaseNamespace resolveTargetNamespace(DatabaseProvider provider, DatabaseSession session,
-                                                            String requestedNamespace) throws SQLException {
-        if (requestedNamespace != null && !requestedNamespace.trim().isEmpty()) {
-            DatabaseNamespace matched = McpJdbcPool.findNamespace(provider, session, requestedNamespace.trim());
-            if (matched == null) {
-                throw new McpToolException("NAMESPACE_NOT_FOUND", "未找到命名空间: " + requestedNamespace);
-            }
-            return matched;
-        }
-        List<DatabaseNamespace> all = provider.metadata().listNamespaces(session);
-        for (DatabaseNamespace ns : all) {
-            if (ns.current()) return ns;
-        }
-        if (!all.isEmpty()) return all.get(0);
-        return new DatabaseNamespace("", "", "", NamespaceKind.SCHEMA, true);
     }
 
     private static DatabaseObject findObjectWithFallback(DatabaseProvider provider, MetadataAdapter metadata,
@@ -800,6 +831,18 @@ public final class McpDatabaseService {
         if (value == null) return "";
         if (value.length() <= maxChars) return value;
         return value.substring(0, maxChars) + "\n…[truncated]";
+    }
+
+    private static int estimateJsonMapBytes(Map<String, Object> item) {
+        int bytes = 8;
+        for (Map.Entry<String, Object> entry : item.entrySet()) {
+            bytes += entry.getKey().length() + 6;
+            Object val = entry.getValue();
+            if (val != null) {
+                bytes += String.valueOf(val).getBytes(StandardCharsets.UTF_8).length + 4;
+            }
+        }
+        return bytes;
     }
 
     private static Map<String, Object> map(Object... kv) {

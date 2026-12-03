@@ -1,6 +1,7 @@
 package com.dbstudio.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,9 +12,11 @@ import com.dbstudio.spi.ConnectionField;
 import com.dbstudio.spi.ConnectionProfile;
 import com.dbstudio.spi.ConnectionTestResult;
 import com.dbstudio.spi.DatabaseCapabilities;
+import com.dbstudio.spi.DatabaseNamespace;
 import com.dbstudio.spi.DatabaseProvider;
 import com.dbstudio.spi.DatabaseSession;
 import com.dbstudio.spi.MetadataAdapter;
+import com.dbstudio.spi.NamespaceKind;
 import com.dbstudio.spi.SqlDialect;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -324,6 +327,220 @@ class McpJdbcPoolTest {
         }
     }
 
+    @Test
+    void invalidateSoftLeavesInUseRunningAndClosesOnRelease() throws Exception {
+        final AtomicBoolean firstClosed = new AtomicBoolean(false);
+        final AtomicBoolean firstAborted = new AtomicBoolean(false);
+        final AtomicInteger connectCount = new AtomicInteger(0);
+        McpAccessPolicy.AuthorizedConnection target = fakeTarget(new ConnectionAdapter() {
+            @Override public ConnectionTestResult test(ConnectionProfile profile, char[] password) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override public DatabaseSession connect(ConnectionProfile profile, char[] password) {
+                int seq = connectCount.incrementAndGet();
+                return seq == 1
+                        ? new FakeSession(firstClosed, firstAborted, null)
+                        : new FakeSession(new AtomicBoolean(false), new AtomicBoolean(false), null);
+            }
+        });
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (McpJdbcPool pool = new McpJdbcPool(new MemorySecretStore(), 2, 500L, 60_000L, 10_000L)) {
+            final CountDownLatch firstEntered = new CountDownLatch(1);
+            final CountDownLatch releaseFirst = new CountDownLatch(1);
+
+            Future<String> inFlight = executor.submit(new Callable<String>() {
+                @Override public String call() throws Exception {
+                    return pool.withSession(target, null, false, 5,
+                            new McpJdbcPool.SessionCallback<String>() {
+                                @Override public String execute(DatabaseSession session, String resolvedNamespace) {
+                                    firstEntered.countDown();
+                                    try {
+                                        releaseFirst.await(2, TimeUnit.SECONDS);
+                                    } catch (InterruptedException ignored) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                    return "in-flight-ok";
+                                }
+                            });
+                }
+            });
+
+            assertTrue(firstEntered.await(2, TimeUnit.SECONDS));
+            pool.invalidateSoft();
+            assertFalse(firstAborted.get());
+            assertFalse(firstClosed.get());
+
+            releaseFirst.countDown();
+            assertEquals("in-flight-ok", inFlight.get(2, TimeUnit.SECONDS));
+            assertFalse(firstAborted.get());
+            assertTrue(firstClosed.get());
+
+            String next = pool.withSession(target, null, false, 5,
+                    new McpJdbcPool.SessionCallback<String>() {
+                        @Override public String execute(DatabaseSession session, String resolvedNamespace) {
+                            return "fresh-session";
+                        }
+                    });
+            assertEquals("fresh-session", next);
+            assertEquals(2, connectCount.get());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void borrowDoesNotReturnEntryInvalidatedDuringHealthCheck() throws Exception {
+        final AtomicInteger connectCount = new AtomicInteger(0);
+        final AtomicReferenceFakePoolHolder poolHolder = new AtomicReferenceFakePoolHolder();
+        McpAccessPolicy.AuthorizedConnection target = fakeTarget(new ConnectionAdapter() {
+            @Override public ConnectionTestResult test(ConnectionProfile profile, char[] password) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override public DatabaseSession connect(ConnectionProfile profile, char[] password) {
+                final int seq = connectCount.incrementAndGet();
+                Runnable onIsValid = seq == 1 ? new Runnable() {
+                    @Override public void run() {
+                        if (poolHolder.pool != null) {
+                            poolHolder.pool.invalidateAll();
+                        }
+                    }
+                } : null;
+                return new FakeSession(new AtomicBoolean(false), new AtomicBoolean(false), null, onIsValid);
+            }
+        });
+
+        try (McpJdbcPool pool = new McpJdbcPool(new MemorySecretStore(), 1, 500L, 60_000L, 5_000L)) {
+            poolHolder.pool = pool;
+            // Warm up entry 1
+            pool.withSession(target, null, false, 5,
+                    new McpJdbcPool.SessionCallback<Void>() {
+                        @Override public Void execute(DatabaseSession session, String resolvedNamespace) {
+                            return null;
+                        }
+                    });
+
+            // Next borrow triggers invalidateAll() inside isValid(), so borrow() must discard entry 1
+            // and open a fresh session (seq == 2) instead of returning the invalidated entry.
+            final AtomicBoolean usedClosedSession = new AtomicBoolean(false);
+            String result = pool.withSession(target, null, false, 5,
+                    new McpJdbcPool.SessionCallback<String>() {
+                        @Override public String execute(DatabaseSession session, String resolvedNamespace)
+                                throws SQLException {
+                            usedClosedSession.set(session.isClosed());
+                            return "fresh";
+                        }
+                    });
+            assertEquals("fresh", result);
+            assertFalse(usedClosedSession.get());
+            assertEquals(2, connectCount.get());
+        }
+    }
+
+    @Test
+    void skipsIsValidForRecentlyUsedConnectionWhenHealthCheckIdleWindowConfigured() throws Exception {
+        final AtomicInteger isValidCalls = new AtomicInteger(0);
+        McpAccessPolicy.AuthorizedConnection target = fakeTarget(new ConnectionAdapter() {
+            @Override public ConnectionTestResult test(ConnectionProfile profile, char[] password) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override public DatabaseSession connect(ConnectionProfile profile, char[] password) {
+                return new FakeSession(new AtomicBoolean(false), new AtomicBoolean(false), null,
+                        new Runnable() {
+                            @Override public void run() {
+                                isValidCalls.incrementAndGet();
+                            }
+                        });
+            }
+        });
+
+        try (McpJdbcPool pool = new McpJdbcPool(new MemorySecretStore(), 1, 500L, 60_000L, 5_000L, 30_000L)) {
+            pool.withSession(target, null, false, 5,
+                    new McpJdbcPool.SessionCallback<Void>() {
+                        @Override public Void execute(DatabaseSession session, String resolvedNamespace) {
+                            return null;
+                        }
+                    });
+            pool.withSession(target, null, false, 5,
+                    new McpJdbcPool.SessionCallback<Void>() {
+                        @Override public Void execute(DatabaseSession session, String resolvedNamespace) {
+                            return null;
+                        }
+                    });
+            assertEquals(0, isValidCalls.get());
+        }
+    }
+
+    @Test
+    void cachesNamespacesAcrossCallsAndClearsOnInvalidate() throws Exception {
+        final AtomicInteger listNamespacesCalls = new AtomicInteger(0);
+        final MetadataAdapter metadata = (MetadataAdapter) Proxy.newProxyInstance(
+                MetadataAdapter.class.getClassLoader(),
+                new Class<?>[]{MetadataAdapter.class},
+                new InvocationHandler() {
+                    @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                        if ("listNamespaces".equals(method.getName())) {
+                            listNamespacesCalls.incrementAndGet();
+                            return Collections.singletonList(
+                                    new DatabaseNamespace("", "", "CBSAC", NamespaceKind.SCHEMA, true));
+                        }
+                        return Collections.emptyList();
+                    }
+                });
+        ConnectionProfile profile = new ConnectionProfile(
+                UUID.randomUUID(), "fake", "测试连接", Collections.<String, String>emptyMap(), null);
+        SavedProfile saved = new SavedProfile(profile, false, "env-1", "rev-1");
+        ConnectionAdapter adapter = new ConnectionAdapter() {
+            @Override public ConnectionTestResult test(ConnectionProfile p, char[] password) {
+                throw new UnsupportedOperationException();
+            }
+            @Override public DatabaseSession connect(ConnectionProfile p, char[] password) {
+                return new FakeSession(new AtomicBoolean(false), new AtomicBoolean(false), null);
+            }
+        };
+        DatabaseProvider provider = new DatabaseProvider() {
+            @Override public String id() { return "fake"; }
+            @Override public String displayName() { return "Fake"; }
+            @Override public List<ConnectionField> connectionFields() { return Collections.emptyList(); }
+            @Override public DatabaseCapabilities capabilities() { return null; }
+            @Override public ConnectionAdapter connections() { return adapter; }
+            @Override public MetadataAdapter metadata() { return metadata; }
+            @Override public SqlDialect dialect() { return null; }
+        };
+        McpAccessPolicy.AuthorizedConnection target = new McpAccessPolicy.AuthorizedConnection(
+                saved, null, null, provider, false, false);
+
+        try (McpJdbcPool pool = new McpJdbcPool(new MemorySecretStore(), 1, 500L, 60_000L, 5_000L, 30_000L)) {
+            for (int i = 0; i < 3; i++) {
+                pool.withSession(target, "CBSAC", false, 5,
+                        new McpJdbcPool.SessionCallback<String>() {
+                            @Override public String execute(DatabaseSession session, String resolvedNamespace)
+                                    throws SQLException {
+                                return pool.resolveTargetNamespace(target, session, "CBSAC").label();
+                            }
+                        });
+            }
+            assertEquals(1, listNamespacesCalls.get());
+
+            pool.invalidateProfile(profile.id());
+            pool.withSession(target, "CBSAC", false, 5,
+                    new McpJdbcPool.SessionCallback<String>() {
+                        @Override public String execute(DatabaseSession session, String resolvedNamespace)
+                                throws SQLException {
+                            return pool.resolveTargetNamespace(target, session, "CBSAC").label();
+                        }
+                    });
+            assertEquals(2, listNamespacesCalls.get());
+        }
+    }
+
+    private static final class AtomicReferenceFakePoolHolder {
+        private McpJdbcPool pool;
+    }
+
     private static McpAccessPolicy.AuthorizedConnection fakeTarget(final ConnectionAdapter adapter) {
         ConnectionProfile profile = new ConnectionProfile(
                 UUID.randomUUID(), "fake", "测试连接", Collections.<String, String>emptyMap(), null);
@@ -347,6 +564,11 @@ class McpJdbcPoolTest {
         private final Connection jdbcConnection;
 
         private FakeSession(AtomicBoolean closed, AtomicBoolean aborted, AtomicBoolean isValidThrows) {
+            this(closed, aborted, isValidThrows, null);
+        }
+
+        private FakeSession(AtomicBoolean closed, AtomicBoolean aborted, AtomicBoolean isValidThrows,
+                            final Runnable onIsValid) {
             this.closed = closed;
             this.aborted = aborted;
             this.isValidThrows = isValidThrows;
@@ -359,6 +581,9 @@ class McpJdbcPoolTest {
                             if ("getAutoCommit".equals(name)) return Boolean.FALSE;
                             if ("isClosed".equals(name)) return Boolean.valueOf(FakeSession.this.closed.get());
                             if ("isValid".equals(name)) {
+                                if (onIsValid != null) {
+                                    onIsValid.run();
+                                }
                                 if (FakeSession.this.isValidThrows != null && FakeSession.this.isValidThrows.get()) {
                                     throw new IllegalStateException("simulated isValid runtime failure");
                                 }

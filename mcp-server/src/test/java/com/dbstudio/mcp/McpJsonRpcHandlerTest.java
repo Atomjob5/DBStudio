@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -84,30 +85,66 @@ class McpJsonRpcHandlerTest {
 
             // 1. initialize
             McpJsonRpcHandler.DispatchResult init = handler.handle(mapper.readTree(
-                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}"));
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"clientInfo\":{\"name\":\"codex\",\"version\":\"1.2.0\"}}}"));
             assertTrue(init.isInitialize());
             assertEquals("2025-03-26", init.negotiatedProtocolVersion());
+            assertEquals("codex", init.clientName());
+            assertEquals("1.2.0", init.clientVersion());
 
             // 2. tools/list
             McpJsonRpcHandler.DispatchResult listTools = handler.handle(mapper.readTree(
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}"));
             JsonNode tools = mapper.valueToTree(listTools.payload()).get("result").get("tools");
             assertEquals(10, tools.size());
+            JsonNode execTool = null;
+            for (JsonNode tool : tools) {
+                if ("execute_query".equals(tool.get("name").asText())) {
+                    execTool = tool;
+                    break;
+                }
+            }
+            assertNotNull(execTool);
+            String maxRowsDesc = execTool.path("inputSchema").path("properties").path("maxRows").path("description").asText();
+            assertTrue(maxRowsDesc.contains("2"), "Expected maxRows description to reflect active limit 2: " + maxRowsDesc);
 
             // 3. list_connections
             JsonNode conns = callTool(handler, mapper, 3, "list_connections", "{}");
             assertEquals(1, conns.get("total").asInt());
             assertEquals(sqliteId.toString(), conns.get("connections").get(0).get("connectionId").asText());
 
+            // 3b. search_objects default vs compact mode
+            JsonNode searchDefault = callTool(handler, mapper, 301, "search_objects",
+                    "{\"connectionId\":\"" + sqliteId + "\"}");
+            assertFalse(searchDefault.get("compact").asBoolean());
+            assertFalse(searchDefault.get("truncated").asBoolean());
+            assertEquals("", searchDefault.get("truncationReason").asText());
+            JsonNode defaultItem = searchDefault.get("items").get(0);
+            assertEquals("orders", defaultItem.get("name").asText());
+            assertFalse(defaultItem.has("remarks"));
+            assertFalse(defaultItem.has("catalog"));
+
+            JsonNode searchCompact = callTool(handler, mapper, 302, "search_objects",
+                    "{\"connectionId\":\"" + sqliteId + "\",\"compact\":true}");
+            assertTrue(searchCompact.get("compact").asBoolean());
+            JsonNode compactItem = searchCompact.get("items").get(0);
+            assertEquals(2, compactItem.size());
+            assertEquals("TABLE", compactItem.get("type").asText());
+            assertEquals("orders", compactItem.get("name").asText());
+
             // 4. describe_object
             JsonNode desc = callTool(handler, mapper, 4, "describe_object",
                     "{\"connectionId\":\"" + sqliteId + "\",\"objectName\":\"orders\"}");
             assertEquals(3, desc.get("columns").size());
 
-            // 5. execute_query with maxRows=2 detects truncation
+            // 5. execute_query with maxRows=1000 clamps transparently to globalMaxRows=2
             JsonNode queryResult = callTool(handler, mapper, 5, "execute_query",
-                    "{\"connectionId\":\"" + sqliteId + "\",\"sql\":\"SELECT id, customer FROM orders ORDER BY id\"}");
+                    "{\"connectionId\":\"" + sqliteId + "\",\"sql\":\"SELECT id, customer FROM orders ORDER BY id\",\"maxRows\":1000}");
             assertEquals(2, queryResult.get("rowCount").asInt());
+            assertEquals(2, queryResult.get("effectiveMaxRows").asInt());
+            assertEquals(2, queryResult.get("globalMaxRows").asInt());
+            assertTrue(queryResult.get("maxRowsClamped").asBoolean());
+            assertTrue(queryResult.get("warning").asText().contains("1000"));
+            assertTrue(queryResult.get("warning").asText().contains("2"));
             assertTrue(queryResult.get("truncated").asBoolean());
             assertEquals("maxRows", queryResult.get("truncationReason").asText());
 
@@ -145,6 +182,26 @@ class McpJsonRpcHandlerTest {
             JsonNode contents = mapper.valueToTree(resRead.payload()).get("result").get("contents");
             assertNotNull(contents);
             assertTrue(contents.get(0).get("text").asText().contains("customer"));
+
+            // 11. disabledTools hides tool from tools/list and returns TOOL_DISABLED on tools/call
+            configService.saveConfig(new McpConfig(
+                    Boolean.TRUE, Boolean.TRUE,
+                    new McpConfig.Scope(Collections.singletonList(sys.id()),
+                            Collections.<String>emptyList(), Collections.<String>emptyList()),
+                    new McpConfig.Limits(2, 30, 500, 65536, 5),
+                    new McpConfig.EditorBridgeConfig(Boolean.TRUE, Boolean.TRUE),
+                    Arrays.asList("explain_sql", "get_active_editor_context")));
+            McpJsonRpcHandler.DispatchResult filteredTools = handler.handle(mapper.readTree(
+                    "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/list\"}"));
+            JsonNode filteredToolsNode = mapper.valueToTree(filteredTools.payload()).get("result").get("tools");
+            assertEquals(8, filteredToolsNode.size());
+
+            McpJsonRpcHandler.DispatchResult disabledCall = handler.handle(mapper.readTree(
+                    "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"explain_sql\",\"arguments\":{\"connectionId\":\""
+                            + sqliteId + "\",\"sql\":\"SELECT 1\"}}}"));
+            JsonNode disabledResult = mapper.valueToTree(disabledCall.payload()).get("result");
+            assertTrue(disabledResult.get("isError").asBoolean());
+            assertTrue(disabledResult.get("content").get(0).get("text").asText().contains("TOOL_DISABLED"));
         }
     }
 

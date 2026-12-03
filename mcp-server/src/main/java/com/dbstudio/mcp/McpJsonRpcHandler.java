@@ -65,6 +65,13 @@ public final class McpJsonRpcHandler {
                 String clientVersion = params != null && params.has("protocolVersion")
                         ? params.get("protocolVersion").asText("") : "";
                 String negotiated = negotiateProtocolVersion(clientVersion);
+                String infoName = "";
+                String infoVersion = "";
+                if (params != null && params.has("clientInfo") && params.get("clientInfo").isObject()) {
+                    JsonNode clientInfo = params.get("clientInfo");
+                    infoName = clientInfo.has("name") ? clientInfo.get("name").asText("") : "";
+                    infoVersion = clientInfo.has("version") ? clientInfo.get("version").asText("") : "";
+                }
                 Map<String, Object> result = map(
                         "protocolVersion", negotiated,
                         "capabilities", map(
@@ -74,7 +81,7 @@ public final class McpJsonRpcHandler {
                                 "version", serverVersion),
                         "instructions", "使用 DBStudio MCP 浏览已授权数据库的元信息、验证 SQL 语法、查看执行计划与运行只读查询。"
                                 + "所有库操作均为只读；如需修改数据或执行脚本，可使用 open_sql_in_editor 将 SQL 发送至 DBStudio 编辑器由人工确认执行。");
-                return DispatchResult.response(resultPayload(idNode, result), true, negotiated);
+                return DispatchResult.initializeResponse(resultPayload(idNode, result), negotiated, infoName, infoVersion);
             }
             if ("ping".equals(method)) {
                 return DispatchResult.response(resultPayload(idNode, Collections.<String, Object>emptyMap()), false, "");
@@ -129,6 +136,10 @@ public final class McpJsonRpcHandler {
             throw new McpToolException("INVALID_ARGUMENTS", "缺少工具名称 name");
         }
         try {
+            McpConfig config = service.currentConfig();
+            if (McpConfig.ALL_TOOL_NAMES.contains(name) && !config.isToolEnabled(name)) {
+                throw new McpToolException("TOOL_DISABLED", "工具已被禁用: " + name);
+            }
             Map<String, Object> data;
             if ("list_connections".equals(name)) {
                 data = service.listConnections();
@@ -188,22 +199,82 @@ public final class McpJsonRpcHandler {
             config = McpConfig.defaults();
         }
 
+        List<Map<String, Object>> enabled = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> def : allToolDefinitions(config)) {
+            String name = String.valueOf(def.get("name"));
+            if (config.isToolEnabled(name)) {
+                enabled.add(def);
+            }
+        }
+        return enabled;
+    }
+
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> toolCatalog() {
+        List<Map<String, Object>> all = allToolDefinitions();
+        List<Map<String, Object>> catalog = new ArrayList<Map<String, Object>>(all.size());
+        for (Map<String, Object> def : all) {
+            String name = String.valueOf(def.get("name"));
+            String description = String.valueOf(def.get("description"));
+            Map<String, Object> inputSchema = (Map<String, Object>) def.get("inputSchema");
+            Map<String, Object> properties = inputSchema == null ? null
+                    : (Map<String, Object>) inputSchema.get("properties");
+            List<String> requiredList = inputSchema == null ? null
+                    : (List<String>) inputSchema.get("required");
+
+            List<Map<String, Object>> parameters = new ArrayList<Map<String, Object>>();
+            if (properties != null) {
+                for (Map.Entry<String, Object> entry : properties.entrySet()) {
+                    String paramName = entry.getKey();
+                    Map<String, Object> propMap = (Map<String, Object>) entry.getValue();
+                    String rawType = propMap != null && propMap.get("type") != null
+                            ? String.valueOf(propMap.get("type")) : "string";
+                    String displayType = rawType;
+                    if ("array".equals(rawType) && propMap != null && propMap.get("items") instanceof Map) {
+                        Object itemType = ((Map<String, Object>) propMap.get("items")).get("type");
+                        if (itemType != null && !String.valueOf(itemType).isEmpty()) {
+                            displayType = String.valueOf(itemType) + "[]";
+                        }
+                    }
+                    String paramDesc = propMap != null && propMap.get("description") != null
+                            ? String.valueOf(propMap.get("description")) : "";
+                    boolean required = requiredList != null && requiredList.contains(paramName);
+                    parameters.add(map(
+                            "name", paramName,
+                            "type", displayType,
+                            "description", paramDesc,
+                            "required", Boolean.valueOf(required)));
+                }
+            }
+            catalog.add(map(
+                    "name", name,
+                    "description", description,
+                    "parameters", parameters));
+        }
+        return catalog;
+    }
+
+    public List<Map<String, Object>> allToolDefinitions() {
+        return allToolDefinitions(null);
+    }
+
+    private List<Map<String, Object>> allToolDefinitions(McpConfig config) {
         List<Map<String, Object>> tools = new ArrayList<Map<String, Object>>();
         tools.add(toolDef(
-                "list_connections",
+                McpConfig.TOOL_LIST_CONNECTIONS,
                 "列出当前被授权给 MCP 使用的数据库连接（包含所属系统、环境、数据库类型和连接ID）",
                 schema(Collections.<String, Object>emptyMap(), Collections.<String>emptyList()),
                 readOnlyAnnotations()));
 
         tools.add(toolDef(
-                "list_namespaces",
+                McpConfig.TOOL_LIST_NAMESPACES,
                 "列出指定连接下可见的数据库或 Schema 命名空间列表",
                 schema(map("connectionId", prop("string", "由 list_connections 返回的连接 ID")),
                         Collections.singletonList("connectionId")),
                 readOnlyAnnotations()));
 
         tools.add(toolDef(
-                "search_objects",
+                McpConfig.TOOL_SEARCH_OBJECTS,
                 "在指定连接和命名空间中按关键字与对象类型分页检索表、视图、存储过程等数据库对象",
                 schema(map(
                         "connectionId", prop("string", "连接 ID"),
@@ -211,12 +282,13 @@ public final class McpJsonRpcHandler {
                         "objectTypes", arrayProp("可选对象类型列表，如 TABLE、VIEW、PROCEDURE、FUNCTION、PACKAGE、TRIGGER、SEQUENCE"),
                         "keyword", prop("string", "可选，按名称或备注模糊过滤"),
                         "limit", intProp("可选，每页最大返回条数（1-200，默认50）"),
-                        "offset", intProp("可选，分页偏移量（默认0）")),
+                        "offset", intProp("可选，分页偏移量（默认0）"),
+                        "compact", prop("boolean", "可选，轻量模式，仅返回 type 与 name，减少大 Schema 上下文体积（默认 false）")),
                         Collections.singletonList("connectionId")),
                 readOnlyAnnotations()));
 
         tools.add(toolDef(
-                "describe_object",
+                McpConfig.TOOL_DESCRIBE_OBJECT,
                 "一次返回指定表或视图的字段列表、主键/唯一键、索引以及可选分区信息",
                 schema(map(
                         "connectionId", prop("string", "连接 ID"),
@@ -227,7 +299,7 @@ public final class McpJsonRpcHandler {
                 readOnlyAnnotations()));
 
         tools.add(toolDef(
-                "get_object_ddl",
+                McpConfig.TOOL_GET_OBJECT_DDL,
                 "获取指定表、视图、存储过程、函数、包或触发器的定义 DDL 源码",
                 schema(map(
                         "connectionId", prop("string", "连接 ID"),
@@ -238,7 +310,7 @@ public final class McpJsonRpcHandler {
                 readOnlyAnnotations()));
 
         tools.add(toolDef(
-                "validate_sql",
+                McpConfig.TOOL_VALIDATE_SQL,
                 "离线按照目标数据库方言校验 SQL 语法、拆分语句并检查只读与高危 DML 风险（不连接数据库）",
                 schema(map(
                         "connectionId", prop("string", "连接 ID"),
@@ -247,7 +319,7 @@ public final class McpJsonRpcHandler {
                 readOnlyAnnotations()));
 
         tools.add(toolDef(
-                "explain_sql",
+                McpConfig.TOOL_EXPLAIN_SQL,
                 "获取单条 SQL 的数据库估算执行计划（不实际执行目标语句）",
                 schema(map(
                         "connectionId", prop("string", "连接 ID"),
@@ -256,37 +328,36 @@ public final class McpJsonRpcHandler {
                         Arrays.asList("connectionId", "sql")),
                 readOnlyAnnotations()));
 
+        String maxRowsDesc = config != null
+                ? "可选，最大返回行数（当前全局上限 " + config.limits().maxRows() + "，默认 " + config.limits().maxRows() + "）"
+                : "可选，最大返回行数（受全局上限约束，默认100）";
         tools.add(toolDef(
-                "execute_query",
+                McpConfig.TOOL_EXECUTE_QUERY,
                 "执行单条只读 SQL 查询（SELECT / WITH SELECT / SHOW / DESCRIBE / EXPLAIN），强制超时、行数上限与字段截断",
                 schema(map(
                         "connectionId", prop("string", "连接 ID"),
                         "sql", prop("string", "单条只读查询语句"),
                         "namespace", prop("string", "可选，执行查询前切换的数据库或 Schema"),
-                        "maxRows", intProp("可选，最大返回行数（受全局上限约束，默认100）")),
+                        "maxRows", intProp(maxRowsDesc)),
                         Arrays.asList("connectionId", "sql")),
                 readOnlyAnnotations()));
 
-        if (config.editorBridge().allowOpenSql()) {
-            tools.add(toolDef(
-                    "open_sql_in_editor",
-                    "将生成的 SQL 发送到 DBStudio 工作台新建未保存 SQL 标签页并绑定目标连接；只创建草稿，绝不自动执行",
-                    schema(map(
-                            "sql", prop("string", "要展示在编辑器中的 SQL 内容"),
-                            "connectionId", prop("string", "可选，自动绑定到标签页的已授权连接 ID"),
-                            "namespace", prop("string", "可选，提示性的命名空间名称"),
-                            "title", prop("string", "可选，新建标签页标题")),
-                            Collections.singletonList("sql")),
-                    map("readOnlyHint", false, "destructiveHint", false, "idempotentHint", false, "openWorldHint", false)));
-        }
+        tools.add(toolDef(
+                McpConfig.TOOL_OPEN_SQL_IN_EDITOR,
+                "将生成的 SQL 发送到 DBStudio 工作台新建未保存 SQL 标签页并绑定目标连接；只创建草稿，绝不自动执行",
+                schema(map(
+                        "sql", prop("string", "要展示在编辑器中的 SQL 内容"),
+                        "connectionId", prop("string", "可选，自动绑定到标签页的已授权连接 ID"),
+                        "namespace", prop("string", "可选，提示性的命名空间名称"),
+                        "title", prop("string", "可选，新建标签页标题")),
+                        Collections.singletonList("sql")),
+                map("readOnlyHint", false, "destructiveHint", false, "idempotentHint", false, "openWorldHint", false)));
 
-        if (config.editorBridge().allowReadActiveEditor()) {
-            tools.add(toolDef(
-                    "get_active_editor_context",
-                    "获取 DBStudio 当前激活 SQL 标签页中的完整 SQL、鼠标选区文本、光标所在当前语句及绑定连接",
-                    schema(Collections.<String, Object>emptyMap(), Collections.<String>emptyList()),
-                    readOnlyAnnotations()));
-        }
+        tools.add(toolDef(
+                McpConfig.TOOL_GET_ACTIVE_EDITOR_CONTEXT,
+                "获取 DBStudio 当前激活 SQL 标签页中的完整 SQL、鼠标选区文本、光标所在当前语句及绑定连接",
+                schema(Collections.<String, Object>emptyMap(), Collections.<String>emptyList()),
+                readOnlyAnnotations()));
 
         return tools;
     }
@@ -416,27 +487,40 @@ public final class McpJsonRpcHandler {
         private final boolean acceptedOnly;
         private final boolean initialize;
         private final String negotiatedProtocolVersion;
+        private final String clientName;
+        private final String clientVersion;
         private final Map<String, Object> payload;
 
         private DispatchResult(boolean acceptedOnly, boolean initialize,
-                               String negotiatedProtocolVersion, Map<String, Object> payload) {
+                               String negotiatedProtocolVersion, String clientName,
+                               String clientVersion, Map<String, Object> payload) {
             this.acceptedOnly = acceptedOnly;
             this.initialize = initialize;
             this.negotiatedProtocolVersion = negotiatedProtocolVersion;
+            this.clientName = clientName == null ? "" : clientName;
+            this.clientVersion = clientVersion == null ? "" : clientVersion;
             this.payload = payload;
         }
 
         public static DispatchResult accepted() {
-            return new DispatchResult(true, false, "", null);
+            return new DispatchResult(true, false, "", "", "", null);
         }
 
         public static DispatchResult response(Map<String, Object> payload, boolean initialize, String protocolVersion) {
-            return new DispatchResult(false, initialize, protocolVersion == null ? "" : protocolVersion, payload);
+            return new DispatchResult(false, initialize, protocolVersion == null ? "" : protocolVersion, "", "", payload);
+        }
+
+        public static DispatchResult initializeResponse(Map<String, Object> payload, String protocolVersion,
+                                                        String clientName, String clientVersion) {
+            return new DispatchResult(false, true, protocolVersion == null ? "" : protocolVersion,
+                    clientName, clientVersion, payload);
         }
 
         public boolean isAcceptedOnly() { return acceptedOnly; }
         public boolean isInitialize() { return initialize; }
         public String negotiatedProtocolVersion() { return negotiatedProtocolVersion; }
+        public String clientName() { return clientName; }
+        public String clientVersion() { return clientVersion; }
         public Map<String, Object> payload() { return payload; }
     }
 }

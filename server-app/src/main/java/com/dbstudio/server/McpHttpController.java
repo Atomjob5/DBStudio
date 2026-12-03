@@ -1,11 +1,14 @@
 package com.dbstudio.server;
 
+import com.dbstudio.mcp.McpConfig;
+import com.dbstudio.mcp.McpConfigService;
 import com.dbstudio.mcp.McpJsonRpcHandler;
 import com.dbstudio.mcp.McpSessionRegistry;
 import com.dbstudio.mcp.McpSessionRegistry.McpSession;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -37,11 +40,14 @@ public final class McpHttpController {
 
     private final McpJsonRpcHandler rpcHandler;
     private final McpSessionRegistry sessions;
+    private final McpConfigService configService;
     private final ObjectMapper mapper;
 
-    public McpHttpController(McpJsonRpcHandler rpcHandler, McpSessionRegistry sessions, ObjectMapper mapper) {
+    public McpHttpController(McpJsonRpcHandler rpcHandler, McpSessionRegistry sessions,
+                             McpConfigService configService, ObjectMapper mapper) {
         this.rpcHandler = rpcHandler;
         this.sessions = sessions;
+        this.configService = configService;
         this.mapper = mapper;
     }
 
@@ -79,7 +85,20 @@ public final class McpHttpController {
 
         McpJsonRpcHandler.DispatchResult result = rpcHandler.handle(body);
         if (result.isInitialize()) {
-            McpSession created = sessions.create(result.negotiatedProtocolVersion());
+            int maxSessions = McpConfig.Limits.DEFAULT_MAX_SESSIONS;
+            try {
+                maxSessions = configService.loadConfig().limits().maxSessions();
+            } catch (SQLException ignored) {
+            }
+            McpSession created = sessions.tryCreate(
+                    result.negotiatedProtocolVersion(),
+                    result.clientName(),
+                    result.clientVersion(),
+                    maxSessions);
+            if (created == null) {
+                return jsonRpcError(HttpStatus.TOO_MANY_REQUESTS, -32002,
+                        "已达到最大并发 MCP 会话数上限（" + maxSessions + "），请关闭未释放的旧会话或在 DBStudio MCP 会话管理中清理");
+            }
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set(HEADER_SESSION_ID, created.id());

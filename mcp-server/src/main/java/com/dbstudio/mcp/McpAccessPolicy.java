@@ -65,7 +65,7 @@ public final class McpAccessPolicy {
     }
 
     public AuthorizedConnection requireAuthorized(McpConfig config, String rawConnectionId)
-            throws SQLException, SecretStoreException {
+            throws SQLException {
         if (rawConnectionId == null || rawConnectionId.trim().isEmpty()) {
             throw new McpToolException("INVALID_ARGUMENTS", "connectionId 不能为空");
         }
@@ -75,16 +75,15 @@ public final class McpAccessPolicy {
         } catch (IllegalArgumentException exception) {
             throw new McpToolException("INVALID_ARGUMENTS", "connectionId 格式无效");
         }
-        for (AuthorizedConnection connection : resolveAllowedProfiles(config)) {
-            if (connection.saved().profile().id().equals(profileId)) {
-                return connection;
-            }
+        AuthorizedConnection match = findAuthorizedProfile(config, profileId);
+        if (match != null) {
+            return match;
         }
         throw new McpToolException("ACCESS_DENIED", "当前 MCP 配置未授权访问该数据库链接，或链接已不存在");
     }
 
     public boolean isProfileAuthorized(McpConfig config, String rawConnectionId)
-            throws SQLException, SecretStoreException {
+            throws SQLException {
         if (rawConnectionId == null || rawConnectionId.trim().isEmpty()) return false;
         UUID profileId;
         try {
@@ -92,10 +91,64 @@ public final class McpAccessPolicy {
         } catch (IllegalArgumentException exception) {
             return false;
         }
-        for (AuthorizedConnection connection : resolveAllowedProfiles(config)) {
-            if (connection.saved().profile().id().equals(profileId)) return true;
+        return findAuthorizedProfile(config, profileId) != null;
+    }
+
+    private AuthorizedConnection findAuthorizedProfile(McpConfig config, UUID profileId) throws SQLException {
+        if (config == null || config.scope().isEmpty()) {
+            return null;
         }
-        return false;
+        SavedProfile matched = null;
+        for (SavedProfile saved : profiles.findAll()) {
+            if (saved.profile().id().equals(profileId)) {
+                matched = saved;
+                break;
+            }
+        }
+        if (matched == null) {
+            return null;
+        }
+
+        McpConfig.Scope scope = config.scope();
+        Set<String> allowedSystems = new HashSet<String>(scope.systemIds());
+        Set<String> allowedEnvironments = new HashSet<String>(scope.environmentIds());
+        Set<String> allowedProfiles = new HashSet<String>(scope.profileIds());
+
+        EnvironmentEntry targetEnv = null;
+        for (EnvironmentEntry environment : catalog.environments()) {
+            if (environment.id().equals(matched.environmentId())) {
+                targetEnv = environment;
+                break;
+            }
+        }
+        if (targetEnv == null) {
+            return null;
+        }
+        SystemEntry targetSys = null;
+        for (SystemEntry system : catalog.systems()) {
+            if (system.id().equals(targetEnv.systemId())) {
+                targetSys = system;
+                break;
+            }
+        }
+        if (targetSys == null) {
+            return null;
+        }
+
+        boolean authorized = allowedProfiles.contains(profileId.toString())
+                || allowedEnvironments.contains(targetEnv.id())
+                || allowedSystems.contains(targetSys.id());
+        if (!authorized) {
+            return null;
+        }
+
+        DatabaseProvider provider = providerOrNull(matched.profile().providerId());
+        if (provider == null) {
+            return null;
+        }
+        boolean requiresPassword = McpConfigService.providerUsesPassword(provider);
+        boolean hasSavedPassword = !requiresPassword || matched.rememberPassword();
+        return new AuthorizedConnection(matched, targetSys, targetEnv, provider, requiresPassword, hasSavedPassword);
     }
 
     public Map<String, PasswordStatus> passwordStatusByProfileId() throws SQLException, SecretStoreException {
