@@ -630,6 +630,7 @@ export interface ResultExportTargetRequest {
   executionId: string;
   resultIndex: number;
   title?: string;
+  sheetName?: string;
   rowIndices?: number[];
   columnIndices?: number[];
   columnRemarks?: string[];
@@ -642,11 +643,13 @@ export interface ResultExportRequest {
   executionId?: string;
   resultIndex?: number;
   title?: string;
+  sheetName?: string;
   rowIndices?: number[];
   columnIndices?: number[];
   columnRemarks?: string[];
   targets?: ResultExportTargetRequest[];
   headerOptions?: ResultExportHeaderOptions;
+  includeSourceSql?: boolean;
 }
 
 export interface QueryColumn {

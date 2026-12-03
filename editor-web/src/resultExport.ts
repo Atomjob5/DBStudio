@@ -12,6 +12,18 @@ export const DEFAULT_EXPORT_HEADER_OPTIONS: ResultExportHeaderOptions = {
   attachExcelNote: true
 };
 
+export interface AdvancedExportPrefs extends ResultExportHeaderOptions {
+  includeSourceSql: boolean;
+}
+
+export const DEFAULT_ADVANCED_EXPORT_PREFS: AdvancedExportPrefs = {
+  ...DEFAULT_EXPORT_HEADER_OPTIONS,
+  includeSourceSql: false
+};
+
+export const EXCEL_SHEET_NAME_MAX_LENGTH = 31;
+export const EXCEL_SQL_SHEET_NAME = "SQL";
+
 const PREFS_STORAGE_KEY = "dbstudio.advancedExportPrefs.v1";
 
 export interface ExportCommentFormatResult {
@@ -154,6 +166,73 @@ export function formatExportOutputChip(format: ResultExportFormat, targetCount: 
   return multi ? `results.sql · ${sqlSupportedCount} 表` : "result.sql";
 }
 
+function stripSheetListPrefix(item: string): string {
+  let current = item.trim();
+  while (current) {
+    const next = current
+      .replace(/^--\s*/, "")
+      .replace(/^(?:\d+[.、)）]|[（(]\d+[)）]|[-*•·])\s*/, "")
+      .trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+export function parseSheetNamesInput(raw: string, targetCount: number): string[] {
+  const lines = (raw || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const rawItems = lines.length === 1 && targetCount > 1
+    ? lines[0].split(/[、,，;；\t|]+/).map((part) => part.trim()).filter((part) => part.length > 0)
+    : lines;
+  return rawItems.map(stripSheetListPrefix).filter((item) => item.length > 0);
+}
+
+export interface ExcelSheetNameEntry {
+  key: string;
+  defaultLabel: string;
+  customName: string;
+}
+
+export function validateExcelSheetNames(entries: readonly ExcelSheetNameEntry[],
+                                        includeSourceSql: boolean): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const seenByLower = new Map<string, string[]>();
+
+  for (const entry of entries) {
+    const effective = entry.customName.trim() || entry.defaultLabel.trim() || "结果";
+    if (/[\\/*?:[\]]/.test(effective)) {
+      errors[entry.key] = "不能包含 \\ / * ? : [ ]";
+    } else if (effective.startsWith("'") || effective.endsWith("'")) {
+      errors[entry.key] = "不能以单引号开头或结尾";
+    } else if (effective.length > EXCEL_SHEET_NAME_MAX_LENGTH) {
+      errors[entry.key] = "不能超过 31 个字符";
+    } else if (includeSourceSql && effective.toLowerCase() === EXCEL_SQL_SHEET_NAME.toLowerCase()) {
+      errors[entry.key] = "与原始 SQL 页签重名";
+    }
+    const lower = effective.toLowerCase();
+    const bucket = seenByLower.get(lower);
+    if (bucket) {
+      bucket.push(entry.key);
+    } else {
+      seenByLower.set(lower, [entry.key]);
+    }
+  }
+
+  for (const keys of seenByLower.values()) {
+    if (keys.length > 1) {
+      for (const key of keys) {
+        if (!errors[key]) {
+          errors[key] = "与其他 Sheet 重名";
+        }
+      }
+    }
+  }
+  return errors;
+}
+
 function isHeaderMode(value: unknown): value is ResultExportHeaderMode {
   return value === "name" || value === "comment" || value === "name_comment" || value === "two_rows";
 }
@@ -162,29 +241,38 @@ function isCommentPolicy(value: unknown): value is ResultExportLongCommentPolicy
   return value === "smart" || value === "truncate" || value === "full";
 }
 
-export function loadAdvancedExportPrefs(): ResultExportHeaderOptions {
+export function loadAdvancedExportPrefs(): AdvancedExportPrefs {
   try {
     const raw = window.localStorage?.getItem(PREFS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_EXPORT_HEADER_OPTIONS };
-    const parsed = JSON.parse(raw) as Partial<ResultExportHeaderOptions>;
+    if (!raw) return { ...DEFAULT_ADVANCED_EXPORT_PREFS };
+    const parsed = JSON.parse(raw) as Partial<AdvancedExportPrefs>;
     const maxLen = Number(parsed.maxCommentLength);
     return {
-      mode: isHeaderMode(parsed.mode) ? parsed.mode : DEFAULT_EXPORT_HEADER_OPTIONS.mode,
+      mode: isHeaderMode(parsed.mode) ? parsed.mode : DEFAULT_ADVANCED_EXPORT_PREFS.mode,
       longCommentPolicy: isCommentPolicy(parsed.longCommentPolicy)
-        ? parsed.longCommentPolicy : DEFAULT_EXPORT_HEADER_OPTIONS.longCommentPolicy,
+        ? parsed.longCommentPolicy : DEFAULT_ADVANCED_EXPORT_PREFS.longCommentPolicy,
       maxCommentLength: Number.isInteger(maxLen) && maxLen >= 8 && maxLen <= 200
-        ? maxLen : DEFAULT_EXPORT_HEADER_OPTIONS.maxCommentLength,
+        ? maxLen : DEFAULT_ADVANCED_EXPORT_PREFS.maxCommentLength,
       attachExcelNote: typeof parsed.attachExcelNote === "boolean"
-        ? parsed.attachExcelNote : DEFAULT_EXPORT_HEADER_OPTIONS.attachExcelNote
+        ? parsed.attachExcelNote : DEFAULT_ADVANCED_EXPORT_PREFS.attachExcelNote,
+      includeSourceSql: typeof parsed.includeSourceSql === "boolean"
+        ? parsed.includeSourceSql : DEFAULT_ADVANCED_EXPORT_PREFS.includeSourceSql
     };
   } catch {
-    return { ...DEFAULT_EXPORT_HEADER_OPTIONS };
+    return { ...DEFAULT_ADVANCED_EXPORT_PREFS };
   }
 }
 
-export function saveAdvancedExportPrefs(options: ResultExportHeaderOptions): void {
+export function saveAdvancedExportPrefs(options: Partial<AdvancedExportPrefs> & ResultExportHeaderOptions): void {
   try {
-    window.localStorage?.setItem(PREFS_STORAGE_KEY, JSON.stringify(options));
+    const payload: AdvancedExportPrefs = {
+      mode: options.mode,
+      longCommentPolicy: options.longCommentPolicy,
+      maxCommentLength: options.maxCommentLength,
+      attachExcelNote: options.attachExcelNote,
+      includeSourceSql: Boolean(options.includeSourceSql)
+    };
+    window.localStorage?.setItem(PREFS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota/sandbox issues.
   }

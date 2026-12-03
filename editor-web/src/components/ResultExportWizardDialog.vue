@@ -1,6 +1,7 @@
 <template>
   <el-dialog :model-value="modelValue" :close-icon="CloseIcon" width="min(520px, calc(100vw - 32px))"
-             class="result-export-wizard-dialog" append-to-body destroy-on-close
+             :class="['result-export-wizard-dialog', { 'is-rename-open': renamePanelOpen }]"
+             append-to-body destroy-on-close
              @update:model-value="emit('update:modelValue', $event)">
     <template #header>
       <div class="wizard-header">
@@ -22,69 +23,50 @@
     </template>
 
     <div class="wizard-body" :class="slideDir === 'prev' ? 'is-slide-prev' : 'is-slide-next'" :key="currentStepId">
-      <!-- STEP 1: SCOPE & TRUNCATION -->
+      <!-- STEP 1: SCOPE & TRUNCATION & SOURCE SQL -->
       <template v-if="currentStepId === 'scope'">
         <div class="wizard-stage">
-          <div v-if="candidates.length > 1" class="stage-cards-fan">
-            <div v-if="candidates.length > 1" class="stage-mini-card is-back is-left"
-                 :class="resultScope === 'all' ? 'is-selected' : 'is-dimmed'">
-              <div class="stage-mini-head">
-                <span>{{ backLeftCandidate.label }}</span>
-                <span class="mono">{{ backLeftCandidate.rowCount }}行</span>
-              </div>
-              <div class="stage-mini-bars">
-                <span class="w80" /><span class="w60" /><span class="w100" />
-              </div>
-            </div>
-
-            <div v-if="candidates.length > 2" class="stage-mini-card is-back is-right"
-                 :class="resultScope === 'all' ? 'is-selected' : 'is-dimmed'">
-              <div class="stage-mini-head">
-                <span>{{ backRightCandidate.label }}</span>
-                <span class="mono">{{ backRightCandidate.rowCount }}行</span>
-              </div>
-              <div class="stage-mini-bars">
-                <span class="w75" /><span class="w100" /><span class="w65" />
-              </div>
-            </div>
-
-            <div class="stage-mini-card is-primary is-selected"
-                 :class="{ 'is-zoomed': resultScope === 'current' }">
-              <div class="stage-mini-head">
-                <span>{{ primaryCandidate.label }}</span>
-                <span v-if="primaryCandidate.truncated" class="stage-tag"
-                      :class="dataScope === 'full' ? 'is-full' : 'is-warn'">
-                  {{ dataScope === 'full' ? '全量' : '已截断' }}
-                </span>
-                <span v-else class="mono">{{ primaryCandidate.rowCount }}行</span>
-              </div>
-              <div class="stage-mini-bars">
-                <span class="w100 is-accent" /><span class="w80" /><span class="w92" />
-                <div class="stage-extra-rows" :class="{ 'is-expanded': dataScope === 'full' && selectedHasTruncated }">
-                  <span class="w84 is-success" /><span class="w72 is-success" /><span class="w100 is-success" />
-                </div>
-                <div v-if="primaryCandidate.truncated && dataScope === 'visible'" class="stage-trunc-line">
-                  ··· {{ primaryCandidate.rowCount }} 行 ···
+          <div class="stage-cards-deck">
+            <TransitionGroup name="deck-card" tag="div" class="stage-result-stack">
+              <div v-for="(card, idx) in stageDataCards" :key="card.key"
+                   class="stage-card-slot"
+                   :style="{ zIndex: stageDataCards.length - idx }">
+                <div class="stage-mini-card stage-deck-card"
+                     :class="{ 'is-primary is-selected': idx === 0 }">
+                  <div class="stage-mini-head">
+                    <span class="stage-mini-title">{{ displayTargetName(card) }}</span>
+                    <template v-if="idx === 0">
+                      <span v-if="card.truncated" class="stage-tag"
+                            :class="dataScope === 'full' ? 'is-full' : 'is-warn'">
+                        {{ dataScope === 'full' ? '全量' : '已截断' }}
+                      </span>
+                      <span v-else class="mono">{{ card.rowCount }}行</span>
+                    </template>
+                  </div>
+                  <div class="stage-mini-bars">
+                    <span class="w100 is-accent" /><span class="w80" /><span class="w92" />
+                    <template v-if="idx === 0 && card.truncated">
+                      <div class="stage-extra-rows" :class="{ 'is-expanded': dataScope === 'full' }">
+                        <span class="w84 is-success" /><span class="w72 is-success" /><span class="w100 is-success" />
+                      </div>
+                      <div v-if="dataScope === 'visible'" class="stage-trunc-line">
+                        ··· {{ card.rowCount }} 行 ···
+                      </div>
+                    </template>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
+            </TransitionGroup>
 
-          <div v-else class="stage-cards-fan">
-            <div class="stage-mini-card is-primary is-selected is-zoomed">
-              <div class="stage-mini-head">
-                <span>{{ primaryCandidate.label }}</span>
-                <span class="stage-tag" :class="dataScope === 'full' ? 'is-full' : 'is-warn'">
-                  {{ dataScope === 'full' ? '全量' : '已截断' }}
-                </span>
-              </div>
-              <div class="stage-mini-bars">
-                <span class="w100 is-accent" /><span class="w80" /><span class="w92" />
-                <div class="stage-extra-rows" :class="{ 'is-expanded': dataScope === 'full' }">
-                  <span class="w84 is-success" /><span class="w72 is-success" /><span class="w100 is-success" />
+            <div class="stage-sql-slot" :class="{ 'is-open': includeSourceSql }" :aria-hidden="!includeSourceSql">
+              <div class="stage-mini-card stage-deck-card is-sql-card">
+                <div class="stage-mini-head">
+                  <span class="stage-mini-title">原始 SQL</span>
+                  <span class="stage-tag is-sql mono">SQL</span>
                 </div>
-                <div v-if="dataScope === 'visible'" class="stage-trunc-line">
-                  ··· {{ primaryCandidate.rowCount }} 行 ···
+                <div class="stage-mini-bars">
+                  <div class="stage-sql-snippet mono">select * from ...</div>
+                  <span class="w80" /><span class="w60" /><span class="w92" />
                 </div>
               </div>
             </div>
@@ -92,7 +74,7 @@
         </div>
 
         <div class="wizard-controls">
-          <div v-if="candidates.length > 1" class="wizard-tile-grid cols-2">
+          <div v-if="entryMode === 'toolbar' && candidates.length > 1" class="wizard-tile-grid cols-2">
             <button type="button" class="wizard-tile is-row" :class="{ 'is-active': resultScope === 'all' }"
                     @click="resultScope = 'all'">
               <span class="tile-title">全部结果集</span>
@@ -101,7 +83,7 @@
             <button type="button" class="wizard-tile is-row" :class="{ 'is-active': resultScope === 'current' }"
                     @click="resultScope = 'current'">
               <span class="tile-title">仅当前结果</span>
-              <span class="tile-meta mono">{{ activeCandidate.label }}</span>
+              <span class="tile-meta mono">{{ displayTargetName(activeCandidate) }}</span>
             </button>
           </div>
 
@@ -112,19 +94,39 @@
             </span>
             <el-switch v-model="reloadAllData" size="small" aria-label="重新加载全部数据" />
           </label>
+
+          <label class="wizard-inline-bar is-clickable">
+            <span class="inline-bar-label">
+              <span class="sql-pill-dot mono" aria-hidden="true">SQL</span>
+              <span>附带导出原始 SQL</span>
+            </span>
+            <el-switch v-model="includeSourceSql" size="small" aria-label="附带导出原始 SQL" />
+          </label>
         </div>
       </template>
 
       <!-- STEP 2: FORMAT -->
       <template v-else-if="currentStepId === 'format'">
-        <div class="wizard-stage">
+        <div class="wizard-stage" :class="{ 'has-stage-action': format === 'excel' }">
+          <button v-if="format === 'excel'" type="button" class="stage-rename-btn"
+                  :class="{
+                    'is-open': renamePanelOpen,
+                    'is-customized': hasCustomSheetNames,
+                    'is-error': hasSheetNameErrors
+                  }"
+                  @click="toggleRenamePanel">
+            <el-icon :size="13"><RenameIcon /></el-icon>
+            <span>重命名 Sheet</span>
+            <i v-if="hasCustomSheetNames || hasSheetNameErrors" class="rename-dot" aria-hidden="true" />
+          </button>
+
           <div v-if="format === 'excel'" class="stage-workbook">
             <div class="wb-head">
               <span class="wb-name">
                 <i class="wb-badge">X</i>
                 <span class="mono">{{ selectedTargets.length > 1 ? 'results.xlsx' : 'result.xlsx' }}</span>
               </span>
-              <span class="mono wb-count">{{ selectedTargets.length }} Sheet</span>
+              <span class="mono wb-count">{{ excelSheetCount }} Sheet</span>
             </div>
             <div class="wb-grid">
               <span class="c-head" /><span class="c-head" /><span class="c-head" />
@@ -132,18 +134,19 @@
               <span /><span /><span />
             </div>
             <div class="wb-tabs">
-              <span v-for="(item, idx) in previewSheetLabels" :key="idx" class="wb-tab"
-                    :class="{ 'is-active': idx === activeSheetAnim % previewSheetLabels.length }">
-                {{ item }}
+              <span v-for="tab in previewWorkbookTabs" :key="tab.key" class="wb-tab"
+                    :class="{ 'is-active': tab.key === highlightedSheetKey }">
+                {{ tab.name }}
               </span>
             </div>
           </div>
 
           <div v-else-if="format === 'csv'" class="stage-csv">
+            <span v-if="includeSourceSql" class="stage-corner-note">CSV 不包含原始 SQL</span>
             <div v-if="selectedTargets.length > 1" class="stage-zip-anim">
-              <span class="zip-file f1 mono">{{ previewSheetLabels[0] }}.csv</span>
-              <span class="zip-file f2 mono">{{ previewSheetLabels[1] || '结果 2' }}.csv</span>
-              <span v-if="selectedTargets.length > 2" class="zip-file f3 mono">{{ previewSheetLabels[2] }}.csv</span>
+              <span class="zip-file f1 mono">{{ previewCsvLabels[0] }}.csv</span>
+              <span class="zip-file f2 mono">{{ previewCsvLabels[1] || '结果 2' }}.csv</span>
+              <span v-if="selectedTargets.length > 2" class="zip-file f3 mono">{{ previewCsvLabels[2] }}.csv</span>
               <div class="zip-core">
                 <span class="zip-icon">ZIP</span>
                 <div>
@@ -160,6 +163,7 @@
           </div>
 
           <div v-else class="stage-sql mono">
+            <div v-if="includeSourceSql" class="sql-cmt sql-source-cmt">-- 原始 SQL: {{ activeSqlFirstLine }}</div>
             <div class="sql-cmt">-- {{ activeCandidate.label }}</div>
             <div class="sql-line l1"><b>insert into</b> {{ sqlSampleTable }}({{ previewColumns[0]?.label || 'ID' }})</div>
             <div class="sql-line l2"><b>values</b>(1001);</div>
@@ -177,7 +181,7 @@
             <button type="button" class="wizard-tile is-center" :class="{ 'is-active': format === 'excel' }"
                     @click="format = 'excel'">
               <span class="tile-title">Excel</span>
-              <span class="tile-meta mono">{{ selectedTargets.length > 1 ? `${selectedTargets.length} Sheet` : '.xlsx' }}</span>
+              <span class="tile-meta mono">{{ excelSheetCount > 1 ? `${excelSheetCount} Sheet` : '.xlsx' }}</span>
             </button>
             <button type="button" class="wizard-tile is-center" :class="{ 'is-active': format === 'csv' }"
                     @click="format = 'csv'">
@@ -322,25 +326,100 @@
           {{ isFirstStep ? '取消' : '上一步' }}
         </el-button>
         <div class="wizard-footer-right">
-          <el-button type="primary" class="wizard-footer-btn" @click="handleRightAction">
+          <button v-if="hasSheetNameErrors" type="button" class="wizard-footer-error"
+                  @click="focusRenameError">
+            Sheet 名称存在错误，请修改
+          </button>
+          <el-button type="primary" class="wizard-footer-btn"
+                     :disabled="primaryActionBlocked"
+                     @click="handleRightAction">
             {{ isLastStep ? '立即导出' : '下一步 →' }}
           </el-button>
         </div>
       </div>
     </template>
+
+    <!-- SIDE-BY-SIDE SHEET RENAME PANEL -->
+    <Transition name="rename-panel-slide">
+      <aside v-if="renamePanelOpen" class="rename-float-panel" aria-label="Sheet 重命名">
+        <div class="rename-panel-head">
+          <span class="rename-panel-title">重命名 Sheet</span>
+          <button type="button" class="rename-close-btn" aria-label="收起重命名面板"
+                  @click="renamePanelOpen = false">
+            <el-icon :size="13"><CloseIcon /></el-icon>
+          </button>
+        </div>
+
+        <div class="rename-panel-body">
+          <div class="rename-section">
+            <div class="rename-section-head">
+              <span>批量识别</span>
+            </div>
+            <div class="rename-card is-batch">
+              <el-input v-model="batchRenameText" type="textarea" :rows="4" resize="none"
+                        class="rename-textarea"
+                        placeholder="粘贴名称清单（支持换行、序号或逗号分隔）"
+                        aria-label="批量 Sheet 名称清单" />
+              <div class="rename-batch-bar">
+                <span class="rename-batch-hint" :class="{ 'is-empty': !batchMatchHint }">
+                  {{ batchMatchHint || `支持最多 ${selectedTargets.length} 项顺序识别` }}
+                </span>
+                <button type="button" class="rename-parse-btn"
+                        :disabled="!batchRenameText.trim()"
+                        @click="applyBatchSheetNames">
+                  一键识别
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="rename-section is-grow">
+            <div class="rename-section-head">
+              <span>Sheet 名称</span>
+              <button v-if="hasCustomSheetNames" type="button" class="rename-link-btn"
+                      @click="resetCustomSheetNames">
+                恢复默认
+              </button>
+            </div>
+            <div class="rename-card is-list">
+              <div v-for="target in selectedTargets" :key="target.key" class="rename-row"
+                   :class="{
+                     'is-focused': focusedSheetKey === target.key,
+                     'is-error': Boolean(sheetNameErrors[target.key])
+                   }">
+                <div class="rename-row-main">
+                  <span class="rename-item-origin">{{ target.label }}</span>
+                  <el-input v-model="customSheetNames[target.key]" size="small" maxlength="31"
+                            class="rename-input"
+                            :placeholder="target.label"
+                            :aria-label="`Sheet 名称：${target.label}`"
+                            @focus="focusedSheetKey = target.key"
+                            @blur="focusedSheetKey = null" />
+                </div>
+                <div v-if="sheetNameErrors[target.key]" class="rename-item-error">
+                  {{ sheetNameErrors[target.key] }}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </Transition>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { CloseIcon } from "../icons";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { CloseIcon, RenameIcon } from "../icons";
 import {
   cleanCommentText,
   formatExportComment,
   loadAdvancedExportPrefs,
+  parseSheetNamesInput,
   pickLongestCommentColumn,
   pickPreviewColumns,
   saveAdvancedExportPrefs,
+  validateExcelSheetNames,
   type ExportPreviewColumn
 } from "../resultExport";
 import type {
@@ -355,6 +434,8 @@ export interface ExportWizardCandidate {
   label: string;
   executionId: string;
   resultIndex: number;
+  sql?: string;
+  sheetName?: string;
   rowCount: number;
   truncated: boolean;
   sqlSupported: boolean;
@@ -370,6 +451,7 @@ export interface ExportWizardConfirmPayload {
   dataScope: "visible" | "full";
   targets: ExportWizardCandidate[];
   headerOptions: ResultExportHeaderOptions;
+  includeSourceSql: boolean;
 }
 
 const props = defineProps<{
@@ -387,7 +469,7 @@ const emit = defineEmits<{
 
 type WizardStepId = "scope" | "format" | "header" | "comment";
 
-const currentStepId = ref<WizardStepId>("format");
+const currentStepId = ref<WizardStepId>("scope");
 const slideDir = ref<"next" | "prev">("next");
 const resultScope = ref<"all" | "current">("all");
 const dataScope = ref<"visible" | "full">("visible");
@@ -397,12 +479,18 @@ const reloadAllData = computed({
     dataScope.value = value ? "full" : "visible";
   }
 });
+const includeSourceSql = ref<boolean>(false);
 const format = ref<ResultExportFormat>("excel");
 const headerMode = ref<ResultExportHeaderMode>("name_comment");
 const longCommentPolicy = ref<ResultExportLongCommentPolicy>("smart");
 const maxCommentLength = ref<number>(20);
 const attachExcelNote = ref<boolean>(true);
 const activeSheetAnim = ref(0);
+const renamePanelOpen = ref(false);
+const batchRenameText = ref("");
+const batchMatchHint = ref("");
+const focusedSheetKey = ref<string | null>(null);
+const customSheetNames = reactive<Record<string, string>>({});
 
 let sheetTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -433,20 +521,21 @@ const selectedTargets = computed<ExportWizardCandidate[]>(() => {
 
 const primaryCandidate = computed(() => activeCandidate.value);
 const otherCandidates = computed(() => props.candidates.filter((item) => item.key !== primaryCandidate.value.key));
-const backLeftCandidate = computed(() => otherCandidates.value[0] ?? primaryCandidate.value);
-const backRightCandidate = computed(() => otherCandidates.value[1] ?? backLeftCandidate.value);
+const stageDataCards = computed<ExportWizardCandidate[]>(() => {
+  if (props.entryMode === "selection" || resultScope.value === "current" || props.candidates.length <= 1) {
+    return props.candidates.length ? [primaryCandidate.value] : [];
+  }
+  return [primaryCandidate.value, ...otherCandidates.value].slice(0, 3);
+});
 
-const anyTruncated = computed(() => props.candidates.some((item) => item.truncated));
 const selectedHasTruncated = computed(() => selectedTargets.value.some((item) => item.truncated));
-const showScopeStep = computed(() => props.entryMode === "toolbar"
-  && (props.candidates.length > 1 || anyTruncated.value));
-
 const sqlSupportedCount = computed(() => selectedTargets.value.filter((item) => item.sqlSupported).length);
 
 const steps = computed<Array<{ id: WizardStepId; label: string }>>(() => {
-  const list: Array<{ id: WizardStepId; label: string }> = [];
-  if (showScopeStep.value) list.push({ id: "scope", label: "范围" });
-  list.push({ id: "format", label: "格式" });
+  const list: Array<{ id: WizardStepId; label: string }> = [
+    { id: "scope", label: "范围" },
+    { id: "format", label: "格式" }
+  ];
   if (format.value !== "sql") {
     list.push({ id: "header", label: "表头" });
     if (headerMode.value !== "name") {
@@ -463,7 +552,67 @@ const currentStepIndex = computed(() => {
 const isFirstStep = computed(() => currentStepIndex.value === 0);
 const isLastStep = computed(() => currentStepIndex.value === steps.value.length - 1);
 
-const previewSheetLabels = computed(() => selectedTargets.value.slice(0, 3).map((item) => item.label));
+function displayTargetName(candidate: ExportWizardCandidate): string {
+  if (format.value === "excel") {
+    const custom = customSheetNames[candidate.key]?.trim();
+    if (custom) return custom;
+  }
+  return candidate.label;
+}
+
+const hasCustomSheetNames = computed(() => selectedTargets.value.some(
+  (item) => Boolean(customSheetNames[item.key]?.trim())
+));
+
+const sheetNameErrors = computed<Record<string, string>>(() => {
+  if (format.value !== "excel") return {};
+  return validateExcelSheetNames(
+    selectedTargets.value.map((item) => ({
+      key: item.key,
+      defaultLabel: item.label,
+      customName: customSheetNames[item.key] ?? ""
+    })),
+    includeSourceSql.value
+  );
+});
+
+const hasSheetNameErrors = computed(() => Object.keys(sheetNameErrors.value).length > 0);
+const primaryActionBlocked = computed(() => currentStepId.value !== "scope" && hasSheetNameErrors.value);
+
+const excelSheetCount = computed(() => selectedTargets.value.length + (includeSourceSql.value ? 1 : 0));
+
+const previewWorkbookTabs = computed(() => {
+  const items = selectedTargets.value.map((item) => ({
+    key: item.key,
+    name: displayTargetName(item)
+  }));
+  if (items.length <= 3) return items;
+  if (focusedSheetKey.value) {
+    const focusedIndex = items.findIndex((item) => item.key === focusedSheetKey.value);
+    if (focusedIndex >= 3) {
+      const start = Math.max(0, Math.min(focusedIndex - 1, items.length - 3));
+      return items.slice(start, start + 3);
+    }
+  }
+  return items.slice(0, 3);
+});
+
+const highlightedSheetKey = computed(() => {
+  if (focusedSheetKey.value && previewWorkbookTabs.value.some((item) => item.key === focusedSheetKey.value)) {
+    return focusedSheetKey.value;
+  }
+  const tabs = previewWorkbookTabs.value;
+  if (!tabs.length) return "";
+  return tabs[activeSheetAnim.value % tabs.length]?.key ?? "";
+});
+
+const previewCsvLabels = computed(() => selectedTargets.value.slice(0, 3).map((item) => item.label));
+
+const activeSqlFirstLine = computed(() => {
+  const raw = (activeCandidate.value.sql || "").replace(/\s+/g, " ").trim();
+  if (!raw) return "SELECT * FROM ...";
+  return raw.length > 34 ? `${raw.slice(0, 34)}…` : raw;
+});
 
 const sqlSampleTable = computed(() => {
   const match = selectedTargets.value.find((item) => item.sqlSupported);
@@ -526,34 +675,89 @@ function stopSheetAnim(): void {
 
 function syncSheetAnim(): void {
   stopSheetAnim();
-  if (props.modelValue && currentStepId.value === "format" && format.value === "excel" && selectedTargets.value.length > 1) {
+  if (props.modelValue && currentStepId.value === "format" && format.value === "excel"
+    && previewWorkbookTabs.value.length > 1 && !focusedSheetKey.value) {
     sheetTimer = setInterval(() => {
-      activeSheetAnim.value = (activeSheetAnim.value + 1) % Math.max(1, previewSheetLabels.value.length);
+      activeSheetAnim.value = (activeSheetAnim.value + 1) % Math.max(1, previewWorkbookTabs.value.length);
     }, 1500);
   }
+}
+
+function clearSheetRenameState(): void {
+  renamePanelOpen.value = false;
+  batchRenameText.value = "";
+  batchMatchHint.value = "";
+  focusedSheetKey.value = null;
+  for (const key of Object.keys(customSheetNames)) {
+    delete customSheetNames[key];
+  }
+}
+
+function toggleRenamePanel(): void {
+  renamePanelOpen.value = !renamePanelOpen.value;
+}
+
+function resetCustomSheetNames(): void {
+  for (const target of selectedTargets.value) {
+    delete customSheetNames[target.key];
+  }
+  batchMatchHint.value = "";
+}
+
+function applyBatchSheetNames(): void {
+  const parsed = parseSheetNamesInput(batchRenameText.value, selectedTargets.value.length);
+  if (!parsed.length) {
+    batchMatchHint.value = "未识别到有效名称";
+    return;
+  }
+  const applyCount = Math.min(parsed.length, selectedTargets.value.length);
+  for (let i = 0; i < applyCount; i++) {
+    customSheetNames[selectedTargets.value[i].key] = parsed[i].slice(0, 31);
+  }
+  batchMatchHint.value = parsed.length > selectedTargets.value.length
+    ? `已填入前 ${applyCount}/${selectedTargets.value.length} 项（忽略多余项）`
+    : `已识别并填入 ${applyCount}/${selectedTargets.value.length} 项`;
+}
+
+function focusRenameError(): void {
+  if (currentStepId.value !== "format") {
+    slideDir.value = "prev";
+    currentStepId.value = "format";
+  }
+  renamePanelOpen.value = true;
 }
 
 watch(() => props.modelValue, (open) => {
   if (!open) {
     stopSheetAnim();
+    renamePanelOpen.value = false;
     return;
   }
+  clearSheetRenameState();
   const prefs = loadAdvancedExportPrefs();
   headerMode.value = prefs.mode;
   longCommentPolicy.value = prefs.longCommentPolicy;
   maxCommentLength.value = prefs.maxCommentLength;
   attachExcelNote.value = prefs.attachExcelNote;
+  includeSourceSql.value = prefs.includeSourceSql;
   resultScope.value = props.entryMode === "toolbar" && props.candidates.length > 1 ? "all" : "current";
   dataScope.value = "visible";
   format.value = props.initialFormat && (props.initialFormat !== "sql" || sqlSupportedCount.value > 0)
     ? props.initialFormat : "excel";
   slideDir.value = "next";
-  currentStepId.value = showScopeStep.value ? "scope" : "format";
+  currentStepId.value = "scope";
   activeSheetAnim.value = 0;
   syncSheetAnim();
 }, { immediate: true });
 
-watch([currentStepId, format, () => selectedTargets.value.length], syncSheetAnim);
+watch([currentStepId, format, () => previewWorkbookTabs.value.length, focusedSheetKey], syncSheetAnim);
+
+watch([currentStepId, format], ([step, fmt]) => {
+  if (step !== "format" || fmt !== "excel") {
+    renamePanelOpen.value = false;
+    focusedSheetKey.value = null;
+  }
+});
 
 watch(steps, (nextSteps) => {
   if (!nextSteps.some((step) => step.id === currentStepId.value)) {
@@ -573,6 +777,7 @@ function goToStep(id: WizardStepId): void {
   const oldIdx = currentStepIndex.value;
   const nextIdx = steps.value.findIndex((item) => item.id === id);
   if (nextIdx < 0 || nextIdx === oldIdx) return;
+  if (nextIdx > 1 && hasSheetNameErrors.value) return;
   slideDir.value = nextIdx > oldIdx ? "next" : "prev";
   currentStepId.value = id;
 }
@@ -590,6 +795,7 @@ function handleLeftAction(): void {
 }
 
 function handleRightAction(): void {
+  if (primaryActionBlocked.value) return;
   if (!isLastStep.value) {
     const next = steps.value[currentStepIndex.value + 1];
     if (next) {
@@ -608,13 +814,19 @@ function handleRightAction(): void {
     mode: headerMode.value,
     longCommentPolicy: longCommentPolicy.value,
     maxCommentLength: maxCommentLength.value,
-    attachExcelNote: attachExcelNote.value
+    attachExcelNote: attachExcelNote.value,
+    includeSourceSql: includeSourceSql.value
+  });
+  const effectiveTargets = selectedTargets.value.map((target) => {
+    const customName = format.value === "excel" ? customSheetNames[target.key]?.trim() : undefined;
+    return customName ? { ...target, sheetName: customName } : target;
   });
   emit("confirm", {
     format: format.value,
     dataScope: selectedHasTruncated.value ? dataScope.value : "visible",
-    targets: selectedTargets.value,
-    headerOptions
+    targets: effectiveTargets,
+    headerOptions,
+    includeSourceSql: format.value !== "csv" && includeSourceSql.value
   });
   emit("update:modelValue", false);
 }
@@ -734,60 +946,120 @@ function handleRightAction(): void {
 .wizard-stage.px-stage {
   padding: 0 16px;
 }
+.wizard-stage.has-stage-action {
+  padding-top: 30px;
+  box-sizing: border-box;
+}
 
 .mono {
   font-family: var(--db-editor-font-family, "SF Mono", Menlo, Consolas, monospace);
 }
 
 /* Stage 1: Scope */
-.stage-cards-fan {
+.stage-cards-deck {
   position: relative;
   width: 100%;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 12px 14px 0;
+  box-sizing: border-box;
+}
+
+.stage-result-stack {
+  display: flex;
+  align-items: center;
+}
+
+.stage-card-slot {
+  position: relative;
+  flex-shrink: 0;
+  width: 132px;
+  height: 106px;
+}
+
+.stage-card-slot + .stage-card-slot {
+  margin-left: -102px;
+}
+
+.stage-sql-slot {
+  position: relative;
+  flex-shrink: 0;
+  width: 0;
+  height: 106px;
+  margin-left: 0;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: width 300ms cubic-bezier(0.23, 1, 0.32, 1),
+    margin-left 300ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 220ms ease,
+    visibility 0s linear 300ms;
+}
+.stage-sql-slot.is-open {
+  width: 132px;
+  margin-left: 18px;
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  transition: width 300ms cubic-bezier(0.23, 1, 0.32, 1),
+    margin-left 300ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 220ms ease 40ms,
+    visibility 0s linear 0s;
+}
+.stage-sql-slot > .stage-mini-card {
+  transform: translateX(22px) scale(0.94);
+}
+.stage-sql-slot.is-open > .stage-mini-card {
+  transform: translateX(0) scale(1);
 }
 
 .stage-mini-card {
-  position: absolute;
-  width: 124px;
+  position: relative;
+  flex-shrink: 0;
+  width: 132px;
+  height: 106px;
+  display: flex;
+  flex-direction: column;
   border-radius: 10px;
   background: var(--db-panel);
   border: 1.5px solid var(--db-border);
   box-shadow: var(--db-shadow-sm);
   overflow: hidden;
-  transition: transform 320ms cubic-bezier(0.23, 1, 0.32, 1), opacity 240ms ease, border-color 200ms ease;
+  transition: transform 260ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 220ms ease,
+    border-color 200ms ease;
 }
 
 .stage-mini-card.is-selected {
   border-color: var(--db-accent);
 }
-.stage-mini-card.is-dimmed {
-  opacity: 0.24;
-  filter: grayscale(0.5);
+.stage-mini-card.is-sql-card {
+  border-color: color-mix(in srgb, var(--db-accent) 72%, var(--db-border));
 }
-.stage-mini-card.is-back.is-left {
-  transform: translateX(-118px) translateY(6px) scale(0.92);
-  z-index: 1;
+
+.stage-card-slot:hover > .stage-mini-card,
+.stage-sql-slot.is-open:hover > .stage-mini-card {
+  transform: translateY(-22px);
+  border-color: var(--db-accent);
+  box-shadow: var(--db-shadow-md, 0 10px 24px rgba(0, 0, 0, 0.14));
 }
-.stage-mini-card.is-back.is-left.is-dimmed {
-  transform: translateX(-56px) translateY(10px) scale(0.82);
+
+.deck-card-enter-active,
+.deck-card-leave-active {
+  transition: transform 260ms cubic-bezier(0.23, 1, 0.32, 1), opacity 220ms ease;
 }
-.stage-mini-card.is-back.is-right {
-  transform: translateX(118px) translateY(6px) scale(0.92);
-  z-index: 1;
+.deck-card-move {
+  transition: transform 260ms cubic-bezier(0.23, 1, 0.32, 1);
 }
-.stage-mini-card.is-back.is-right.is-dimmed {
-  transform: translateX(56px) translateY(10px) scale(0.82);
+.deck-card-enter-from,
+.deck-card-leave-to {
+  opacity: 0;
+  transform: translateX(24px) scale(0.94);
 }
-.stage-mini-card.is-primary {
-  width: 142px;
-  transform: translateY(-4px) scale(1);
-  z-index: 3;
-}
-.stage-mini-card.is-primary.is-zoomed {
-  transform: translateY(-2px) scale(1.06);
+.deck-card-leave-active {
+  position: absolute;
 }
 
 .stage-mini-head {
@@ -802,17 +1074,38 @@ function handleRightAction(): void {
   font-weight: 600;
   color: var(--db-text);
 }
+.stage-mini-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stage-sql-snippet {
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--db-accent-soft);
+  color: var(--db-accent);
+  font-size: 9.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .stage-tag {
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 9.5px;
   font-weight: 600;
+  flex-shrink: 0;
 }
 .stage-tag.is-warn { background: var(--db-warning-soft); color: var(--db-warning); }
 .stage-tag.is-full { background: var(--db-success-soft); color: var(--db-success); }
+.stage-tag.is-sql { background: var(--db-accent-soft); color: var(--db-accent); }
 
 .stage-mini-bars {
+  flex: 1;
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -850,6 +1143,7 @@ function handleRightAction(): void {
 }
 
 .stage-trunc-line {
+  margin-top: auto;
   border-top: 1px dashed var(--db-warning);
   padding-top: 4px;
   text-align: center;
@@ -918,6 +1212,10 @@ function handleRightAction(): void {
   border-top: 1px solid var(--db-border-soft);
 }
 .wb-tab {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 2px 8px;
   border-radius: 5px;
   font-size: 10.5px;
@@ -929,6 +1227,66 @@ function handleRightAction(): void {
   color: var(--db-success);
   font-weight: 600;
   box-shadow: var(--db-shadow-sm);
+}
+
+.stage-rename-btn {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--db-border);
+  background: var(--db-panel);
+  color: var(--db-text);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: var(--db-shadow-sm);
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, transform 130ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.stage-rename-btn:hover {
+  border-color: var(--db-accent);
+  color: var(--db-accent);
+}
+.stage-rename-btn:active { transform: scale(0.97); }
+.stage-rename-btn.is-open,
+.stage-rename-btn.is-customized {
+  border-color: var(--db-accent);
+  background: var(--db-accent-soft);
+  color: var(--db-accent);
+}
+.stage-rename-btn.is-error {
+  border-color: var(--db-danger);
+  background: color-mix(in srgb, var(--db-danger) 10%, var(--db-panel));
+  color: var(--db-danger);
+}
+.rename-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.stage-corner-note {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--db-panel-soft);
+  border: 1px solid var(--db-border-soft);
+  color: var(--db-muted);
+  font-size: 10.5px;
+}
+
+.sql-source-cmt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stage-zip-anim {
@@ -1291,6 +1649,14 @@ function handleRightAction(): void {
 .wizard-inline-bar.is-clickable { cursor: pointer; }
 .inline-bar-label { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; color: var(--db-text); }
 .warn-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--db-warning); }
+.sql-pill-dot {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--db-accent-soft);
+  color: var(--db-accent);
+  font-size: 9.5px;
+  font-weight: 700;
+}
 
 .wizard-segmented {
   display: inline-grid;
@@ -1329,6 +1695,252 @@ function handleRightAction(): void {
   align-items: center;
   gap: 10px;
 }
+.wizard-footer-error {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--db-danger);
+  font-size: 12px;
+  cursor: pointer;
+}
+.wizard-footer-error:hover {
+  text-decoration: underline;
+}
+
+/* Side-by-side Sheet Rename Floating Panel */
+.rename-float-panel {
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 0;
+  bottom: 0;
+  width: 312px;
+  border-radius: 16px;
+  background: var(--db-glass-solid);
+  border: 1px solid var(--db-border);
+  box-shadow: var(--db-glass-highlight), var(--db-shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 10;
+}
+@supports ((-webkit-backdrop-filter: blur(20px)) or (backdrop-filter: blur(20px))) {
+  .rename-float-panel {
+    background: var(--db-glass);
+    -webkit-backdrop-filter: saturate(160%) blur(20px);
+    backdrop-filter: saturate(160%) blur(20px);
+  }
+}
+.rename-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px 8px;
+}
+.rename-panel-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--db-text);
+}
+.rename-link-btn {
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--db-accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms ease;
+}
+.rename-link-btn:hover { text-decoration: underline; }
+.rename-link-btn:active { transform: scale(0.96); }
+.rename-close-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--db-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.rename-close-btn:hover {
+  background: var(--db-control-bg);
+  color: var(--db-text);
+}
+.rename-close-btn:active {
+  transform: scale(0.94);
+}
+
+.rename-panel-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rename-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rename-section.is-grow {
+  flex: 1;
+  min-height: 0;
+}
+.rename-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--db-muted);
+}
+.rename-card {
+  border-radius: 12px;
+  background: var(--db-panel);
+  border: 1px solid var(--db-border-soft);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.rename-card.is-batch:focus-within {
+  border-color: var(--db-accent);
+  box-shadow: 0 0 0 3px var(--db-accent-soft);
+}
+.rename-textarea :deep(.el-textarea__inner) {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--db-text);
+}
+.rename-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px 7px 12px;
+  background: var(--db-panel-soft);
+  border-top: 1px solid var(--db-border-soft);
+}
+.rename-batch-hint {
+  font-size: 11px;
+  color: var(--db-accent);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rename-batch-hint.is-empty {
+  color: var(--db-muted);
+}
+.rename-parse-btn {
+  flex-shrink: 0;
+  padding: 4px 11px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--db-accent) 26%, transparent);
+  background: var(--db-accent-soft);
+  color: var(--db-accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.rename-parse-btn:hover:not(:disabled) {
+  border-color: var(--db-accent);
+  background: color-mix(in srgb, var(--db-accent) 16%, transparent);
+}
+.rename-parse-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.rename-parse-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.rename-card.is-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+.rename-row {
+  border-bottom: 1px solid var(--db-border-soft);
+  transition: background-color 140ms ease;
+}
+.rename-row:last-child {
+  border-bottom: 0;
+}
+.rename-row.is-focused {
+  background: color-mix(in srgb, var(--db-accent-soft) 55%, transparent);
+}
+.rename-row.is-error {
+  background: color-mix(in srgb, var(--db-danger) 6%, transparent);
+}
+.rename-row-main {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 3px 10px 3px 12px;
+}
+.rename-item-origin {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--db-text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rename-input :deep(.el-input__wrapper) {
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 4px;
+}
+.rename-input :deep(.el-input__wrapper:hover),
+.rename-input :deep(.el-input__wrapper.is-focus) {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.rename-input :deep(.el-input__inner) {
+  font-size: 12.5px;
+  color: var(--db-text);
+}
+.rename-item-error {
+  padding: 0 12px 6px 80px;
+  font-size: 11px;
+  color: var(--db-danger);
+}
+
+.rename-panel-slide-enter-active {
+  transition: opacity 200ms ease, transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.rename-panel-slide-leave-active {
+  transition: opacity 140ms ease, transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.rename-panel-slide-enter-from,
+.rename-panel-slide-leave-to {
+  opacity: 0;
+  transform: translateX(-8px) scale(0.98);
+}
+
+@media (max-width: 900px) {
+  .rename-float-panel {
+    position: static;
+    width: 100%;
+    max-height: 280px;
+    margin-top: 10px;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .wizard-body.is-slide-next,
@@ -1344,14 +1956,30 @@ function handleRightAction(): void {
     animation: none !important;
   }
   .stage-mini-card,
+  .stage-sql-slot,
   .stage-extra-rows,
-  .zoom-ruler {
+  .zoom-ruler,
+  .deck-card-enter-active,
+  .deck-card-leave-active,
+  .deck-card-move,
+  .rename-panel-slide-enter-active,
+  .rename-panel-slide-leave-active {
     transition: none !important;
   }
 }
 </style>
 
 <style>
+.result-export-wizard-dialog {
+  position: relative;
+  overflow: visible !important;
+  transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@media (min-width: 901px) {
+  .result-export-wizard-dialog.is-rename-open {
+    transform: translateX(-162px);
+  }
+}
 .result-export-wizard-dialog .el-dialog__header {
   padding: 16px 20px 12px;
   margin-right: 0;

@@ -193,6 +193,47 @@ class ResultExportServiceTest {
         assertTrue(!sqlText.contains("统计结果"));
     }
 
+    @Test
+    void writesCustomSheetNamesAndAppendsSourceSqlForExcelAndSqlButNotCsv() throws Exception {
+        StatementResult r1 = result();
+        StatementResult r2 = commentedResult();
+        ResultExportHeaderOptions opts = ResultExportHeaderOptions.defaultOptions();
+        List<ResultExportService.ExportTarget> targets = Arrays.asList(
+                new ResultExportService.ExportTarget(r1, "结果 1", "订单明细", Arrays.asList(0), Arrays.asList(0, 1),
+                        Collections.<String>emptyList()),
+                new ResultExportService.ExportTarget(r2, "结果 2", "SQL", Arrays.asList(0), Arrays.asList(0, 1),
+                        Collections.<String>emptyList()));
+
+        // Excel uses custom sheet names and appends SQL_2 when data sheet occupies "SQL"
+        ByteArrayOutputStream excelOut = new ByteArrayOutputStream();
+        service.writeLoadedTargets(targets, excelOut, "excel", dialect(), opts, true);
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(excelOut.toByteArray()))) {
+            assertEquals(3, workbook.getNumberOfSheets());
+            assertEquals("订单明细", workbook.getSheetName(0));
+            assertEquals("SQL", workbook.getSheetName(1));
+            assertEquals("SQL_2", workbook.getSheetName(2));
+            XSSFSheet sqlSheet = workbook.getSheetAt(2);
+            assertEquals("Sheet 名称", sqlSheet.getRow(0).getCell(0).getStringCellValue());
+            assertEquals("原始 SQL", sqlSheet.getRow(0).getCell(1).getStringCellValue());
+            assertEquals("订单明细", sqlSheet.getRow(1).getCell(0).getStringCellValue());
+            assertEquals("select", sqlSheet.getRow(1).getCell(1).getStringCellValue());
+            assertEquals("SQL", sqlSheet.getRow(2).getCell(0).getStringCellValue());
+            assertEquals("select id, status, policy from sample", sqlSheet.getRow(2).getCell(1).getStringCellValue());
+        }
+
+        // Single-target INSERT SQL prepends source SQL comment
+        ByteArrayOutputStream sqlOut = new ByteArrayOutputStream();
+        service.writeLoadedTargets(Collections.singletonList(targets.get(0)), sqlOut, "sql", dialect(), opts, true);
+        String sqlText = new String(sqlOut.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(sqlText.startsWith("-- 原始 SQL:\n-- select\n\ninsert into sample(id, name)"));
+
+        // Single-target CSV ignores includeSourceSql
+        ByteArrayOutputStream csvOut = new ByteArrayOutputStream();
+        service.writeLoadedTargets(Collections.singletonList(targets.get(0)), csvOut, "csv", dialect(), opts, true);
+        String csvText = new String(csvOut.toByteArray(), StandardCharsets.UTF_8);
+        assertTrue(!csvText.contains("原始 SQL"));
+    }
+
     private StatementResult commentedResult() {
         List<ResultColumn> details = Arrays.asList(
                 new ResultColumn("id", "id", "", "", "", "BIGINT", ""),

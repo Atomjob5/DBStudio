@@ -64,14 +64,21 @@ public final class ResultExportService {
     public static final class ExportTarget {
         private final StatementResult source;
         private final String title;
+        private final String sheetName;
         private final List<Integer> rowIndices;
         private final List<Integer> columnIndices;
         private final List<String> columnRemarks;
 
         public ExportTarget(StatementResult source, String title, List<Integer> rowIndices,
                             List<Integer> columnIndices, List<String> columnRemarks) {
+            this(source, title, "", rowIndices, columnIndices, columnRemarks);
+        }
+
+        public ExportTarget(StatementResult source, String title, String sheetName, List<Integer> rowIndices,
+                            List<Integer> columnIndices, List<String> columnRemarks) {
             this.source = source;
             this.title = title == null ? "" : title.trim();
+            this.sheetName = sheetName == null ? "" : sheetName.trim();
             this.rowIndices = rowIndices == null ? Collections.<Integer>emptyList() : rowIndices;
             this.columnIndices = columnIndices == null ? Collections.<Integer>emptyList() : columnIndices;
             this.columnRemarks = columnRemarks == null ? Collections.<String>emptyList() : columnRemarks;
@@ -83,6 +90,10 @@ public final class ResultExportService {
 
         public String title() {
             return title;
+        }
+
+        public String sheetName() {
+            return sheetName;
         }
 
         public List<Integer> rowIndices() {
@@ -116,6 +127,13 @@ public final class ResultExportService {
     public void writeLoadedTargets(List<ExportTarget> targets, OutputStream output, String format,
                                    SqlDialect dialect, ResultExportHeaderOptions headerOptions)
             throws IOException {
+        writeLoadedTargets(targets, output, format, dialect, headerOptions, false);
+    }
+
+    public void writeLoadedTargets(List<ExportTarget> targets, OutputStream output, String format,
+                                   SqlDialect dialect, ResultExportHeaderOptions headerOptions,
+                                   boolean includeSourceSql)
+            throws IOException {
         if (targets == null || targets.isEmpty()) {
             throw new IllegalArgumentException("导出目标不能为空");
         }
@@ -126,11 +144,11 @@ public final class ResultExportService {
             return;
         }
         if ("excel".equals(format)) {
-            writeLoadedExcelTargets(targets, output, options);
+            writeLoadedExcelTargets(targets, output, options, includeSourceSql);
             return;
         }
         if ("sql".equals(format)) {
-            writeLoadedSqlTargets(targets, output, dialect);
+            writeLoadedSqlTargets(targets, output, dialect, includeSourceSql);
             return;
         }
         throw new IllegalArgumentException("不支持的导出格式：" + format);
@@ -153,6 +171,13 @@ public final class ResultExportService {
     public void writeFullTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
                                  String format, SqlDialect dialect, ResultExportHeaderOptions headerOptions)
             throws SQLException, IOException {
+        writeFullTargets(session, targets, output, format, dialect, headerOptions, false);
+    }
+
+    public void writeFullTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
+                                 String format, SqlDialect dialect, ResultExportHeaderOptions headerOptions,
+                                 boolean includeSourceSql)
+            throws SQLException, IOException {
         if (targets == null || targets.isEmpty()) {
             throw new IllegalArgumentException("导出目标不能为空");
         }
@@ -163,11 +188,11 @@ public final class ResultExportService {
             return;
         }
         if ("excel".equals(format)) {
-            writeFullExcelTargets(session, targets, output, options);
+            writeFullExcelTargets(session, targets, output, options, includeSourceSql);
             return;
         }
         if ("sql".equals(format)) {
-            writeFullSqlTargets(session, targets, output, dialect);
+            writeFullSqlTargets(session, targets, output, dialect, includeSourceSql);
             return;
         }
         throw new IllegalArgumentException("不支持的导出格式：" + format);
@@ -225,12 +250,14 @@ public final class ResultExportService {
     }
 
     private void writeLoadedExcelTargets(List<ExportTarget> targets, OutputStream output,
-                                         ResultExportHeaderOptions options) throws IOException {
+                                         ResultExportHeaderOptions options,
+                                         boolean includeSourceSql) throws IOException {
         SXSSFWorkbook workbook = new SXSSFWorkbook(100);
         workbook.setCompressTempFiles(true);
         try {
             ExcelStylePalette palette = new ExcelStylePalette(workbook, options);
             Set<String> usedSheetNames = new HashSet<String>();
+            List<SqlSheetEntry> sqlEntries = new ArrayList<SqlSheetEntry>(targets.size());
             for (int index = 0; index < targets.size(); index++) {
                 ExportTarget target = targets.get(index);
                 StatementResult result = target.source();
@@ -245,12 +272,17 @@ public final class ResultExportService {
                 }
                 List<String> remarks = resolveLoadedRemarks(result, target.columnRemarks(), target.columnIndices());
                 HeaderLayout layout = options.buildHeaderLayout(names, remarks);
-                String baseSheetName = resolveExcelBaseName(target.title(), index, targets.size());
+                String preferredName = target.sheetName().isEmpty() ? target.title() : target.sheetName();
+                String baseSheetName = resolveExcelBaseName(preferredName, index, targets.size());
                 SheetState state = new SheetState(workbook, palette, layout, options,
                         target.columnIndices().size(), baseSheetName, usedSheetNames);
+                sqlEntries.add(new SqlSheetEntry(state.firstSheetName(), result.sql()));
                 for (Integer rowIndex : target.rowIndices()) {
                     state.write(valueAt(result.rows().get(rowIndex), target.columnIndices()));
                 }
+            }
+            if (includeSourceSql) {
+                appendSourceSqlSheet(workbook, palette, sqlEntries, usedSheetNames);
             }
             workbook.write(output);
         } finally {
@@ -260,12 +292,14 @@ public final class ResultExportService {
     }
 
     private void writeFullExcelTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
-                                       ResultExportHeaderOptions options) throws SQLException, IOException {
+                                       ResultExportHeaderOptions options,
+                                       boolean includeSourceSql) throws SQLException, IOException {
         SXSSFWorkbook workbook = new SXSSFWorkbook(100);
         workbook.setCompressTempFiles(true);
         try {
             ExcelStylePalette palette = new ExcelStylePalette(workbook, options);
             Set<String> usedSheetNames = new HashSet<String>();
+            List<SqlSheetEntry> sqlEntries = new ArrayList<SqlSheetEntry>(targets.size());
             for (int targetIndex = 0; targetIndex < targets.size(); targetIndex++) {
                 ExportTarget target = targets.get(targetIndex);
                 StatementResult source = target.source();
@@ -286,9 +320,11 @@ public final class ResultExportService {
                         }
                         List<String> remarks = resolveFullRemarks(source, target.columnRemarks(), names);
                         HeaderLayout layout = options.buildHeaderLayout(names, remarks);
-                        String baseSheetName = resolveExcelBaseName(target.title(), targetIndex, targets.size());
+                        String preferredName = target.sheetName().isEmpty() ? target.title() : target.sheetName();
+                        String baseSheetName = resolveExcelBaseName(preferredName, targetIndex, targets.size());
                         SheetState state = new SheetState(workbook, palette, layout, options, count,
                                 baseSheetName, usedSheetNames);
+                        sqlEntries.add(new SqlSheetEntry(state.firstSheetName(), source.sql()));
                         while (resultSet.next()) {
                             List<String> values = new ArrayList<String>(count);
                             for (int index = 1; index <= count; index++) {
@@ -298,6 +334,9 @@ public final class ResultExportService {
                         }
                     }
                 }
+            }
+            if (includeSourceSql) {
+                appendSourceSqlSheet(workbook, palette, sqlEntries, usedSheetNames);
             }
             workbook.write(output);
         } finally {
@@ -413,11 +452,15 @@ public final class ResultExportService {
         }
     }
 
-    private void writeLoadedSqlTargets(List<ExportTarget> targets, OutputStream output, SqlDialect dialect)
+    private void writeLoadedSqlTargets(List<ExportTarget> targets, OutputStream output, SqlDialect dialect,
+                                       boolean includeSourceSql)
             throws IOException {
         if (targets.size() == 1) {
             ExportTarget single = targets.get(0);
             try (Writer writer = new OutputStreamWriter(output, StandardCharsets.UTF_8)) {
+                if (includeSourceSql) {
+                    writeSourceSqlComment(writer, single.source().sql());
+                }
                 writeLoadedSqlSingle(single.source(), writer, single.rowIndices(), single.columnIndices(), dialect);
             }
             return;
@@ -442,16 +485,23 @@ public final class ResultExportService {
                 String label = target.title().isEmpty() ? ("结果 " + (index + 1)) : target.title();
                 String table = unquoteIdentifier(tableName(target.source().mutationTarget().qualifiedName()));
                 writer.write("-- === " + label + " (" + table + ") ===\n");
+                if (includeSourceSql) {
+                    writeSourceSqlComment(writer, target.source().sql());
+                }
                 writeLoadedSqlSingle(target.source(), writer, target.rowIndices(), target.columnIndices(), dialect);
             }
         }
     }
 
     private void writeFullSqlTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
-                                     SqlDialect dialect) throws SQLException, IOException {
+                                     SqlDialect dialect, boolean includeSourceSql) throws SQLException, IOException {
         if (targets.size() == 1) {
+            ExportTarget single = targets.get(0);
             try (Writer writer = new OutputStreamWriter(output, StandardCharsets.UTF_8)) {
-                writeFullSqlSingle(session, targets.get(0).source(), writer, dialect);
+                if (includeSourceSql) {
+                    writeSourceSqlComment(writer, single.source().sql());
+                }
+                writeFullSqlSingle(session, single.source(), writer, dialect);
             }
             return;
         }
@@ -474,9 +524,25 @@ public final class ResultExportService {
                 String label = target.title().isEmpty() ? ("结果 " + (index + 1)) : target.title();
                 String table = unquoteIdentifier(tableName(target.source().mutationTarget().qualifiedName()));
                 writer.write("-- === " + label + " (" + table + ") ===\n");
+                if (includeSourceSql) {
+                    writeSourceSqlComment(writer, target.source().sql());
+                }
                 writeFullSqlSingle(session, target.source(), writer, dialect);
             }
         }
+    }
+
+    private static void writeSourceSqlComment(Writer writer, String sql) throws IOException {
+        if (sql == null || sql.trim().isEmpty()) {
+            return;
+        }
+        writer.write("-- 原始 SQL:\n");
+        String normalized = sql.replace("\r\n", "\n").replace('\r', '\n');
+        String[] lines = normalized.split("\n", -1);
+        for (String line : lines) {
+            writer.write("-- " + line + "\n");
+        }
+        writer.write('\n');
     }
 
     private void writeLoadedSqlSingle(StatementResult result, Writer writer, List<Integer> rowIndices,
@@ -851,6 +917,100 @@ public final class ResultExportService {
         }
     }
 
+    private static void appendSourceSqlSheet(SXSSFWorkbook workbook, ExcelStylePalette palette,
+                                             List<SqlSheetEntry> entries, Set<String> usedSheetNames) {
+        String sheetName = uniqueSheetName("SQL", 0, usedSheetNames);
+        Sheet sheet = workbook.createSheet(sheetName);
+        Row header = sheet.createRow(0);
+        header.setHeightInPoints(22f);
+        Cell nameHeader = header.createCell(0);
+        nameHeader.setCellStyle(palette.headerRow1Style);
+        nameHeader.setCellValue("Sheet 名称");
+        Cell sqlHeader = header.createCell(1);
+        sqlHeader.setCellStyle(palette.headerRow1Style);
+        sqlHeader.setCellValue("原始 SQL");
+
+        int rowIndex = 1;
+        for (SqlSheetEntry entry : entries) {
+            List<String> chunks = splitExcelTextChunks(entry.sql() == null ? "" : entry.sql());
+            for (int i = 0; i < chunks.size(); i++) {
+                if (rowIndex >= EXCEL_MAX_ROWS) {
+                    break;
+                }
+                Row row = sheet.createRow(rowIndex++);
+                String chunk = chunks.get(i);
+                int lines = countLines(chunk);
+                row.setHeightInPoints(Math.min(240f, Math.max(24f, lines * 15f + 8f)));
+
+                Cell nameCell = row.createCell(0);
+                nameCell.setCellStyle(palette.textStyle);
+                nameCell.setCellValue(i == 0 ? ResultExportHeaderOptions.clampExcelLength(entry.sheetName()) : "");
+
+                Cell sqlCell = row.createCell(1);
+                sqlCell.setCellStyle(palette.sqlTextStyle);
+                sqlCell.setCellValue(chunk);
+            }
+        }
+        sheet.setColumnWidth(0, 28 * 256);
+        sheet.setColumnWidth(1, 96 * 256);
+        sheet.createFreezePane(0, 1);
+    }
+
+    private static List<String> splitExcelTextChunks(String text) {
+        int limit = ResultExportHeaderOptions.EXCEL_CELL_TEXT_LIMIT;
+        if (text == null || text.isEmpty()) {
+            return Collections.singletonList("");
+        }
+        if (text.length() <= limit) {
+            return Collections.singletonList(text);
+        }
+        List<String> chunks = new ArrayList<String>();
+        int start = 0;
+        while (start < text.length()) {
+            int end = Math.min(text.length(), start + limit);
+            if (end < text.length()) {
+                int newline = text.lastIndexOf('\n', end - 1);
+                if (newline > start) {
+                    end = newline + 1;
+                }
+            }
+            chunks.add(text.substring(start, end));
+            start = end;
+        }
+        return chunks;
+    }
+
+    private static int countLines(String text) {
+        if (text == null || text.isEmpty()) {
+            return 1;
+        }
+        int lines = 1;
+        for (int index = 0; index < text.length(); index++) {
+            if (text.charAt(index) == '\n') {
+                lines++;
+            }
+        }
+        return lines;
+    }
+
+    private static final class SqlSheetEntry {
+        private final String sheetName;
+        private final String sql;
+
+        private SqlSheetEntry(String sheetName, String sql) {
+            this.sheetName = sheetName;
+            this.sql = sql;
+        }
+
+        private String sheetName() {
+            return sheetName;
+        }
+
+        private String sql() {
+            return sql;
+        }
+    }
+
     private interface RowValues {
         List<String> values(int rowIndex);
     }
@@ -873,6 +1033,7 @@ public final class ResultExportService {
 
     private static final class ExcelStylePalette {
         private final CellStyle textStyle;
+        private final CellStyle sqlTextStyle;
         private final CellStyle headerRow1Style;
         private final CellStyle headerRow2Style;
 
@@ -883,6 +1044,14 @@ public final class ResultExportService {
 
             this.textStyle = workbook.createCellStyle();
             this.textStyle.setDataFormat(textFormat);
+
+            Font sqlFont = workbook.createFont();
+            sqlFont.setFontName("Consolas");
+            this.sqlTextStyle = workbook.createCellStyle();
+            this.sqlTextStyle.setDataFormat(textFormat);
+            this.sqlTextStyle.setFont(sqlFont);
+            this.sqlTextStyle.setWrapText(true);
+            this.sqlTextStyle.setVerticalAlignment(VerticalAlignment.TOP);
 
             Font boldFont = workbook.createFont();
             boldFont.setBold(true);
@@ -919,6 +1088,7 @@ public final class ResultExportService {
         private final int headerRowCount;
         private final int maxDataRows;
         private Sheet sheet;
+        private String firstSheetName;
         private int nextRowIndex;
         private int dataRows;
         private int sheetNumber;
@@ -938,9 +1108,16 @@ public final class ResultExportService {
             createSheet();
         }
 
+        private String firstSheetName() {
+            return firstSheetName;
+        }
+
         private void createSheet() {
             int number = sheetNumber++;
             String name = uniqueSheetName(baseSheetName, number, usedSheetNames);
+            if (firstSheetName == null) {
+                firstSheetName = name;
+            }
             sheet = workbook.createSheet(name);
 
             Row headerRow1 = sheet.createRow(0);

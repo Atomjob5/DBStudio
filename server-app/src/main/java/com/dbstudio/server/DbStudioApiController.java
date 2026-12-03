@@ -2395,6 +2395,7 @@ public final class DbStudioApiController {
         } catch (IllegalArgumentException exception) {
             throw new ApiException("INVALID_EXPORT_OPTIONS", exception.getMessage());
         }
+        final boolean includeSourceSql = parseIncludeSourceSql(body == null ? null : body.get("includeSourceSql"));
         final DatabaseContext context = workspace.requireEditorDatabase(editor);
         final List<ResultExportService.ExportTarget> targets = new ArrayList<ResultExportService.ExportTarget>();
         final Set<UUID> executionIds = new LinkedHashSet<UUID>();
@@ -2472,11 +2473,11 @@ public final class DbStudioApiController {
                                 workspaceId, editorId, format, targets.size(),
                                 SqlLogSupport.fingerprint(targets.get(0).source().sql()));
                         resultExports.writeFullTargets(session, targets, output, format,
-                                context.provider().dialect(), headerOptions);
+                                context.provider().dialect(), headerOptions, includeSourceSql);
                     }
                 } else {
                     resultExports.writeLoadedTargets(targets, output, format,
-                            context.provider().dialect(), headerOptions);
+                            context.provider().dialect(), headerOptions, includeSourceSql);
                 }
             } catch (SQLException exception) {
                 throw new IOException("完整导出失败：" + SqlLogSupport.sanitizeMessage(exception.getMessage()), exception);
@@ -3548,9 +3549,27 @@ public final class DbStudioApiController {
         final List<Integer> columns = "visible".equals(scope)
                 ? exportIndices(body, "columnIndices", source.columns().size(), "字段", false) : allIndices(source.columns().size());
         final String title = ApiPayloads.text(body, "title").trim();
+        final String sheetName = ApiPayloads.text(body, "sheetName").trim();
         final List<String> columnRemarks = parseColumnRemarks(body);
         executionIds.add(executionId);
-        return new ResultExportService.ExportTarget(source, title, rows, columns, columnRemarks);
+        return new ResultExportService.ExportTarget(source, title, sheetName, rows, columns, columnRemarks);
+    }
+
+    private static boolean parseIncludeSourceSql(Object raw) {
+        if (raw == null) {
+            return false;
+        }
+        if (raw instanceof Boolean) {
+            return ((Boolean) raw).booleanValue();
+        }
+        String text = String.valueOf(raw).trim().toLowerCase(Locale.ROOT);
+        if ("true".equals(text)) {
+            return true;
+        }
+        if ("false".equals(text)) {
+            return false;
+        }
+        throw new ApiException("INVALID_EXPORT_OPTIONS", "导出原始 SQL 开关设置无效");
     }
 
     private static List<String> parseColumnRemarks(Map<String, Object> body) {

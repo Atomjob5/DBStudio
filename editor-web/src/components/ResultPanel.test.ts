@@ -2301,12 +2301,36 @@ describe("ResultPanel streaming rendering", () => {
       format: "csv",
       dataScope: "visible",
       targets: wizard.props("candidates"),
-      headerOptions: { mode: "comment", longCommentPolicy: "smart", maxCommentLength: 20, attachExcelNote: true }
+      headerOptions: { mode: "comment", longCommentPolicy: "smart", maxCommentLength: 20, attachExcelNote: true },
+      includeSourceSql: true
     });
     await nextTick();
     expect(wrapper.emitted("export-result")?.[1][0]).toMatchObject({
       format: "csv",
       headerOptions: { mode: "comment", longCommentPolicy: "smart", maxCommentLength: 20, attachExcelNote: true }
+    });
+    expect((wrapper.emitted("export-result")?.[1][0] as { includeSourceSql?: boolean }).includeSourceSql)
+      .toBeUndefined();
+
+    // Excel confirm forwards sheetName and includeSourceSql
+    wizard.vm.$emit("confirm", {
+      format: "excel",
+      dataScope: "visible",
+      targets: [
+        { ...(wizard.props("candidates") as Array<Record<string, unknown>>)[0], sheetName: "订单主表" },
+        (wizard.props("candidates") as Array<Record<string, unknown>>)[1]
+      ],
+      headerOptions: { mode: "name", longCommentPolicy: "smart", maxCommentLength: 20, attachExcelNote: true },
+      includeSourceSql: true
+    });
+    await nextTick();
+    expect(wrapper.emitted("export-result")?.[2][0]).toMatchObject({
+      format: "excel",
+      includeSourceSql: true,
+      targets: [
+        { resultIndex: 0, sheetName: "订单主表" },
+        { resultIndex: 2 }
+      ]
     });
 
     // Header context menu advanced export opens wizard in selection mode

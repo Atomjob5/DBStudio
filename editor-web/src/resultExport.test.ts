@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_ADVANCED_EXPORT_PREFS,
   DEFAULT_EXPORT_HEADER_OPTIONS,
   cleanCommentText,
   formatExportComment,
   formatExportHeaderCell,
   formatExportOutputChip,
   loadAdvancedExportPrefs,
+  parseSheetNamesInput,
   pickLongestCommentColumn,
   pickPreviewColumns,
-  saveAdvancedExportPrefs
+  saveAdvancedExportPrefs,
+  validateExcelSheetNames
 } from "./resultExport";
 
 describe("resultExport helpers", () => {
@@ -103,15 +106,52 @@ describe("resultExport helpers", () => {
     expect(formatExportOutputChip("csv", 1, 1)).toBe("result.csv");
   });
 
-  it("persists and restores advanced export header preferences", () => {
-    expect(loadAdvancedExportPrefs()).toEqual(DEFAULT_EXPORT_HEADER_OPTIONS);
+  it("persists and restores advanced export header and source SQL preferences", () => {
+    expect(loadAdvancedExportPrefs()).toEqual(DEFAULT_ADVANCED_EXPORT_PREFS);
     const updated = {
       mode: "two_rows" as const,
       longCommentPolicy: "truncate" as const,
       maxCommentLength: 32,
-      attachExcelNote: false
+      attachExcelNote: false,
+      includeSourceSql: true
     };
     saveAdvancedExportPrefs(updated);
     expect(loadAdvancedExportPrefs()).toEqual(updated);
+  });
+
+  it("parses batch sheet name lists from numbered lines, SQL comments, and inline delimiters", () => {
+    expect(parseSheetNamesInput("1. 订单主表\n2、订单明细\n-- 3) 汇总统计", 3)).toEqual([
+      "订单主表",
+      "订单明细",
+      "汇总统计"
+    ]);
+    expect(parseSheetNamesInput("订单主表、订单明细，汇总统计", 3)).toEqual([
+      "订单主表",
+      "订单明细",
+      "汇总统计"
+    ]);
+    expect(parseSheetNamesInput("  -- 单Sheet名称  ", 1)).toEqual(["单Sheet名称"]);
+  });
+
+  it("validates Excel sheet names for invalid chars, quotes, length, duplicates, and SQL collision", () => {
+    expect(validateExcelSheetNames([
+      { key: "a", defaultLabel: "结果 1", customName: "订单/明细" },
+      { key: "b", defaultLabel: "结果 2", customName: "'引号开头" },
+      { key: "c", defaultLabel: "结果 3", customName: "a".repeat(32) }
+    ], false)).toEqual({
+      a: "不能包含 \\ / * ? : [ ]",
+      b: "不能以单引号开头或结尾",
+      c: "不能超过 31 个字符"
+    });
+
+    expect(validateExcelSheetNames([
+      { key: "a", defaultLabel: "结果 1", customName: "Orders" },
+      { key: "b", defaultLabel: "结果 2", customName: "orders" },
+      { key: "c", defaultLabel: "结果 3", customName: "sql" }
+    ], true)).toEqual({
+      a: "与其他 Sheet 重名",
+      b: "与其他 Sheet 重名",
+      c: "与原始 SQL 页签重名"
+    });
   });
 });

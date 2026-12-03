@@ -3056,6 +3056,7 @@ function buildExportCandidate(tab: ResultTabDescriptor,
     label: tab.label,
     executionId: tab.execution.executionId,
     resultIndex: result.resultIndex,
+    sql: result.sql,
     rowCount: rowIndices.length,
     truncated: customRows ? false : result.truncated,
     sqlSupported: canExportSqlForResult(result, columnIndices),
@@ -3069,9 +3070,11 @@ function buildExportCandidate(tab: ResultTabDescriptor,
 
 function emitExportForTargets(format: ResultExportFormat, dataScope: "visible" | "full",
                               targets: ExportWizardCandidate[],
-                              headerOptions?: ExportWizardConfirmPayload["headerOptions"]): void {
+                              headerOptions?: ExportWizardConfirmPayload["headerOptions"],
+                              includeSourceSql = false): void {
   const editorId = execution.value?.editorId ?? exportableResultTabs.value[0]?.execution.editorId;
   if (!editorId || !targets.length) return;
+  const effectiveIncludeSql = includeSourceSql && format !== "csv";
   if (targets.length === 1) {
     const target = targets[0];
     emit("export-result", {
@@ -3081,9 +3084,11 @@ function emitExportForTargets(format: ResultExportFormat, dataScope: "visible" |
       executionId: target.executionId,
       resultIndex: target.resultIndex,
       title: target.label,
+      ...(format === "excel" && target.sheetName ? { sheetName: target.sheetName } : {}),
       ...(dataScope === "visible" ? { rowIndices: target.rowIndices, columnIndices: target.columnIndices } : {}),
       columnRemarks: target.columnRemarks,
-      ...(headerOptions ? { headerOptions } : {})
+      ...(headerOptions ? { headerOptions } : {}),
+      ...(effectiveIncludeSql ? { includeSourceSql: true } : {})
     });
     return;
   }
@@ -3097,10 +3102,12 @@ function emitExportForTargets(format: ResultExportFormat, dataScope: "visible" |
       executionId: target.executionId,
       resultIndex: target.resultIndex,
       title: target.label,
+      ...(format === "excel" && target.sheetName ? { sheetName: target.sheetName } : {}),
       ...(dataScope === "visible" ? { rowIndices: target.rowIndices, columnIndices: target.columnIndices } : {}),
       columnRemarks: target.columnRemarks
     })),
-    ...(headerOptions ? { headerOptions } : {})
+    ...(headerOptions ? { headerOptions } : {}),
+    ...(effectiveIncludeSql ? { includeSourceSql: true } : {})
   });
 }
 
@@ -3139,7 +3146,8 @@ function openToolbarAdvancedExport(): void {
 }
 
 function confirmAdvancedExport(payload: ExportWizardConfirmPayload): void {
-  emitExportForTargets(payload.format, payload.dataScope, payload.targets, payload.headerOptions);
+  emitExportForTargets(payload.format, payload.dataScope, payload.targets, payload.headerOptions,
+    payload.includeSourceSql);
 }
 
 function exportCommand(command: string): void {
