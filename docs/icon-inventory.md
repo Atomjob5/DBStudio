@@ -19,7 +19,7 @@
 | `NewQueryIcon` | **新建查询**：文档轮廓加加号，表示新建 SQL 查询标签。 | [App.vue:25](../editor-web/src/App.vue#L25) |
 | `OpenSqlIcon` | **打开 SQL**：文档与打开的文件夹组合，表示从文件载入 SQL。 | [App.vue:28](../editor-web/src/App.vue#L28) |
 | `SaveSqlIcon` | **保存 SQL**：存储介质轮廓和写入区域，表示保存当前文档。 | [App.vue:42](../editor-web/src/App.vue#L42) |
-| `FormatSqlIcon` | **格式化 SQL**：不同缩进层级的代码行，表示格式化排版。 | [App.vue:48](../editor-web/src/App.vue#L48) |
+| `FormatSqlIcon` | **格式化 SQL**：带星光闪烁的仙女棒（魔法棒），表示一键美化排版 SQL。 | [App.vue:48](../editor-web/src/App.vue#L48) |
 | `CompactSqlIcon` | **压缩 SQL**：上下代码向中心单行收拢，表示压缩而非折叠面板。 | [App.vue:52](../editor-web/src/App.vue#L52) |
 | `SqlUppercaseIcon` | **转换大写**：用矢量大写 A 直接表达字符大小写转换。 | [App.vue:57](../editor-web/src/App.vue#L57) |
 | `SqlLowercaseIcon` | **转换小写**：用矢量小写 a 直接表达字符大小写转换。 | [App.vue:61](../editor-web/src/App.vue#L61) |

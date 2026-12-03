@@ -42,7 +42,7 @@ test("Oracle formatter preserves comments and fragments in the full document and
   if (await dialog.isVisible()) await dialog.getByRole("button", { name: "取消", exact: true }).click();
 
   const source = "-- header\nselect /* keep inline */ q'[it's  text]' as Mixed, 2 /* two */ from dual; -- tail\n/* final */";
-  const expected = "-- header\nselect /* keep inline */ q'[it's  text]' as Mixed, 2 /* two */\nfrom dual;\n-- tail\n/* final */";
+  const expected = "-- header\nselect /* keep inline */ q'[it's  text]' as Mixed,\n       2 /* two */\nfrom dual;\n-- tail\n/* final */";
   await page.locator(".monaco-editor .view-lines").click();
   await page.keyboard.insertText(source);
   await page.getByRole("button", { name: "格式化 SQL", exact: true }).click();

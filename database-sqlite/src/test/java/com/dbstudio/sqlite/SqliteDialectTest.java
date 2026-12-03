@@ -51,7 +51,7 @@ class SqliteDialectTest {
         assertTrue(dialect.currentStatement(script, script.indexOf("orders")).isPresent());
 
         String formatted = dialect.format("select [Mixed Col], 'C:\\temp\\' from [orders] where id = 1;");
-        assertEquals("select [Mixed Col], 'C:\\temp\\'\nfrom [orders]\nwhere id = 1;", formatted);
+        assertEquals("select [Mixed Col],\n       'C:\\temp\\'\nfrom [orders]\nwhere id = 1;", formatted);
         assertEquals(formatted, dialect.format(formatted));
 
         String compacted = dialect.compact("PRAGMA table_info('items'); -- keep\nSELECT 1;");

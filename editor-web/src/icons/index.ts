@@ -25,8 +25,9 @@ export const OpenSqlIcon = /* @__PURE__ */ createIcon("OpenSqlIcon", [
 ]);
 export const SaveSqlIcon = /* @__PURE__ */ createIcon("SaveSqlIcon", [path("M4 3h13l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1Z"), rect(7, 3, 9, 6, 1), rect(7, 14, 10, 7, 1), path("M13 5v2")]);
 export const FormatSqlIcon = /* @__PURE__ */ createIcon("FormatSqlIcon", [
-  path("M3 6h8M6 11h8M6 15.5h13M3 20h11", SECONDARY),
-  path("M17.5 2.5C17.9 5.1 18.9 6.1 21.5 6.5 18.9 6.9 17.9 7.9 17.5 10.5 17.1 7.9 16.1 6.9 13.5 6.5 16.1 6.1 17.1 5.1 17.5 2.5Z")
+  path("M7.5 3.5v4M5.5 5.5h4M18.5 14.5v4M16.5 16.5h4", SECONDARY),
+  path("M3.2 18.7 11.7 10.2a1.45 1.45 0 0 1 2.1 2.1L5.3 20.8a1.45 1.45 0 0 1-2.1-2.1ZM10 11.9l2.1 2.1"),
+  path("M17.2 2.5C17.6 5.2 18.8 6.4 21.5 6.8 18.8 7.2 17.6 8.4 17.2 11.1 16.8 8.4 15.6 7.2 12.9 6.8 15.6 6.4 16.8 5.2 17.2 2.5Z")
 ]);
 export const CompactSqlIcon = /* @__PURE__ */ createIcon("CompactSqlIcon", [
   path("M4 12h16"),
