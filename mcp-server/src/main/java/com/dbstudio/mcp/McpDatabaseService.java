@@ -91,6 +91,7 @@ public final class McpDatabaseService {
         String connectionId = requiredText(args, "connectionId");
         McpAccessPolicy.AuthorizedConnection target = accessPolicy.requireAuthorized(config, connectionId);
         List<Map<String, Object>> namespaces = jdbcPool.withSession(target, null, false,
+                config.limits().queryTimeoutSeconds(),
                 new McpJdbcPool.SessionCallback<List<Map<String, Object>>>() {
                     @Override public List<Map<String, Object>> execute(DatabaseSession session, String ignored)
                             throws SQLException {
@@ -123,6 +124,7 @@ public final class McpDatabaseService {
         List<DatabaseObjectType> types = resolveObjectTypes(target.provider(), args.get("objectTypes"));
 
         Map<String, Object> response = jdbcPool.withSession(target, requestedNs, false,
+                config.limits().queryTimeoutSeconds(),
                 new McpJdbcPool.SessionCallback<Map<String, Object>>() {
                     @Override public Map<String, Object> execute(DatabaseSession session, String resolvedLabel)
                             throws SQLException {
@@ -183,6 +185,7 @@ public final class McpDatabaseService {
         McpAccessPolicy.AuthorizedConnection target = accessPolicy.requireAuthorized(config, connectionId);
 
         Map<String, Object> result = jdbcPool.withSession(target, requestedNs, false,
+                config.limits().queryTimeoutSeconds(),
                 new McpJdbcPool.SessionCallback<Map<String, Object>>() {
                     @Override public Map<String, Object> execute(DatabaseSession session, String ignored)
                             throws SQLException {
@@ -298,6 +301,7 @@ public final class McpDatabaseService {
         int maxBytes = config.limits().maxPayloadBytes();
 
         Map<String, Object> result = jdbcPool.withSession(target, requestedNs, false,
+                config.limits().queryTimeoutSeconds(),
                 new McpJdbcPool.SessionCallback<Map<String, Object>>() {
                     @Override public Map<String, Object> execute(DatabaseSession session, String ignored)
                             throws SQLException {
@@ -412,7 +416,7 @@ public final class McpDatabaseService {
 
         int timeoutSeconds = config.limits().queryTimeoutSeconds();
         long startedNanos = System.nanoTime();
-        ExecutionPlan plan = jdbcPool.withSession(target, requestedNs, false,
+        ExecutionPlan plan = jdbcPool.withSession(target, requestedNs, false, timeoutSeconds,
                 new McpJdbcPool.SessionCallback<ExecutionPlan>() {
                     @Override public ExecutionPlan execute(DatabaseSession session, String ignored)
                             throws SQLException {
@@ -469,7 +473,7 @@ public final class McpDatabaseService {
         SqlStatement statement = McpReadOnlyGuard.requireReadOnlyQuery(target.provider(), sql);
 
         long startedNanos = System.nanoTime();
-        Map<String, Object> result = jdbcPool.withSession(target, requestedNs, true,
+        Map<String, Object> result = jdbcPool.withSession(target, requestedNs, true, timeoutSeconds,
                 new McpJdbcPool.SessionCallback<Map<String, Object>>() {
                     @Override public Map<String, Object> execute(DatabaseSession session, String resolvedNamespace)
                             throws SQLException {
