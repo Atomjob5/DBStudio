@@ -14,6 +14,22 @@
       </div>
 
       <section class="appearance-section">
+        <div class="appearance-section-heading"><div><strong>界面字体</strong><span>应用于侧边栏、菜单、弹窗与设置界面，亮色与深色模式共用</span></div></div>
+        <div class="appearance-fields">
+          <label>全局界面字体
+            <select aria-label="界面字体" :value="draft.uiFontFamily" @change="updateUiFont($event)">
+              <optgroup label="界面字体">
+                <option v-for="font in uiFonts" :key="font.id" :value="font.id" :style="{ fontFamily: font.css }">{{ font.label }}</option>
+              </optgroup>
+              <optgroup label="等宽字体">
+                <option v-for="font in monoFonts" :key="font.id" :value="font.id" :style="{ fontFamily: font.css }">{{ font.label }}</option>
+              </optgroup>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="appearance-section">
         <div class="appearance-section-heading">
           <div><strong>热门预设</strong><span>点击后覆盖当前{{ mode === "dark" ? "深色" : "亮色" }}草稿，可继续微调</span></div>
           <el-tag v-if="activeScheme.presetId === 'custom'" size="small" type="info">自定义</el-tag>
@@ -35,6 +51,10 @@
       </section>
       <div class="appearance-preview-sticky">
         <div class="appearance-preview" :style="previewVariables">
+          <div class="preview-ui-bar" aria-label="界面字体预览">
+            <strong>DBStudio · 生产库 (MySQL 8.0)</strong>
+            <span>查询结果 · 128 行</span>
+          </div>
           <div class="appearance-preview-editor">
             <div class="preview-code" aria-label="SQL 编辑器预览">
               <div class="preview-line"><span class="preview-line-number">1</span><code><span class="preview-keyword">SELECT</span> <span class="preview-selection"><span class="preview-identifier">user_name</span></span>, <span class="preview-string">'active'</span></code></div>
@@ -55,7 +75,14 @@
       <section class="appearance-section">
         <div class="appearance-section-heading"><div><strong>编辑器</strong><span>字体、尺寸与编辑器基础颜色</span></div></div>
         <div class="appearance-fields appearance-fields-three">
-          <label>字体<select :value="activeScheme.editor.fontFamily" @change="updateFont('editor', $event)"><option v-for="font in fonts" :key="font.id" :value="font.id">{{ font.label }}</option></select></label>
+          <label>字体<select :value="activeScheme.editor.fontFamily" @change="updateFont('editor', $event)">
+            <optgroup label="等宽字体">
+              <option v-for="font in monoFonts" :key="font.id" :value="font.id" :style="{ fontFamily: font.css }">{{ font.label }}</option>
+            </optgroup>
+            <optgroup label="界面字体">
+              <option v-for="font in uiFonts" :key="font.id" :value="font.id" :style="{ fontFamily: font.css }">{{ font.label }}</option>
+            </optgroup>
+          </select></label>
           <label>字号<el-input-number :model-value="activeScheme.editor.fontSize" :min="10" :max="24" size="small" controls-position="right" @update:model-value="activeScheme.editor.fontSize = $event ?? 13; markCustom()">
             <template #increase-icon><ChevronUpIcon /></template>
             <template #decrease-icon><ChevronDownIcon /></template>
@@ -128,7 +155,14 @@
           </div>
         </div>
         <div class="appearance-fields appearance-fields-two">
-          <label>字体<select :value="activeScheme.result.fontFamily" @change="updateFont('result', $event)"><option v-for="font in fonts" :key="font.id" :value="font.id">{{ font.label }}</option></select></label>
+          <label>字体<select :value="activeScheme.result.fontFamily" @change="updateFont('result', $event)">
+            <optgroup label="界面字体">
+              <option v-for="font in uiFonts" :key="font.id" :value="font.id" :style="{ fontFamily: font.css }">{{ font.label }}</option>
+            </optgroup>
+            <optgroup label="等宽字体">
+              <option v-for="font in monoFonts" :key="font.id" :value="font.id" :style="{ fontFamily: font.css }">{{ font.label }}</option>
+            </optgroup>
+          </select></label>
           <label>字号<el-input-number :model-value="activeScheme.result.fontSize" :min="10" :max="24" size="small" controls-position="right" @update:model-value="activeScheme.result.fontSize = $event ?? 12; markCustom()">
             <template #increase-icon><ChevronUpIcon /></template>
             <template #decrease-icon><ChevronDownIcon /></template>
@@ -201,7 +235,8 @@ const emit = defineEmits<{ "update:modelValue": [value: boolean]; save: [value: 
 const mode = ref<AppearanceMode>(props.activeMode);
 const draft = ref<ColorSchemeSettings>(cloneColorSchemes(props.schemes));
 const previewStartedAt = Date.now() - 1_284;
-const fonts = FONT_FAMILY_OPTIONS;
+const uiFonts = FONT_FAMILY_OPTIONS.filter((item) => item.category === "ui");
+const monoFonts = FONT_FAMILY_OPTIONS.filter((item) => item.category === "mono");
 const editorTokens: Array<{ key: keyof Pick<ModeColorScheme["editor"], "keyword" | "identifier" | "string" | "number" | "comment" | "quotedIdentifier">; label: string }> = [
   { key: "keyword", label: "关键字" }, { key: "identifier", label: "普通标识符" }, { key: "string", label: "字符串" },
   { key: "number", label: "数字" }, { key: "comment", label: "注释" }, { key: "quotedIdentifier", label: "引用标识符" },
@@ -217,6 +252,7 @@ const previewVariables = computed(() => {
   const editor = scheme.editor;
   const result = scheme.result;
   return {
+    "--preview-ui-font": fontFamilyCss(draft.value.uiFontFamily),
     "--preview-editor-bg": editor.background, "--preview-editor-fg": editor.foreground,
     "--preview-editor-font": fontFamilyCss(editor.fontFamily), "--preview-editor-size": `${editor.fontSize}px`,
     "--preview-editor-line": `${editor.lineHeight}px`, "--preview-editor-selection": editor.selection,
@@ -257,6 +293,9 @@ function styleFor(section: "editor" | "result", key: string): TextStyle {
 
 function markCustom(): void { activeScheme.value.presetId = "custom"; }
 function setLoadingAnimation(value: ResultLoadingAnimation): void { activeScheme.value.result.loadingAnimation = value; }
+function updateUiFont(event: Event): void {
+  draft.value.uiFontFamily = (event.target as HTMLSelectElement).value as FontFamilyId;
+}
 function updateFont(section: "editor" | "result", event: Event): void {
   const value = (event.target as HTMLSelectElement).value as FontFamilyId;
   activeScheme.value[section].fontFamily = value;
@@ -312,6 +351,9 @@ function drawerChanged(value: boolean): void {
 .appearance-preset-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }.appearance-preset-copy strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }.appearance-preset-copy small { overflow: hidden; color: var(--db-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }.appearance-preset > .el-icon { color: var(--db-accent); }
 .appearance-preview-sticky { position: sticky; z-index: 4; top: -20px; margin: -20px 0 0; }
 .appearance-preview { display: grid; grid-template-columns: 1.15fr .85fr; min-height: 180px; overflow: hidden; border: 1px solid var(--db-border-soft); border-radius: 10px; background: var(--preview-editor-bg); color: var(--preview-editor-fg); box-shadow: var(--db-shadow-sm); }
+.preview-ui-bar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 12px; border-bottom: 1px solid color-mix(in srgb, var(--preview-result-header) 18%, transparent); background: var(--preview-result-header-bg); color: var(--preview-result-cell); font-family: var(--preview-ui-font); font-size: 12px; }
+.preview-ui-bar strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-ui-bar span { color: var(--preview-result-header); font-size: 11px; flex: none; }
 .appearance-preview-editor { display: flex; min-width: 0; padding: 14px 10px; overflow: hidden; font-family: var(--preview-editor-font); font-size: var(--preview-editor-size); line-height: var(--preview-editor-line); }
 .preview-code { min-width: 0; flex: 1; overflow: auto; }
 .preview-line { display: flex; min-width: max-content; min-height: var(--preview-editor-line); align-items: center; white-space: pre; }

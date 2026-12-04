@@ -599,6 +599,7 @@ class LocalServerSecurityTest {
 
         Map<String, Object> legacy = colorSchemes();
         legacy.put("version", 1);
+        legacy.remove("uiFontFamily");
         for (String mode : Arrays.asList("light", "dark")) {
             Map<String, Object> result = (Map<String, Object>) ((Map<String, Object>) legacy.get(mode)).get("result");
             result.remove("loadingAnimation");
@@ -611,6 +612,7 @@ class LocalServerSecurityTest {
 
         Map<String, Object> versionTwo = colorSchemes();
         versionTwo.put("version", 2);
+        versionTwo.remove("uiFontFamily");
         for (String mode : Arrays.asList("light", "dark")) {
             Map<String, Object> result = (Map<String, Object>) ((Map<String, Object>) versionTwo.get(mode)).get("result");
             result.remove("loadingAnimation");
@@ -665,12 +667,33 @@ class LocalServerSecurityTest {
                 new HttpEntity<Map<String, String>>(setting, headers), String.class).getStatusCode());
 
         invalid = colorSchemes();
-        invalid.put("version", 4);
+        invalid.put("version", 5);
         setting.put("value", mapper.writeValueAsString(invalid));
         ResponseEntity<String> futureVersion = http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
                 new HttpEntity<Map<String, String>>(setting, headers), String.class);
         assertEquals(HttpStatus.BAD_REQUEST, futureVersion.getStatusCode());
         assertTrue(futureVersion.getBody().contains("配色方案版本超出范围"));
+
+        invalid = colorSchemes();
+        invalid.put("uiFontFamily", "Comic Sans");
+        setting.put("value", mapper.writeValueAsString(invalid));
+        assertEquals(HttpStatus.BAD_REQUEST, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
+                new HttpEntity<Map<String, String>>(setting, headers), String.class).getStatusCode());
+
+        Map<String, Object> validNewFonts = colorSchemes();
+        validNewFonts.put("uiFontFamily", "microsoft-yahei");
+        ((Map<String, Object>) ((Map<String, Object>) validNewFonts.get("light")).get("editor"))
+                .put("fontFamily", "cascadia-mono");
+        setting.put("value", mapper.writeValueAsString(validNewFonts));
+        assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
+                new HttpEntity<Map<String, String>>(setting, headers), String.class).getStatusCode());
+
+        Map<String, Object> legacyV3 = colorSchemes();
+        legacyV3.put("version", 3);
+        legacyV3.remove("uiFontFamily");
+        setting.put("value", mapper.writeValueAsString(legacyV3));
+        assertEquals(HttpStatus.OK, http.exchange(url("/api/v1/settings"), HttpMethod.PUT,
+                new HttpEntity<Map<String, String>>(setting, headers), String.class).getStatusCode());
 
         StringBuilder oversized = new StringBuilder(64 * 1024 + 1);
         for (int index = 0; index < 64 * 1024 + 1; index++) oversized.append('x');
@@ -681,7 +704,8 @@ class LocalServerSecurityTest {
 
     private Map<String, Object> colorSchemes() {
         Map<String, Object> value = new LinkedHashMap<String, Object>();
-        value.put("version", 3);
+        value.put("version", 4);
+        value.put("uiFontFamily", "system-ui");
         value.put("light", colorSchemeMode("light"));
         value.put("dark", colorSchemeMode("dark"));
         return value;

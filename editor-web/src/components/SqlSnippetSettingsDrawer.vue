@@ -218,7 +218,7 @@ function removeSnippet(id: string): void {
   margin: 9px 0 0;
   overflow: hidden;
   color: var(--db-muted);
-  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--db-editor-font-family);
   font-size: 11px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -237,7 +237,7 @@ function removeSnippet(id: string): void {
 .snippet-editor-heading span { color: var(--db-muted); font-size: 12px; }
 .snippet-form { margin-top: 14px; }
 .snippet-form :deep(textarea) {
-  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--db-editor-font-family);
   font-size: 12px;
   line-height: 1.55;
 }
@@ -249,7 +249,7 @@ function removeSnippet(id: string): void {
 }
 .snippet-variable-help code {
   color: var(--db-accent);
-  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--db-editor-font-family);
 }
 .snippet-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>

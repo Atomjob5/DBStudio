@@ -125,4 +125,24 @@ describe("AppearanceColorSchemeDrawer", () => {
     }
     wrapper.unmount();
   });
+
+  it("updates global UI font preview, persists across mode switch, and saves uiFontFamily", async () => {
+    const wrapper = mountDrawer("light");
+    await flushPromises();
+    const uiFontSelect = wrapper.get('select[aria-label="界面字体"]');
+    await uiFontSelect.setValue("microsoft-yahei");
+    expect(wrapper.get(".appearance-preview").attributes("style")).toContain("--preview-ui-font");
+    expect(wrapper.get(".appearance-preview").attributes("style")).toContain("Microsoft YaHei");
+    expect(wrapper.find(".preview-ui-bar").exists()).toBe(true);
+
+    (wrapper.vm as unknown as { mode: "light" | "dark" }).mode = "dark";
+    await flushPromises();
+    expect((wrapper.get('select[aria-label="界面字体"]').element as HTMLSelectElement).value).toBe("microsoft-yahei");
+    expect(wrapper.get(".appearance-preview").attributes("style")).toContain("Microsoft YaHei");
+
+    await wrapper.get(".appearance-drawer-footer .el-button--primary").trigger("click");
+    const saved = wrapper.emitted("save")?.[0]?.[0] as typeof DEFAULT_COLOR_SCHEMES;
+    expect(saved.uiFontFamily).toBe("microsoft-yahei");
+    wrapper.unmount();
+  });
 });

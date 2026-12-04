@@ -288,7 +288,7 @@ function recordKey(event: KeyboardEvent): void {
 .shortcut-recorder kbd {
   min-width: 0;
   overflow: hidden;
-  font-family: "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  font-family: var(--db-editor-font-family);
   font-size: 11px;
   font-weight: 600;
   text-overflow: ellipsis;

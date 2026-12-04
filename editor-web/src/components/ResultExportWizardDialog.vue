@@ -1388,7 +1388,7 @@ function handleRightAction(): void {
 .sql-chip {
   padding: 2px 7px;
   border-radius: 5px;
-  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--db-ui-font-family);
   font-size: 10.5px;
 }
 .sql-chip.is-ok { background: rgba(50, 215, 75, 0.18); color: #5ce070; }

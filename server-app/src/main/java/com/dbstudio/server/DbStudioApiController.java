@@ -173,7 +173,7 @@ public final class DbStudioApiController {
             + "\"result.copySelection\":null,"
             + "\"result.loadNext\":null,\"result.loadAll\":null}";
     private static final String DEFAULT_COLOR_SCHEMES =
-            "{\"version\":3,\"light\":{\"presetId\":\"dbstudio-light\",\"editor\":{"
+            "{\"version\":4,\"uiFontFamily\":\"system-ui\",\"light\":{\"presetId\":\"dbstudio-light\",\"editor\":{"
             + "\"fontFamily\":\"sf-mono\",\"fontSize\":13,\"lineHeight\":21,\"background\":\"#FFFFFF\",\"foreground\":\"#1D1D1F\","
             + "\"keyword\":{\"color\":\"#9B2393\",\"bold\":true,\"italic\":false},\"identifier\":{\"color\":\"#1D1D1F\",\"bold\":false,\"italic\":false},"
             + "\"string\":{\"color\":\"#C41A16\",\"bold\":false,\"italic\":false},\"number\":{\"color\":\"#1C00CF\",\"bold\":false,\"italic\":false},"
@@ -2072,9 +2072,14 @@ public final class DbStudioApiController {
         } catch (Exception exception) {
             throw new ApiException("INVALID_SETTING", "配色方案设置必须是有效 JSON");
         }
-        requireKeys(root, setOf("version", "light", "dark"), "配色方案");
-        requireInteger(root, "version", 1, 3, "配色方案版本");
+        requireInteger(root, "version", 1, 4, "配色方案版本");
         int version = ((Number) root.get("version")).intValue();
+        if (version >= 4) {
+            requireKeys(root, setOf("version", "uiFontFamily", "light", "dark"), "配色方案");
+            requireFont(root, "uiFontFamily", "界面");
+        } else {
+            requireKeys(root, setOf("version", "light", "dark"), "配色方案");
+        }
         validateColorSchemeMode(requiredMap(root, "light", "亮色方案"), "亮色方案", version);
         validateColorSchemeMode(requiredMap(root, "dark", "深色方案"), "深色方案", version);
     }
@@ -2124,7 +2129,7 @@ public final class DbStudioApiController {
             requireColor(result, "stripeBackground", label);
             requireColor(result, "compareHighlightBackground", label);
         }
-        if (version == 3) {
+        if (version >= 3) {
             Object loadingAnimation = result.get("loadingAnimation");
             if (!(loadingAnimation instanceof String)
                     || !Arrays.asList("dbstudio", "wave-physics", "sql-timeline").contains(loadingAnimation)) {
@@ -2169,7 +2174,10 @@ public final class DbStudioApiController {
 
     private static void requireFont(Map<String, Object> map, String key, String label) {
         Object value = map.get(key);
-        if (!(value instanceof String) || !Arrays.asList("system-ui", "system-mono", "sf-mono", "menlo", "monaco", "consolas", "jetbrains-mono").contains(value)) {
+        if (!(value instanceof String) || !Arrays.asList(
+                "system-ui", "microsoft-yahei", "pingfang-sc", "noto-sans-sc", "segoe-ui", "inter",
+                "system-mono", "sf-mono", "menlo", "monaco", "cascadia-mono", "consolas", "jetbrains-mono", "fira-code"
+        ).contains(value)) {
             throw new ApiException("INVALID_SETTING", label + "字体无效");
         }
     }

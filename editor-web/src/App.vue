@@ -1271,7 +1271,7 @@ onBeforeUnmount(() => {
 
 watch(() => app.theme, (theme) => applyDocumentTheme(theme), { immediate: true });
 watch([() => app.theme, () => settings.colorSchemes], ([theme, schemes]) => {
-  applyColorSchemeCss(theme, schemes[theme]);
+  applyColorSchemeCss(theme, schemes[theme], schemes.uiFontFamily);
 }, { deep: true, immediate: true });
 watch(activeExecutions, (items) => {
   const key = String(activeResultIndex.value);

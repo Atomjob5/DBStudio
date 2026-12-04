@@ -1,7 +1,21 @@
 import type { ResolvedTheme } from "./types";
 
 export type AppearanceMode = "light" | "dark";
-export type FontFamilyId = "system-ui" | "system-mono" | "sf-mono" | "menlo" | "monaco" | "consolas" | "jetbrains-mono";
+export type FontFamilyId =
+  | "system-ui"
+  | "microsoft-yahei"
+  | "pingfang-sc"
+  | "noto-sans-sc"
+  | "segoe-ui"
+  | "inter"
+  | "system-mono"
+  | "sf-mono"
+  | "menlo"
+  | "monaco"
+  | "cascadia-mono"
+  | "consolas"
+  | "jetbrains-mono"
+  | "fira-code";
 export type ResultLoadingAnimation = "dbstudio" | "wave-physics" | "sql-timeline";
 
 export interface TextStyle {
@@ -53,7 +67,8 @@ export interface ModeColorScheme {
 }
 
 export interface ColorSchemeSettings {
-  version: 3;
+  version: 4;
+  uiFontFamily: FontFamilyId;
   light: ModeColorScheme;
   dark: ModeColorScheme;
 }
@@ -61,17 +76,28 @@ export interface ColorSchemeSettings {
 export interface FontFamilyOption {
   id: FontFamilyId;
   label: string;
+  category: "ui" | "mono";
   css: string;
 }
 
+const CJK_UI_FALLBACK = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC"';
+const CJK_MONO_FALLBACK = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC"';
+
 export const FONT_FAMILY_OPTIONS: FontFamilyOption[] = [
-  { id: "system-ui", label: "界面字体", css: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Segoe UI\", sans-serif" },
-  { id: "system-mono", label: "系统等宽", css: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" },
-  { id: "sf-mono", label: "SF Mono", css: '"SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace' },
-  { id: "menlo", label: "Menlo", css: "Menlo, Monaco, Consolas, monospace" },
-  { id: "monaco", label: "Monaco", css: "Monaco, Menlo, Consolas, monospace" },
-  { id: "consolas", label: "Consolas", css: "Consolas, Menlo, Monaco, monospace" },
-  { id: "jetbrains-mono", label: "JetBrains Mono", css: '"JetBrains Mono", Menlo, Monaco, Consolas, monospace' },
+  { id: "system-ui", label: "系统默认", category: "ui", css: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", ${CJK_UI_FALLBACK}, sans-serif` },
+  { id: "microsoft-yahei", label: "微软雅黑", category: "ui", css: `"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif` },
+  { id: "pingfang-sc", label: "苹方 (PingFang SC)", category: "ui", css: `"PingFang SC", -apple-system, "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif` },
+  { id: "noto-sans-sc", label: "思源黑体 / Noto Sans", category: "ui", css: `"Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif` },
+  { id: "segoe-ui", label: "Segoe UI", category: "ui", css: `"Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif` },
+  { id: "inter", label: "Inter", category: "ui", css: `"Inter", -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif` },
+  { id: "system-mono", label: "系统等宽", category: "mono", css: `ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, ${CJK_MONO_FALLBACK}, monospace` },
+  { id: "sf-mono", label: "SF Mono", css: `"SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, ${CJK_MONO_FALLBACK}, monospace`, category: "mono" },
+  { id: "menlo", label: "Menlo", category: "mono", css: `Menlo, Monaco, "Cascadia Mono", Consolas, ${CJK_MONO_FALLBACK}, monospace` },
+  { id: "monaco", label: "Monaco", category: "mono", css: `Monaco, Menlo, "Cascadia Mono", Consolas, ${CJK_MONO_FALLBACK}, monospace` },
+  { id: "cascadia-mono", label: "Cascadia Mono", category: "mono", css: `"Cascadia Mono", "Cascadia Code", Consolas, Menlo, Monaco, ${CJK_MONO_FALLBACK}, monospace` },
+  { id: "consolas", label: "Consolas", category: "mono", css: `Consolas, "Cascadia Mono", Menlo, Monaco, ${CJK_MONO_FALLBACK}, monospace` },
+  { id: "jetbrains-mono", label: "JetBrains Mono", category: "mono", css: `"JetBrains Mono", "Cascadia Mono", Menlo, Monaco, Consolas, ${CJK_MONO_FALLBACK}, monospace` },
+  { id: "fira-code", label: "Fira Code", category: "mono", css: `"Fira Code", "Cascadia Mono", Menlo, Monaco, Consolas, ${CJK_MONO_FALLBACK}, monospace` },
 ];
 
 const fontCss = (id: FontFamilyId): string => FONT_FAMILY_OPTIONS.find((item) => item.id === id)?.css
@@ -124,7 +150,8 @@ const makeScheme = (presetId: string, mode: AppearanceMode, values: {
 };
 
 export const DEFAULT_COLOR_SCHEMES: ColorSchemeSettings = {
-  version: 3,
+  version: 4,
+  uiFontFamily: "system-ui",
   light: makeScheme("dbstudio-light", "light"),
   dark: makeScheme("dbstudio-dark", "dark"),
 };
@@ -165,8 +192,12 @@ export function applyPreset(settings: ColorSchemeSettings, mode: AppearanceMode,
   const preset = COLOR_SCHEME_PRESETS.find((item) => item.mode === mode && item.id === presetId);
   if (!preset) return cloneColorSchemes(settings);
   const next = cloneColorSchemes(settings);
+  const editorFontFamily = next[mode].editor.fontFamily;
+  const resultFontFamily = next[mode].result.fontFamily;
   const loadingAnimation = next[mode].result.loadingAnimation;
   next[mode] = clone(preset.scheme);
+  next[mode].editor.fontFamily = editorFontFamily;
+  next[mode].result.fontFamily = resultFontFamily;
   next[mode].result.loadingAnimation = loadingAnimation;
   return next;
 }
@@ -201,9 +232,10 @@ const validResult = (value: unknown): value is ResultColorScheme => {
 };
 
 export function isValidColorSchemeSettings(value: unknown): value is ColorSchemeSettings {
-  if (!exactKeys(value, ["version", "light", "dark"])) return false;
+  if (!exactKeys(value, ["version", "uiFontFamily", "light", "dark"])) return false;
   const item = value as ColorSchemeSettings;
-  return item.version === 3 && exactKeys(item.light, ["presetId", "editor", "result"]) && exactKeys(item.dark, ["presetId", "editor", "result"])
+  return item.version === 4 && validFont(item.uiFontFamily)
+    && exactKeys(item.light, ["presetId", "editor", "result"]) && exactKeys(item.dark, ["presetId", "editor", "result"])
     && typeof item.light.presetId === "string" && typeof item.dark.presetId === "string"
     && validEditor(item.light.editor) && validEditor(item.dark.editor)
     && validResult(item.light.result) && validResult(item.dark.result);
@@ -222,7 +254,7 @@ export function parseColorSchemeSettings(value?: string): ColorSchemeSettings {
 function migrateColorSchemeSettings(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   const item = value as Record<string, unknown>;
-  if (item.version !== 1 && item.version !== 2) return value;
+  if (item.version !== 1 && item.version !== 2 && item.version !== 3) return value;
   const next = clone(item) as Record<string, unknown>;
   for (const mode of ["light", "dark"] as const) {
     const modeValue = next[mode] as Record<string, unknown> | undefined;
@@ -232,9 +264,12 @@ function migrateColorSchemeSettings(value: unknown): unknown {
       resultValue.stripeBackground = mode === "dark" ? "#1B1B1E" : "#F7F7F9";
       resultValue.compareHighlightBackground = mode === "dark" ? "#554515" : "#FFF0B3";
     }
-    resultValue.loadingAnimation = "dbstudio";
+    if (item.version === 1 || item.version === 2) {
+      resultValue.loadingAnimation = "dbstudio";
+    }
   }
-  next.version = 3;
+  next.uiFontFamily = "system-ui";
+  next.version = 4;
   return next;
 }
 
@@ -246,10 +281,17 @@ export function fontFamilyCss(id: FontFamilyId): string {
   return fontCss(id);
 }
 
-export function applyColorSchemeCss(mode: ResolvedTheme, scheme: ModeColorScheme): void {
+export function applyColorSchemeCss(
+  mode: ResolvedTheme,
+  scheme: ModeColorScheme,
+  uiFontFamily: FontFamilyId = "system-ui",
+): void {
   const root = document.documentElement;
   const editor = scheme.editor;
   const result = scheme.result;
+  const uiStyles = {
+    "--db-ui-font-family": fontFamilyCss(uiFontFamily),
+  };
   const editorStyles = {
     "--db-editor-bg": editor.background,
     "--db-editor-foreground": editor.foreground,
@@ -292,6 +334,6 @@ export function applyColorSchemeCss(mode: ResolvedTheme, scheme: ModeColorScheme
     "--db-result-selection-border": result.selectionBorder,
     "--db-result-compare-highlight-bg": result.compareHighlightBackground,
   };
-  for (const [key, value] of Object.entries({ ...editorStyles, ...resultStyles })) root.style.setProperty(key, value);
+  for (const [key, value] of Object.entries({ ...uiStyles, ...editorStyles, ...resultStyles })) root.style.setProperty(key, value);
   root.dataset.appearanceMode = mode;
 }
