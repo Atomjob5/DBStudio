@@ -286,6 +286,21 @@ class McpStreamableHttpIntegrationTest {
                 Map<String, Object> msg = mapper.readValue(
                         message.getPayload(), new TypeReference<Map<String, Object>>() { });
                 wsEvents.add(msg);
+                if ("mcp.editor.openSql".equals(msg.get("type"))) {
+                    Map<String, Object> payload = (Map<String, Object>) msg.get("payload");
+                    String openReqId = String.valueOf(payload.get("requestId"));
+                    String openMode = String.valueOf(payload.get("mode"));
+                    String openTitle = String.valueOf(payload.get("title"));
+                    Map<String, Object> reply = new LinkedHashMap<String, Object>();
+                    reply.put("requestId", openReqId);
+                    reply.put("opened", true);
+                    reply.put("action", "replace_active".equals(openMode) ? "replaced_active_tab" : "created_draft_tab");
+                    reply.put("editorId", "replace_active".equals(openMode) ? "editor-live-1" : "editor-draft-99");
+                    reply.put("title", "replace_active".equals(openMode) ? "Live Tab" : openTitle);
+                    reply.put("message", "ok");
+                    adminExchange(HttpMethod.POST,
+                            "/api/v1/workspaces/" + workspaceId + "/mcp/editor-open-result", reply, cookie);
+                }
                 if ("mcp.editor.captureRequest".equals(msg.get("type"))) {
                     Map<String, Object> payload = (Map<String, Object>) msg.get("payload");
                     String captureReqId = String.valueOf(payload.get("requestId"));
@@ -315,11 +330,23 @@ class McpStreamableHttpIntegrationTest {
                             "SELECT * FROM users"));
             assertTrue(openSqlTool.path("structuredContent").path("opened").asBoolean());
             assertFalse(openSqlTool.path("structuredContent").path("autoExecuted").asBoolean());
+            assertEquals("created_draft_tab", openSqlTool.path("structuredContent").path("action").asText());
+            assertEquals("editor-draft-99", openSqlTool.path("structuredContent").path("editorId").asText());
+            assertEquals("AI Draft", openSqlTool.path("structuredContent").path("title").asText());
 
             Map<String, Object> openSqlEvent = awaitEvent(wsEvents, "mcp.editor.openSql", 10);
             Map<String, Object> openSqlPayload = (Map<String, Object>) openSqlEvent.get("payload");
             assertEquals("AI Draft", openSqlPayload.get("title"));
             assertEquals("SELECT * FROM users", openSqlPayload.get("sql"));
+            assertEquals("new_tab", openSqlPayload.get("mode"));
+
+            JsonNode replaceSqlTool = callTool(bearerToken, sessionId, 210, "open_sql_in_editor",
+                    map("connectionId", profileId, "mode", "replace_active", "sql",
+                            "-- annotated\nSELECT * FROM users"));
+            assertTrue(replaceSqlTool.path("structuredContent").path("opened").asBoolean());
+            assertEquals("replaced_active_tab", replaceSqlTool.path("structuredContent").path("action").asText());
+            assertEquals("editor-live-1", replaceSqlTool.path("structuredContent").path("editorId").asText());
+            assertEquals("Live Tab", replaceSqlTool.path("structuredContent").path("title").asText());
 
             JsonNode captureTool = callTool(bearerToken, sessionId, 22, "get_active_editor_context",
                     Collections.<String, Object>emptyMap());

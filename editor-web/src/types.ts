@@ -560,6 +560,14 @@ export interface CompletionCacheStats {
   loadingCount: number;
 }
 
+export interface McpSqlDiffState {
+  sourceEditorId: string;
+  sourceTitle: string;
+  originalSql: string;
+  modifiedSql: string;
+  appliedAt: number;
+}
+
 export interface EditorTab {
   fileReference?: import("./files/workspaceFiles").FileReference;
   fileMissing?: boolean;
@@ -581,6 +589,8 @@ export interface EditorTab {
   transactionOperation: "idle" | "committing" | "rolling-back";
   connection?: EditorConnectionBinding;
   connectionState: EditorConnectionState;
+  mcpDiff?: McpSqlDiffState;
+  mcpDiffTabId?: string;
 }
 
 export interface ExecutionPlanNode {

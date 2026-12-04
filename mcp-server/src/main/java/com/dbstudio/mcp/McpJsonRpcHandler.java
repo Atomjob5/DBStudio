@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -135,6 +136,7 @@ public final class McpJsonRpcHandler {
         if (name.isEmpty()) {
             throw new McpToolException("INVALID_ARGUMENTS", "缺少工具名称 name");
         }
+        long startedNanos = System.nanoTime();
         try {
             McpConfig config = service.currentConfig();
             if (McpConfig.ALL_TOOL_NAMES.contains(name) && !config.isToolEnabled(name)) {
@@ -164,6 +166,11 @@ public final class McpJsonRpcHandler {
             } else {
                 throw new McpToolException("UNKNOWN_TOOL", "未知工具: " + name);
             }
+            if (!data.containsKey("elapsedMs")) {
+                Map<String, Object> enriched = new LinkedHashMap<String, Object>(data);
+                enriched.put("elapsedMs", Long.valueOf((System.nanoTime() - startedNanos) / 1_000_000L));
+                data = enriched;
+            }
             String text = mapper.writeValueAsString(data);
             return map(
                     "content", Collections.singletonList(map("type", "text", "text", text)),
@@ -174,8 +181,33 @@ public final class McpJsonRpcHandler {
         } catch (Exception exception) {
             LOG.warn("执行 MCP 工具失败 tool={}", name, exception);
             return toolErrorResult("EXECUTION_FAILED", SqlLogSupport.sanitizeMessage(exception.getMessage()),
-                    Collections.<String, Object>emptyMap());
+                    buildFailureDetails(exception));
         }
+    }
+
+    private static Map<String, Object> buildFailureDetails(Throwable failure) {
+        SQLException sqlEx = findSqlException(failure);
+        if (sqlEx != null) {
+            return McpDatabaseService.sqlExceptionDetails(sqlEx, "");
+        }
+        Map<String, Object> details = new LinkedHashMap<String, Object>();
+        if (failure != null) {
+            details.put("errorClass", failure.getClass().getSimpleName());
+        }
+        return details;
+    }
+
+    private static SQLException findSqlException(Throwable failure) {
+        Throwable cursor = failure;
+        int depth = 0;
+        while (cursor != null && depth < 8) {
+            if (cursor instanceof SQLException) {
+                return (SQLException) cursor;
+            }
+            cursor = cursor.getCause();
+            depth++;
+        }
+        return null;
     }
 
     private Map<String, Object> toolErrorResult(String code, String message, Map<String, Object> details) {
@@ -311,10 +343,12 @@ public final class McpJsonRpcHandler {
 
         tools.add(toolDef(
                 McpConfig.TOOL_VALIDATE_SQL,
-                "离线按照目标数据库方言校验 SQL 语法、拆分语句并检查只读与高危 DML 风险（不连接数据库）",
+                "按目标数据库方言校验 SQL 语法、拆分语句并检查只读与高危 DML 风险（requiresWhereConfirmation 面向交由编辑器人工执行前的风险提示）；开启 checkSchema=true 时可通过只读连接做不执行的表/列存在性校验",
                 schema(map(
                         "connectionId", prop("string", "连接 ID"),
-                        "sql", prop("string", "待校验的 SQL 脚本或单条语句")),
+                        "sql", prop("string", "待校验的 SQL 脚本或单条语句"),
+                        "checkSchema", prop("boolean", "可选，是否连库做不执行的表/列语义校验（默认 false，仅支持单条只读查询）"),
+                        "namespace", prop("string", "可选，checkSchema=true 时使用的目标数据库或 Schema")),
                         Arrays.asList("connectionId", "sql")),
                 readOnlyAnnotations()));
 
@@ -333,23 +367,26 @@ public final class McpJsonRpcHandler {
                 : "可选，最大返回行数（受全局上限约束，默认100）";
         tools.add(toolDef(
                 McpConfig.TOOL_EXECUTE_QUERY,
-                "执行单条只读 SQL 查询（SELECT / WITH SELECT / SHOW / DESCRIBE / EXPLAIN），强制超时、行数上限与字段截断",
+                "执行单条只读 SQL 查询（SELECT / WITH SELECT / SHOW / DESCRIBE / EXPLAIN），强制超时、行数上限与字段截断；支持 offset 分页与 valueFormat=\"typed\" 类型化输出",
                 schema(map(
                         "connectionId", prop("string", "连接 ID"),
                         "sql", prop("string", "单条只读查询语句"),
                         "namespace", prop("string", "可选，执行查询前切换的数据库或 Schema"),
-                        "maxRows", intProp(maxRowsDesc)),
+                        "maxRows", intProp(maxRowsDesc),
+                        "offset", intProp("可选，分页跳过行数（默认 0，上限 10000）"),
+                        "valueFormat", prop("string", "可选，结果值格式：\"string\"（默认，兼容全字符串）或 \"typed\"（按列返回数字/布尔/ISO时间/null）")),
                         Arrays.asList("connectionId", "sql")),
                 readOnlyAnnotations()));
 
         tools.add(toolDef(
                 McpConfig.TOOL_OPEN_SQL_IN_EDITOR,
-                "将生成的 SQL 发送到 DBStudio 工作台新建未保存 SQL 标签页并绑定目标连接；只创建草稿，绝不自动执行",
+                "将 SQL 发送到 DBStudio 工作台编辑器并回执目标 editorId 与标题；支持 mode=\"new_tab\"（默认新建未保存草稿页）或 mode=\"replace_active\"（更新当前激活标签并自动打开独立 Diff 对比标签支持一键恢复原稿），绝不自动执行",
                 schema(map(
-                        "sql", prop("string", "要展示在编辑器中的 SQL 内容"),
+                        "sql", prop("string", "要写入编辑器的 SQL 内容"),
                         "connectionId", prop("string", "可选，自动绑定到标签页的已授权连接 ID"),
                         "namespace", prop("string", "可选，提示性的命名空间名称"),
-                        "title", prop("string", "可选，新建标签页标题")),
+                        "title", prop("string", "可选，新建标签页标题"),
+                        "mode", prop("string", "可选，写入模式：\"new_tab\"（默认，新建草稿页，不弹 Diff）或 \"replace_active\"（更新当前激活标签并弹出独立 Diff 标签页）")),
                         Collections.singletonList("sql")),
                 map("readOnlyHint", false, "destructiveHint", false, "idempotentHint", false, "openWorldHint", false)));
 

@@ -623,6 +623,26 @@ function setValue(value: string, key = props.modelKey): void {
   if (isCompletionBound() || props.diagnosticsEnabled) synchronizeInBackground(key, model);
 }
 
+function replaceValueUndoable(value: string, key = props.modelKey): boolean {
+  const model = models.get(key);
+  if (!model) return false;
+  if (model.getValue() === value) return true;
+  changingModel = true;
+  try {
+    model.pushStackElement();
+    model.pushEditOperations(
+      [],
+      [{ range: model.getFullModelRange(), text: value }],
+      () => null
+    );
+    model.pushStackElement();
+  } finally {
+    changingModel = false;
+  }
+  if (isCompletionBound() || props.diagnosticsEnabled) synchronizeInBackground(key, model);
+  return true;
+}
+
 function sourceKey(source: Pick<QueryExecutionSource, "sql" | "startOffset" | "endOffset">): string {
   return `${source.startOffset}:${source.endOffset}:${source.sql}`;
 }
@@ -943,6 +963,7 @@ function captureEditorContext(key = props.modelKey): {
 defineExpose({
   getValue,
   setValue,
+  replaceValueUndoable,
   triggerExecute: trigger,
   triggerCompletion,
   runSelectionAction,

@@ -21,11 +21,14 @@ import org.slf4j.LoggerFactory;
 public final class WorkspaceMcpEditorBridge implements McpEditorBridge {
     private static final Logger LOG = LoggerFactory.getLogger(WorkspaceMcpEditorBridge.class);
     private static final long CAPTURE_TIMEOUT_MILLIS = 1500L;
+    private static final long OPEN_SQL_TIMEOUT_MILLIS = 2000L;
 
     private final WorkspaceRegistry workspaces;
     private final WorkspaceRepository repository;
     private final Map<String, CompletableFuture<EditorContextSnapshot>> pendingCaptures =
             new ConcurrentHashMap<String, CompletableFuture<EditorContextSnapshot>>();
+    private final Map<String, CompletableFuture<OpenSqlResult>> pendingOpens =
+            new ConcurrentHashMap<String, CompletableFuture<OpenSqlResult>>();
 
     public WorkspaceMcpEditorBridge(WorkspaceRegistry workspaces, WorkspaceRepository repository) {
         this.workspaces = workspaces;
@@ -34,19 +37,52 @@ public final class WorkspaceMcpEditorBridge implements McpEditorBridge {
 
     @Override
     public OpenSqlResult openSqlInEditor(String connectionId, String namespace, String title, String sql) {
+        return openSqlInEditor(connectionId, namespace, title, sql, "new_tab");
+    }
+
+    @Override
+    public OpenSqlResult openSqlInEditor(String connectionId, String namespace, String title, String sql, String mode) {
         Workspace target = findMostActiveConnectedWorkspace();
         if (target == null) {
-            return new OpenSqlResult(false, "", "",
+            return new OpenSqlResult(false, "none", "", "", "", "",
                     "当前没有打开的 DBStudio 工作空间窗口，请先在浏览器中打开工作台后再试");
         }
         String effectiveTitle = title == null || title.trim().isEmpty() ? "MCP SQL" : title.trim();
-        target.events().emit("mcp.editor.openSql", ApiPayloads.map(
-                "connectionId", connectionId == null ? "" : connectionId,
-                "namespace", namespace == null ? "" : namespace,
-                "title", effectiveTitle,
-                "sql", sql));
-        return new OpenSqlResult(true, target.id(), target.name(),
-                "已在工作空间「" + target.name() + "」新建 SQL 标签页（仅生成草稿，未自动执行）");
+        String effectiveMode = "replace_active".equalsIgnoreCase(mode) ? "replace_active" : "new_tab";
+        String requestId = UUID.randomUUID().toString();
+        CompletableFuture<OpenSqlResult> future = new CompletableFuture<OpenSqlResult>();
+        pendingOpens.put(requestId, future);
+        try {
+            target.events().emit("mcp.editor.openSql", ApiPayloads.map(
+                    "requestId", requestId,
+                    "connectionId", connectionId == null ? "" : connectionId,
+                    "namespace", namespace == null ? "" : namespace,
+                    "title", effectiveTitle,
+                    "sql", sql,
+                    "mode", effectiveMode));
+            OpenSqlResult confirmed = future.get(OPEN_SQL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            if (confirmed != null) {
+                return confirmed;
+            }
+        } catch (TimeoutException timeout) {
+            LOG.debug("等待前端回执 open_sql_in_editor 超时，降级返回已下发结果 requestId={}", requestId);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Exception failure) {
+            LOG.debug("等待前端回执 open_sql_in_editor 异常 requestId={}", requestId, failure);
+        } finally {
+            pendingOpens.remove(requestId);
+        }
+        String fallbackAction = "replace_active".equals(effectiveMode) ? "dispatched_replace" : "created_draft_tab";
+        return new OpenSqlResult(true, fallbackAction, target.id(), target.name(), "", effectiveTitle,
+                "已向工作空间「" + target.name() + "」发送 SQL（仅生成草稿，未自动执行）");
+    }
+
+    public boolean completeOpenSql(String workspaceId, String requestId, OpenSqlResult result) {
+        CompletableFuture<OpenSqlResult> future = pendingOpens.remove(requestId);
+        if (future == null) return false;
+        future.complete(result);
+        return true;
     }
 
     @Override

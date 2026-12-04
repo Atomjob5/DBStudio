@@ -53,63 +53,67 @@ public final class McpReadOnlyGuard {
         }
         if (statements.size() > 1) {
             return ValidationResult.rejected("MULTI_STATEMENT_FORBIDDEN",
-                    "MCP 只读查询仅支持单条语句，禁止同时执行多条 SQL");
+                    "MCP 只读查询仅支持单条语句，禁止同时执行多条 SQL",
+                    null, Collections.<SqlDiagnostic>emptyList(), "", statements.size(), "");
         }
         SqlStatement statement = statements.get(0);
         String text = statement.text();
         List<SqlDiagnostic> diagnostics = dialect.syntaxDiagnostics(text);
+        List<Token> topLevel = scanTopLevelTokens(text, backslashEscapes);
+        String stmtType = statement.type().name();
+        String firstKw = topLevel.isEmpty() ? "" : topLevel.get(0).word;
 
         if (statement.type() == StatementType.OTHER && !diagnostics.isEmpty()) {
             String firstMessage = diagnostics.get(0).message();
             String reason = firstMessage == null || firstMessage.trim().isEmpty()
                     ? "SQL 语法错误，请检查关键字拼写与语句结构"
                     : "SQL 语法错误: " + firstMessage;
-            return ValidationResult.rejected("SQL_SYNTAX_ERROR", reason, statement, diagnostics);
+            return ValidationResult.rejected("SQL_SYNTAX_ERROR", reason, statement, diagnostics, stmtType, 1, firstKw);
         }
 
         if (statement.type() != StatementType.QUERY) {
             return ValidationResult.rejected("NON_QUERY_FORBIDDEN",
-                    "MCP 首期仅支持只读查询语句，已拒绝 " + statement.type().name() + " 操作",
-                    statement, diagnostics);
+                    "MCP 首期仅支持只读查询语句，已拒绝 " + stmtType + " 操作",
+                    statement, diagnostics, stmtType, 1, firstKw);
         }
 
         if (containsInternalSemicolon(text, backslashEscapes)) {
             return ValidationResult.rejected("MULTI_STATEMENT_FORBIDDEN",
                     "MCP 只读查询仅支持单条语句，禁止语句内包含多段分号分隔命令",
-                    statement, diagnostics);
+                    statement, diagnostics, stmtType, 1, firstKw);
         }
 
-        List<Token> topLevel = scanTopLevelTokens(text, backslashEscapes);
         if (topLevel.isEmpty()) {
-            return ValidationResult.rejected("EMPTY_SQL", "SQL 未包含有效关键词", statement, diagnostics);
+            return ValidationResult.rejected("EMPTY_SQL", "SQL 未包含有效关键词",
+                    statement, diagnostics, stmtType, 1, "");
         }
 
-        String firstKeyword = topLevel.get(0).word;
+        String firstKeyword = firstKw;
         if (!ALLOWED_START_KEYWORDS.contains(firstKeyword)) {
             return ValidationResult.rejected("UNSUPPORTED_READ_STATEMENT",
                     "MCP 只读模式不支持以 " + firstKeyword + " 开头的语句",
-                    statement, diagnostics);
+                    statement, diagnostics, stmtType, 1, firstKeyword);
         }
 
         if ("PRAGMA".equals(firstKeyword)) {
             if (!"sqlite".equalsIgnoreCase(provider.id())) {
                 return ValidationResult.rejected("UNSUPPORTED_READ_STATEMENT",
-                        "仅 SQLite 方言允许只读 PRAGMA 查询", statement, diagnostics);
+                        "仅 SQLite 方言允许只读 PRAGMA 查询", statement, diagnostics, stmtType, 1, firstKeyword);
             }
             if (containsTopLevelEquals(text, backslashEscapes)) {
                 return ValidationResult.rejected("NON_QUERY_FORBIDDEN",
-                        "禁止执行带赋值的 PRAGMA 语句", statement, diagnostics);
+                        "禁止执行带赋值的 PRAGMA 语句", statement, diagnostics, stmtType, 1, firstKeyword);
             }
             if (topLevel.size() < 2 || !ALLOWED_SQLITE_PRAGMAS.contains(topLevel.get(1).word)) {
                 return ValidationResult.rejected("NON_QUERY_FORBIDDEN",
                         "仅支持只读结构检查类 PRAGMA（如 table_info、index_list 等）",
-                        statement, diagnostics);
+                        statement, diagnostics, stmtType, 1, firstKeyword);
             }
         }
 
         if (SqlDmlRiskAnalyzer.hasTopLevelForUpdate(text)) {
             return ValidationResult.rejected("LOCKING_QUERY_FORBIDDEN",
-                    "MCP 只读模式禁止执行带 FOR UPDATE 的加锁查询", statement, diagnostics);
+                    "MCP 只读模式禁止执行带 FOR UPDATE 的加锁查询", statement, diagnostics, stmtType, 1, firstKeyword);
         }
 
         if ("WITH".equals(firstKeyword)) {
@@ -117,7 +121,7 @@ public final class McpReadOnlyGuard {
             if (!"SELECT".equals(mainVerb) && !"VALUES".equals(mainVerb)) {
                 return ValidationResult.rejected("NON_QUERY_FORBIDDEN",
                         "WITH 公用表表达式在 MCP 只读模式下仅允许搭配 SELECT 查询",
-                        statement, diagnostics);
+                        statement, diagnostics, stmtType, 1, firstKeyword);
             }
         }
 
@@ -128,12 +132,12 @@ public final class McpReadOnlyGuard {
                 if ("ANALYZE".equals(word)) {
                     return ValidationResult.rejected("NON_QUERY_FORBIDDEN",
                             "MCP 只读查询拒绝实际执行语句的 EXPLAIN ANALYZE，请改用 explain_sql 工具获取估算计划",
-                            statement, diagnostics);
+                            statement, diagnostics, stmtType, 1, firstKeyword);
                 }
                 if (EXPLAIN_DISALLOWED_VERBS.contains(word)) {
                     return ValidationResult.rejected("NON_QUERY_FORBIDDEN",
                             "MCP 只读模式禁止对 " + word + " 执行 EXPLAIN",
-                            statement, diagnostics);
+                            statement, diagnostics, stmtType, 1, firstKeyword);
                 }
                 if ("SELECT".equals(word) || "WITH".equals(word) || "SHOW".equals(word)) {
                     break;
@@ -148,17 +152,33 @@ public final class McpReadOnlyGuard {
                 if ("OUTFILE".equals(next) || "DUMPFILE".equals(next)) {
                     return ValidationResult.rejected("FILE_EXPORT_FORBIDDEN",
                             "MCP 只读模式禁止使用 INTO " + next + " 写服务器端文件",
-                            statement, diagnostics);
+                            statement, diagnostics, stmtType, 1, firstKeyword);
                 }
             }
         }
 
-        return ValidationResult.allowed(statement, diagnostics);
+        return ValidationResult.allowed(statement, diagnostics, stmtType, 1, firstKeyword);
+    }
+
+    public static boolean isReadOnlyStatement(DatabaseProvider provider, SqlStatement statement) {
+        if (provider == null || statement == null || statement.text() == null) {
+            return false;
+        }
+        return inspect(provider, statement.text()).allowed();
     }
 
     public static SqlStatement requireReadOnlyQuery(DatabaseProvider provider, String rawSql) {
         ValidationResult result = inspect(provider, rawSql);
         if (!result.allowed()) {
+            Map<String, Object> details = new LinkedHashMap<String, Object>();
+            details.put("rejectionCode", result.rejectionCode());
+            details.put("statementCount", Integer.valueOf(result.statementCount()));
+            if (!result.statementType().isEmpty()) {
+                details.put("statementType", result.statementType());
+            }
+            if (!result.firstKeyword().isEmpty()) {
+                details.put("firstKeyword", result.firstKeyword());
+            }
             if (!result.diagnostics().isEmpty()) {
                 List<Map<String, Object>> diagList = new ArrayList<Map<String, Object>>(result.diagnostics().size());
                 for (SqlDiagnostic d : result.diagnostics()) {
@@ -171,11 +191,9 @@ public final class McpReadOnlyGuard {
                     item.put("endOffset", d.endOffset());
                     diagList.add(item);
                 }
-                Map<String, Object> details = new LinkedHashMap<String, Object>();
                 details.put("diagnostics", diagList);
-                throw new McpToolException(result.rejectionCode(), result.rejectionReason(), details, null);
             }
-            throw new McpToolException(result.rejectionCode(), result.rejectionReason());
+            throw new McpToolException(result.rejectionCode(), result.rejectionReason(), details, null);
         }
         return result.statement();
     }
@@ -368,28 +386,49 @@ public final class McpReadOnlyGuard {
         private final String rejectionReason;
         private final SqlStatement statement;
         private final List<SqlDiagnostic> diagnostics;
+        private final String statementType;
+        private final int statementCount;
+        private final String firstKeyword;
 
         private ValidationResult(boolean allowed, String rejectionCode, String rejectionReason,
-                                 SqlStatement statement, List<SqlDiagnostic> diagnostics) {
+                                 SqlStatement statement, List<SqlDiagnostic> diagnostics,
+                                 String statementType, int statementCount, String firstKeyword) {
             this.allowed = allowed;
             this.rejectionCode = rejectionCode == null ? "" : rejectionCode;
             this.rejectionReason = rejectionReason == null ? "" : rejectionReason;
             this.statement = statement;
             this.diagnostics = diagnostics == null ? Collections.<SqlDiagnostic>emptyList()
                     : Collections.unmodifiableList(new ArrayList<SqlDiagnostic>(diagnostics));
+            this.statementType = statementType == null ? "" : statementType;
+            this.statementCount = Math.max(0, statementCount);
+            this.firstKeyword = firstKeyword == null ? "" : firstKeyword;
         }
 
         public static ValidationResult allowed(SqlStatement statement, List<SqlDiagnostic> diagnostics) {
-            return new ValidationResult(true, "", "", statement, diagnostics);
+            return allowed(statement, diagnostics,
+                    statement == null ? "" : statement.type().name(), statement == null ? 0 : 1, "");
+        }
+
+        public static ValidationResult allowed(SqlStatement statement, List<SqlDiagnostic> diagnostics,
+                                               String statementType, int statementCount, String firstKeyword) {
+            return new ValidationResult(true, "", "", statement, diagnostics, statementType, statementCount, firstKeyword);
         }
 
         public static ValidationResult rejected(String code, String reason) {
-            return new ValidationResult(false, code, reason, null, Collections.<SqlDiagnostic>emptyList());
+            return new ValidationResult(false, code, reason, null, Collections.<SqlDiagnostic>emptyList(), "", 0, "");
         }
 
         public static ValidationResult rejected(String code, String reason,
                                                 SqlStatement statement, List<SqlDiagnostic> diagnostics) {
-            return new ValidationResult(false, code, reason, statement, diagnostics);
+            return rejected(code, reason, statement, diagnostics,
+                    statement == null ? "" : statement.type().name(), statement == null ? 0 : 1, "");
+        }
+
+        public static ValidationResult rejected(String code, String reason,
+                                                SqlStatement statement, List<SqlDiagnostic> diagnostics,
+                                                String statementType, int statementCount, String firstKeyword) {
+            return new ValidationResult(false, code, reason, statement, diagnostics,
+                    statementType, statementCount, firstKeyword);
         }
 
         public boolean allowed() { return allowed; }
@@ -397,5 +436,8 @@ public final class McpReadOnlyGuard {
         public String rejectionReason() { return rejectionReason; }
         public SqlStatement statement() { return statement; }
         public List<SqlDiagnostic> diagnostics() { return diagnostics; }
+        public String statementType() { return statementType; }
+        public int statementCount() { return statementCount; }
+        public String firstKeyword() { return firstKeyword; }
     }
 }

@@ -5,6 +5,7 @@ import com.dbstudio.mcp.McpAccessPolicy;
 import com.dbstudio.mcp.McpConfig;
 import com.dbstudio.mcp.McpConfigService;
 import com.dbstudio.mcp.McpEditorBridge.EditorContextSnapshot;
+import com.dbstudio.mcp.McpEditorBridge.OpenSqlResult;
 import com.dbstudio.mcp.McpJdbcPool;
 import com.dbstudio.mcp.McpJsonRpcHandler;
 import com.dbstudio.mcp.McpSessionRegistry;
@@ -165,6 +166,28 @@ public final class McpAdminController {
                 cursorOffset,
                 message);
         boolean accepted = editorBridge.completeCapture(workspaceId, requestId, snapshot);
+        return ApiPayloads.map("accepted", accepted);
+    }
+
+    @PostMapping("/workspaces/{workspaceId}/mcp/editor-open-result")
+    public Map<String, Object> submitEditorOpenResult(@PathVariable String workspaceId,
+                                                      @RequestBody Map<String, Object> body) {
+        Workspace workspace = workspaces.require(workspaceId);
+        String requestId = ApiPayloads.required(body, "requestId");
+        boolean opened = ApiPayloads.bool(body, "opened", true);
+        String action = ApiPayloads.text(body, "action");
+        String editorId = ApiPayloads.text(body, "editorId");
+        String title = ApiPayloads.text(body, "title");
+        String message = ApiPayloads.text(body, "message");
+        OpenSqlResult result = new OpenSqlResult(
+                opened,
+                action,
+                workspace.id(),
+                workspace.name(),
+                editorId,
+                title,
+                message);
+        boolean accepted = editorBridge.completeOpenSql(workspaceId, requestId, result);
         return ApiPayloads.map("accepted", accepted);
     }
 

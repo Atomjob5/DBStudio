@@ -147,20 +147,84 @@ class McpJsonRpcHandlerTest {
             assertTrue(queryResult.get("warning").asText().contains("2"));
             assertTrue(queryResult.get("truncated").asBoolean());
             assertEquals("maxRows", queryResult.get("truncationReason").asText());
+            assertTrue(queryResult.get("hasMore").asBoolean());
+            assertEquals(0, queryResult.get("offset").asInt());
+            assertEquals(2, queryResult.get("nextOffset").asInt());
+            assertEquals("string", queryResult.get("valueFormat").asText());
+            assertTrue(queryResult.get("rows").get(0).get(0).isTextual());
+            assertTrue(queryResult.get("columns").get(0).has("jdbcType"));
+            assertTrue(queryResult.get("columns").get(0).has("jsonType"));
 
-            // 6. execute_query rejects DELETE
+            // 5b. execute_query with offset pagination + valueFormat="typed" (P5 & P6)
+            JsonNode pagedTyped = callTool(handler, mapper, 51, "execute_query",
+                    "{\"connectionId\":\"" + sqliteId + "\",\"sql\":\"SELECT id, customer FROM orders ORDER BY id\",\"offset\":2,\"valueFormat\":\"typed\"}");
+            assertEquals(1, pagedTyped.get("rowCount").asInt());
+            assertEquals(2, pagedTyped.get("offset").asInt());
+            assertFalse(pagedTyped.get("hasMore").asBoolean());
+            assertTrue(pagedTyped.get("nextOffset").isNull());
+            assertEquals("typed", pagedTyped.get("valueFormat").asText());
+            assertTrue(pagedTyped.get("rows").get(0).get(0).isNumber());
+            assertEquals(3, pagedTyped.get("rows").get(0).get(0).asInt());
+
+            // 5c. list_namespaces includes total & elapsedMs (P8)
+            JsonNode namespaces = callTool(handler, mapper, 52, "list_namespaces",
+                    "{\"connectionId\":\"" + sqliteId + "\"}");
+            assertTrue(namespaces.get("total").asInt() >= 1);
+            assertTrue(namespaces.has("elapsedMs"));
+
+            // 6. execute_query rejects DELETE with structured details (P7)
             McpJsonRpcHandler.DispatchResult deleteAttempt = handler.handle(mapper.readTree(
                     "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"execute_query\",\"arguments\":{\"connectionId\":\""
                             + sqliteId + "\",\"sql\":\"DELETE FROM orders\"}}}"));
             JsonNode deleteResult = mapper.valueToTree(deleteAttempt.payload()).get("result");
             assertTrue(deleteResult.get("isError").asBoolean());
-            assertTrue(deleteResult.get("content").get(0).get("text").asText().contains("NON_QUERY_FORBIDDEN"));
+            JsonNode deleteErrJson = mapper.readTree(deleteResult.get("content").get(0).get("text").asText());
+            assertEquals("NON_QUERY_FORBIDDEN", deleteErrJson.get("code").asText());
+            assertEquals("DELETE", deleteErrJson.get("details").get("firstKeyword").asText());
 
-            // 7. validate_sql offline
+            // 6b. execute_query missing column returns EXECUTION_FAILED with structured SQL details (P7)
+            McpJsonRpcHandler.DispatchResult badColAttempt = handler.handle(mapper.readTree(
+                    "{\"jsonrpc\":\"2.0\",\"id\":61,\"method\":\"tools/call\",\"params\":{\"name\":\"execute_query\",\"arguments\":{\"connectionId\":\""
+                            + sqliteId + "\",\"sql\":\"SELECT missing_col FROM orders\"}}}"));
+            JsonNode badColResult = mapper.valueToTree(badColAttempt.payload()).get("result");
+            assertTrue(badColResult.get("isError").asBoolean());
+            JsonNode badColErrJson = mapper.readTree(badColResult.get("content").get(0).get("text").asText());
+            assertEquals("EXECUTION_FAILED", badColErrJson.get("code").asText());
+            assertTrue(badColErrJson.get("details").has("errorClass"));
+
+            // 7. validate_sql offline (P2 & P3)
             JsonNode valid = callTool(handler, mapper, 7, "validate_sql",
                     "{\"connectionId\":\"" + sqliteId + "\",\"sql\":\"UPDATE orders SET amount = 1\"}");
             assertFalse(valid.get("readOnlyAllowed").asBoolean());
+            assertFalse(valid.get("isReadOnlyScript").asBoolean());
+            assertFalse(valid.get("mcpExecutable").asBoolean());
             assertTrue(valid.get("statements").get(0).get("requiresWhereConfirmation").asBoolean());
+            assertEquals("HIGH_RISK_NO_WHERE", valid.get("statements").get(0).get("dmlRiskLevel").asText());
+            assertEquals("editor_manual_only", valid.get("statements").get(0).get("executionTarget").asText());
+            assertTrue(valid.has("elapsedMs"));
+
+            // 7b. validate_sql multi-SELECT separates isReadOnlyScript from mcpExecutable (P2)
+            JsonNode multiSelect = callTool(handler, mapper, 71, "validate_sql",
+                    "{\"connectionId\":\"" + sqliteId + "\",\"sql\":\"SELECT 1; SELECT 2;\"}");
+            assertTrue(multiSelect.get("isReadOnlyScript").asBoolean());
+            assertFalse(multiSelect.get("mcpExecutable").asBoolean());
+            assertFalse(multiSelect.get("readOnlyAllowed").asBoolean());
+            assertEquals("MULTI_STATEMENT_FORBIDDEN", multiSelect.get("readOnlyRejectionCode").asText());
+
+            // 7c. validate_sql with checkSchema=true catches missing column (P1)
+            JsonNode schemaBad = callTool(handler, mapper, 72, "validate_sql",
+                    "{\"connectionId\":\"" + sqliteId + "\",\"sql\":\"SELECT missing_col FROM orders\",\"checkSchema\":true}");
+            assertEquals("syntax_and_schema", schemaBad.get("validationScope").asText());
+            assertTrue(schemaBad.get("syntaxValid").asBoolean());
+            assertFalse(schemaBad.get("schemaValid").asBoolean());
+            assertFalse(schemaBad.get("mcpExecutable").asBoolean());
+            assertEquals("SEMANTIC", schemaBad.get("diagnostics").get(0).get("category").asText());
+
+            JsonNode schemaGood = callTool(handler, mapper, 73, "validate_sql",
+                    "{\"connectionId\":\"" + sqliteId + "\",\"sql\":\"SELECT id FROM orders\",\"checkSchema\":true}");
+            assertEquals("syntax_and_schema", schemaGood.get("validationScope").asText());
+            assertTrue(schemaGood.get("schemaValid").asBoolean());
+            assertTrue(schemaGood.get("mcpExecutable").asBoolean());
 
             // 8. open_sql_in_editor
             JsonNode opened = callTool(handler, mapper, 8, "open_sql_in_editor",

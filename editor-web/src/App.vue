@@ -173,8 +173,8 @@
         </el-splitter-panel>
         <el-splitter-panel :min="500">
           <div ref="resultContentPanel" class="result-content-panel">
-            <el-splitter class="result-content-splitter" layout="vertical" lazy>
-              <el-splitter-panel v-model:size="editorHeight" :min="220">
+            <el-splitter class="result-content-splitter" :class="{ 'is-diff-tab-active': Boolean(editors.active?.mcpDiff) }" layout="vertical" lazy>
+              <el-splitter-panel class="editor-splitter-panel" v-model:size="editorHeight" :min="220">
                 <section class="editor-area fill" :class="{ 'editor-file-drop-active': editorFileDrop.label.value }"
                   @dragenter.capture="editorFileDrop.dragOver" @dragover.capture="editorFileDrop.dragOver"
                   @dragleave="editorFileDrop.leave" @drop.capture="editorFileDrop.drop">
@@ -194,14 +194,19 @@
                                 @drop="dropEditorTab($event, tab.id)"
                                 @dragend="endEditorTabDrag"
                                      @command="(command) => handleEditorTabCommand(String(command), tab.id)">
-                          <span class="editor-tab-label" :title="tab.fileReference?.identity || tab.filePath">
-                            <i v-if="editorTabIndicator(tab)" class="dirty-dot"
+                          <span class="editor-tab-label" :title="tab.mcpDiff ? `${tab.mcpDiff.sourceTitle} · MCP 变更对比` : (tab.fileReference?.identity || tab.filePath)">
+                            <svg v-if="tab.mcpDiff" class="editor-tab-diff-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                              <rect x="2" y="2.5" width="5" height="11" rx="1" />
+                              <rect x="9" y="2.5" width="5" height="11" rx="1" />
+                              <path d="M10.5 6.5h2M11.5 5.5v2M3.5 9.5h2" />
+                            </svg>
+                            <i v-else-if="editorTabIndicator(tab)" class="dirty-dot"
                                :class="`editor-tab-status-${editorTabIndicator(tab)}`"
                                :aria-label="editorTabIndicatorLabel(tab)"
                                :title="editorTabIndicatorLabel(tab)" />
                             <span class="editor-tab-title">{{ tab.title }}</span>
-                            <span v-if="tab.fileMissing" class="file-tab-warning" title="源文件已删除，可另存为">已删除</span>
-                            <span v-else-if="tab.fileConflict" class="file-tab-warning" title="磁盘版本与编辑内容冲突">冲突</span>
+                            <span v-if="!tab.mcpDiff && tab.fileMissing" class="file-tab-warning" title="源文件已删除，可另存为">已删除</span>
+                            <span v-else-if="!tab.mcpDiff && tab.fileConflict" class="file-tab-warning" title="磁盘版本与编辑内容冲突">冲突</span>
                           </span>
                           <template #dropdown>
                             <el-dropdown-menu>
@@ -217,9 +222,44 @@
                       </template>
                     </el-tab-pane>
                   </el-tabs>
-                  <MonacoEditor v-if="editors.active" ref="monacoEditor" class="editor-widget" :model-key="editors.active.id"
-                                :initial-value="editors.active.content" :theme="app.theme" :appearance="activeColorScheme"
-                                :completion-key="activeCompletionKey" :provider-id="editors.active.connection?.providerId || 'generic'"
+                  <div
+                    v-if="editors.active && !editors.active.mcpDiff && editors.active.mcpDiffTabId"
+                    class="mcp-source-banner"
+                    data-testid="mcp-source-diff-banner"
+                  >
+                    <span class="mcp-source-banner-text">已由 MCP 更新（未执行）</span>
+                    <div class="mcp-source-banner-actions">
+                      <button
+                        type="button"
+                        class="mcp-source-banner-btn"
+                        data-testid="mcp-source-open-diff"
+                        @click="focusMcpDiffTab(editors.active.mcpDiffTabId)"
+                      >
+                        查看对比
+                      </button>
+                      <button
+                        type="button"
+                        class="mcp-source-banner-btn"
+                        data-testid="mcp-source-revert"
+                        @click="revertMcpDiff(editors.active.mcpDiffTabId)"
+                      >
+                        恢复原稿
+                      </button>
+                    </div>
+                  </div>
+                  <McpSqlDiffPane
+                    v-if="editors.active?.mcpDiff"
+                    :diff="editors.active.mcpDiff"
+                    :theme="app.theme"
+                    @goto-source="focusMcpDiffSource(editors.active.id)"
+                    @revert="revertMcpDiff(editors.active.id)"
+                    @accept="acceptMcpDiff(editors.active.id)"
+                    @close="closeTab(editors.active.id)"
+                    @update:modified-sql="updateMcpDiffModifiedSql(editors.active.id, $event)"
+                  />
+                  <MonacoEditor v-if="activeSqlTab" v-show="!editors.active?.mcpDiff" ref="monacoEditor" class="editor-widget" :model-key="activeSqlTab.id"
+                                :initial-value="activeSqlTab.content" :theme="app.theme" :appearance="activeColorScheme"
+                                :completion-key="activeCompletionKey" :provider-id="activeSqlTab.connection?.providerId || 'generic'"
                                 :completion-revision="activeCompletionRevision"
                                 :completion-metadata-ready="activeCompletionMetadataReady"
                                 :completion-candidate-limit="settings.completionCandidateLimit"
@@ -230,22 +270,22 @@
                                 :rainbow-brackets-enabled="settings.rainbowBracketsEnabled"
                                 :diagnostics-enabled="settings.sqlDiagnosticsEnabled"
                                 :dangerous-statement-warning-enabled="settings.dangerousStatementWarningEnabled"
-                                :editor-id="editors.active.id" :connection-display="activeConnectionDisplay"
-                                :default-catalog="editors.active.connection?.providerId === 'sqlite' ? 'main' : (editors.active.connection?.settings.database || editors.active.connection?.settings.catalog)"
-                                :default-schema="editors.active.connection?.settings.schema"
+                                :editor-id="activeSqlTab.id" :connection-display="activeConnectionDisplay"
+                                :default-catalog="activeSqlTab.connection?.providerId === 'sqlite' ? 'main' : (activeSqlTab.connection?.settings.database || activeSqlTab.connection?.settings.catalog)"
+                                :default-schema="activeSqlTab.connection?.settings.schema"
                                 :object-inspector-opacity="settings.objectInspectorOpacity"
                                 @dirty="markEditorDirty" @execute="executeFromEditor"
                                 @selection-change="editorHasSelection = $event"
                                 @update:object-inspector-opacity="settings.objectInspectorOpacity = $event"
                                 @save-object-inspector-opacity="updateObjectInspectorOpacity" />
-                  <el-empty v-else class="workspace-empty" description="新建 SQL 标签开始查询">
+                  <el-empty v-if="!editors.active" class="workspace-empty" description="新建 SQL 标签开始查询">
                     <template #image><el-icon><FileIcon /></el-icon></template>
                     <el-button round @click="newEditor()">新建查询</el-button>
                   </el-empty>
                 </section>
               </el-splitter-panel>
-              <el-splitter-panel :min="150" collapsible>
-                <ResultPanel ref="resultPanel" v-model:active-result-index="activeResultIndex" :executions="activeExecutions"
+              <el-splitter-panel class="result-splitter-panel" :min="150" collapsible>
+                <ResultPanel v-show="!editors.active?.mcpDiff" ref="resultPanel" v-model:active-result-index="activeResultIndex" :executions="activeExecutions"
                              :executing="editors.active?.busy === true"
                              :execution-started-at="editors.active?.executionStartedAt"
                              :execution-timeline-stage="editors.active?.executionTimelineStage"
@@ -403,6 +443,7 @@ import AppearanceColorSchemeDrawer from "./components/AppearanceColorSchemeDrawe
 import HistoryDrawer from "./components/HistoryDrawer.vue";
 import IconTooltip from "./components/IconTooltip.vue";
 import JdbcTaskManagerDrawer from "./components/JdbcTaskManagerDrawer.vue";
+import McpSqlDiffPane from "./components/McpSqlDiffPane.vue";
 import MonacoEditor from "./components/MonacoEditor.vue";
 import ObjectExplorer from "./components/ObjectExplorer.vue";
 import ResultPanel from "./components/ResultPanel.vue";
@@ -495,6 +536,7 @@ const objectExplorer = ref<InstanceType<typeof ObjectExplorer>>();
 const monacoEditor = ref<{
   getValue(key?: string): string | undefined;
   setValue(value: string, key?: string): void;
+  replaceValueUndoable(value: string, key?: string): boolean;
   triggerExecute(scope: "current" | "script" | "current-new-tab" | "explain"): void;
   triggerCompletion(): void;
   runSelectionAction(action: SqlEditorSelectionAction): boolean;
@@ -510,6 +552,13 @@ const monacoEditor = ref<{
   clearResultHighlight(): void;
 }>();
 const editorHasSelection = ref(false);
+const activeSqlTab = computed(() => {
+  const current = editors.active;
+  if (!current) return undefined;
+  if (!current.mcpDiff) return current;
+  return editors.tabs.find((item) => item.id === current.mcpDiff?.sourceEditorId && !item.mcpDiff)
+    ?? editors.tabs.find((item) => !item.mcpDiff);
+});
 const activeColorScheme = computed(() => settings.colorSchemes[app.theme]);
 const editorDrag = ref<{ sourceId: string; targetId?: string; position: "before" | "after" }>();
 const resultPanel = ref<{
@@ -1747,21 +1796,15 @@ function installEventHandlers(): void {
   }));
   disposers.push(rpc.on("connections.changed", () => { void refreshConnectionCatalog(); }));
   disposers.push(rpc.on("mcp.editor.openSql", (raw) => {
-    const data = raw as { connectionId?: string; namespace?: string; title?: string; sql?: string };
-    const sql = typeof data.sql === "string" ? data.sql : "";
-    if (!sql.trim()) return;
-    const title = data.title?.trim() || "MCP SQL";
-    const connectionId = data.connectionId?.trim() || undefined;
-    const namespace = data.namespace?.trim() || "";
-    void newEditor(sql, undefined, title, undefined, false, connectionId)
-      .then((tab) => {
-        if (!tab) return;
-        const suffix = namespace ? `（建议命名空间：${namespace}）` : "";
-        notify.info(`已从 MCP 创建 SQL 草稿「${tab.title}」，未自动执行${suffix}`, {
-          title: "MCP SQL 草稿已打开",
-        });
-      })
-      .catch(reportError);
+    const data = raw as {
+      requestId?: string;
+      connectionId?: string;
+      namespace?: string;
+      title?: string;
+      sql?: string;
+      mode?: string;
+    };
+    void handleMcpEditorOpenSql(data).catch(reportError);
   }));
   disposers.push(rpc.on("mcp.editor.captureRequest", (raw) => {
     const data = raw as { requestId?: string };
@@ -2026,7 +2069,7 @@ function editorContent(tab: EditorTab): string {
 
 async function persistDraftById(editorId: string, immediate: boolean, keepalive = false): Promise<boolean> {
   if (!workspaceOpened.value) return false;
-  const tab = editors.tabs.find((item) => item.id === editorId); if (!tab) return false;
+  const tab = editors.tabs.find((item) => item.id === editorId); if (!tab || tab.mcpDiff) return false;
   const timer = draftSaveTimers.get(editorId);
   if (timer !== undefined) { window.clearTimeout(timer); draftSaveTimers.delete(editorId); }
   const workspaceId = rpc.activeWorkspaceId;
@@ -2104,8 +2147,201 @@ function editorConnectionNamespace(connection?: EditorConnectionBinding): string
     || "";
 }
 
+async function handleMcpEditorOpenSql(data: {
+  requestId?: string;
+  connectionId?: string;
+  namespace?: string;
+  title?: string;
+  sql?: string;
+  mode?: string;
+}): Promise<void> {
+  const requestId = data.requestId?.trim() || "";
+  const sql = typeof data.sql === "string" ? data.sql : "";
+  if (!sql.trim()) {
+    if (requestId) {
+      await rpc.request("mcp.editorOpenReply", {
+        requestId,
+        opened: false,
+        action: "none",
+        editorId: "",
+        title: "",
+        message: "SQL 内容为空，未执行写入",
+      }).catch(() => undefined);
+    }
+    return;
+  }
+  const title = data.title?.trim() || "MCP SQL";
+  const connectionId = data.connectionId?.trim() || undefined;
+  const namespace = data.namespace?.trim() || "";
+  const mode = data.mode === "replace_active" ? "replace_active" : "new_tab";
+
+  const targetSqlTab = mode === "replace_active" ? activeSqlTab.value : undefined;
+  if (mode === "replace_active" && targetSqlTab) {
+    const currentSql = monacoEditor.value?.getValue(targetSqlTab.id) ?? targetSqlTab.content;
+    const replaced = monacoEditor.value?.replaceValueUndoable(sql, targetSqlTab.id);
+    if (!replaced) {
+      monacoEditor.value?.setValue(sql, targetSqlTab.id);
+    }
+    editors.patch(targetSqlTab.id, { content: sql, dirty: true });
+    scheduleDraft(targetSqlTab.id);
+
+    const existingDiffTab = targetSqlTab.mcpDiffTabId
+      ? editors.tabs.find((item) => item.id === targetSqlTab.mcpDiffTabId && item.mcpDiff)
+      : undefined;
+    if (existingDiffTab?.mcpDiff) {
+      editors.patch(existingDiffTab.id, {
+        title: `${targetSqlTab.title} · MCP 变更`,
+        mcpDiff: {
+          ...existingDiffTab.mcpDiff,
+          sourceTitle: targetSqlTab.title,
+          modifiedSql: sql,
+          appliedAt: Date.now(),
+        },
+      });
+      editors.activeId = existingDiffTab.id;
+    } else {
+      const diffTabId = `mcp-diff-${crypto.randomUUID()}`;
+      const diffTab: EditorTab = {
+        id: diffTabId,
+        title: `${targetSqlTab.title} · MCP 变更`,
+        content: "",
+        dirty: false,
+        transactionDirty: false,
+        busy: false,
+        executionPhase: "idle",
+        transactionOperation: "idle",
+        connectionState: "unbound",
+        mcpDiff: {
+          sourceEditorId: targetSqlTab.id,
+          sourceTitle: targetSqlTab.title,
+          originalSql: currentSql,
+          modifiedSql: sql,
+          appliedAt: Date.now(),
+        },
+      };
+      const sourceIndex = editors.tabs.findIndex((item) => item.id === targetSqlTab.id);
+      if (sourceIndex >= 0) {
+        editors.tabs.splice(sourceIndex + 1, 0, diffTab);
+      } else {
+        editors.tabs.push(diffTab);
+      }
+      editors.patch(targetSqlTab.id, { mcpDiffTabId: diffTabId });
+      editors.activeId = diffTabId;
+    }
+
+    const message = `已更新 SQL 标签「${targetSqlTab.title}」并打开独立对比标签（未自动执行）`;
+    notify.info(message, { title: "MCP 已更新当前 SQL" });
+    if (requestId) {
+      await rpc.request("mcp.editorOpenReply", {
+        requestId,
+        opened: true,
+        action: "replaced_active_tab",
+        editorId: targetSqlTab.id,
+        title: targetSqlTab.title,
+        message,
+      }).catch(() => undefined);
+    }
+    return;
+  }
+
+  const tab = await newEditor(sql, undefined, title, undefined, false, connectionId);
+  if (!tab) {
+    if (requestId) {
+      await rpc.request("mcp.editorOpenReply", {
+        requestId,
+        opened: false,
+        action: "none",
+        editorId: "",
+        title: "",
+        message: "创建 SQL 草稿标签失败",
+      }).catch(() => undefined);
+    }
+    return;
+  }
+  const suffix = namespace ? `（建议命名空间：${namespace}）` : "";
+  const message = `已从 MCP 创建 SQL 草稿「${tab.title}」，未自动执行${suffix}`;
+  notify.info(message, { title: "MCP SQL 草稿已打开" });
+  if (requestId) {
+    await rpc.request("mcp.editorOpenReply", {
+      requestId,
+      opened: true,
+      action: "created_draft_tab",
+      editorId: tab.id,
+      title: tab.title,
+      message,
+    }).catch(() => undefined);
+  }
+}
+
+function focusMcpDiffTab(diffTabId: string): void {
+  if (editors.tabs.some((item) => item.id === diffTabId)) {
+    editors.activeId = diffTabId;
+  }
+}
+
+function focusMcpDiffSource(diffTabId: string): void {
+  const diffTab = editors.tabs.find((item) => item.id === diffTabId);
+  const sourceId = diffTab?.mcpDiff?.sourceEditorId;
+  if (sourceId && editors.tabs.some((item) => item.id === sourceId)) {
+    editors.activeId = sourceId;
+  }
+}
+
+function revertMcpDiff(diffTabId: string): void {
+  const diffTab = editors.tabs.find((item) => item.id === diffTabId);
+  const diff = diffTab?.mcpDiff;
+  if (!diff) return;
+  const sourceTab = editors.tabs.find((item) => item.id === diff.sourceEditorId);
+  if (sourceTab) {
+    const replaced = monacoEditor.value?.replaceValueUndoable(diff.originalSql, sourceTab.id);
+    if (!replaced) {
+      monacoEditor.value?.setValue(diff.originalSql, sourceTab.id);
+    }
+    editors.patch(sourceTab.id, { content: diff.originalSql, dirty: true, mcpDiffTabId: undefined });
+    scheduleDraft(sourceTab.id);
+  }
+  editors.remove(diffTabId);
+  if (sourceTab) {
+    editors.activeId = sourceTab.id;
+  }
+  notify.success(`已恢复「${diff.sourceTitle}」原稿（可按 ⇧⌘Z 重做）`);
+}
+
+function acceptMcpDiff(diffTabId: string): void {
+  const diffTab = editors.tabs.find((item) => item.id === diffTabId);
+  const diff = diffTab?.mcpDiff;
+  if (!diff) return;
+  const sourceTab = editors.tabs.find((item) => item.id === diff.sourceEditorId);
+  if (sourceTab) {
+    editors.patch(sourceTab.id, { mcpDiffTabId: undefined });
+  }
+  editors.remove(diffTabId);
+  if (sourceTab) {
+    editors.activeId = sourceTab.id;
+  }
+  notify.success(`已保留「${diff.sourceTitle}」的 MCP 修改`);
+}
+
+function updateMcpDiffModifiedSql(diffTabId: string, nextSql: string): void {
+  const diffTab = editors.tabs.find((item) => item.id === diffTabId);
+  const diff = diffTab?.mcpDiff;
+  if (!diff || diff.modifiedSql === nextSql) return;
+  editors.patch(diffTabId, {
+    mcpDiff: { ...diff, modifiedSql: nextSql },
+  });
+  const sourceTab = editors.tabs.find((item) => item.id === diff.sourceEditorId);
+  if (sourceTab) {
+    const replaced = monacoEditor.value?.replaceValueUndoable(nextSql, sourceTab.id);
+    if (!replaced) {
+      monacoEditor.value?.setValue(nextSql, sourceTab.id);
+    }
+    editors.patch(sourceTab.id, { content: nextSql, dirty: true });
+    scheduleDraft(sourceTab.id);
+  }
+}
+
 async function handleMcpEditorCaptureRequest(requestId: string): Promise<void> {
-  const tab = editors.active;
+  const tab = activeSqlTab.value;
   if (!tab) {
     await rpc.request("mcp.editorContextReply", {
       requestId,
@@ -3272,6 +3508,18 @@ async function persistEditorOrder(): Promise<void> {
 
 async function closeTab(id: string): Promise<boolean> {
   const tab = editors.tabs.find((item) => item.id === id); if (!tab) return true;
+  if (tab.mcpDiff) {
+    const sourceId = tab.mcpDiff.sourceEditorId;
+    const sourceTab = editors.tabs.find((item) => item.id === sourceId);
+    if (sourceTab && sourceTab.mcpDiffTabId === id) {
+      editors.patch(sourceId, { mcpDiffTabId: undefined });
+    }
+    editors.remove(id);
+    if (sourceTab) {
+      editors.activeId = sourceTab.id;
+    }
+    return true;
+  }
   editors.activeId = id;
   if (tab.dirty) {
     try {
@@ -3312,7 +3560,11 @@ async function closeTab(id: string): Promise<boolean> {
   clearResolvedRemarks(id);
   for (const key of [...resultReloadRequired]) if (key.startsWith(`${id}:`)) resultReloadRequired.delete(key);
   clearExecutionTimelineSession(id);
-  resultEdits.finishEditor(id); queries.clearEditor(id); editors.remove(id);
+  resultEdits.finishEditor(id); queries.clearEditor(id);
+  if (tab.mcpDiffTabId) {
+    editors.remove(tab.mcpDiffTabId);
+  }
+  editors.remove(id);
   void nextTick().then(() => monacoEditor.value?.releaseModel?.(id));
   return true;
 }
@@ -4195,6 +4447,15 @@ function message(error: unknown): string { return error instanceof Error ? error
   min-width: 0;
   min-height: 0;
 }
+.result-content-splitter.is-diff-tab-active :deep(.editor-splitter-panel) {
+  flex: 1 1 100% !important;
+  flex-basis: 100% !important;
+  height: 100% !important;
+}
+.result-content-splitter.is-diff-tab-active :deep(.el-splitter-bar),
+.result-content-splitter.is-diff-tab-active :deep(.result-splitter-panel) {
+  display: none !important;
+}
 .editor-file-drop-active { outline:2px solid var(--db-accent); outline-offset:-3px; }
 .editor-file-drop-hint { position:absolute; inset:45px 16px auto; z-index:20; padding:10px; border-radius:8px; background:var(--db-accent-soft); color:var(--db-text); text-align:center; pointer-events:none; }
 .editor-area { position:relative; display: flex; flex-direction: column; background: var(--db-editor-bg); }
@@ -4231,7 +4492,14 @@ function message(error: unknown): string { return error instanceof Error ? error
 .editor-tabs :deep(.el-dropdown.editor-tab-drop-before)::before { left: 0; }
 .editor-tabs :deep(.el-dropdown.editor-tab-drop-after)::after { right: 0; }
 .editor-tab-label { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.editor-tab-diff-icon { width: 13px; height: 13px; flex-shrink: 0; color: var(--db-muted); }
 .editor-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-source-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px; background: var(--db-content); border-bottom: 1px solid var(--db-border-soft); font-size: 12px; }
+.mcp-source-banner-text { color: var(--db-muted); }
+.mcp-source-banner-actions { display: flex; align-items: center; gap: 8px; }
+.mcp-source-banner-btn { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--db-border); background: var(--db-surface, var(--db-bg)); color: var(--db-text); font-size: 12px; font-weight: 550; cursor: pointer; }
+.mcp-source-banner-btn:hover { background: var(--db-hover, var(--db-content)); }
+.mcp-source-banner-btn:focus-visible { outline: 2px solid var(--db-accent); outline-offset: 1px; }
 .dirty-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--db-accent); }
 .dirty-dot.editor-tab-status-dirty { background: var(--db-accent); }
 .dirty-dot.editor-tab-status-running { background: var(--db-warning); }

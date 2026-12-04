@@ -26,13 +26,19 @@ import com.dbstudio.spi.UniqueKeyInfo;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.io.Writer;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.sql.JDBCType;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Time;
+import java.sql.Timestamp;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -43,6 +49,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -57,6 +65,10 @@ public final class McpDatabaseService {
     private static final int DEFAULT_SEARCH_LIMIT = 50;
     private static final int MAX_SEARCH_LIMIT = 200;
     private static final int MAX_SEARCH_REMARKS_CHARS = 200;
+    private static final int MAX_QUERY_OFFSET = 10000;
+    private static final long MAX_SAFE_JS_INTEGER = 9007199254740991L;
+    private static final Pattern VENDOR_ERROR_CODE_PATTERN = Pattern.compile(
+            "\\b(?:ORA|PLS|TNS|SP2|MYSQL|SQLITE)_[A-Z0-9_]+|\\b(?:ORA|PLS|TNS|SP2)-\\d{4,5}\\b");
 
     private final McpConfigService configService;
     private final McpAccessPolicy accessPolicy;
@@ -83,7 +95,12 @@ public final class McpDatabaseService {
             items.add(connectionMap(conn));
         }
         AUDIT.info("mcp.tool=list_connections count={}", items.size());
-        return map("connections", items, "total", items.size());
+        return map(
+                "connections", items,
+                "total", items.size(),
+                "truncated", false,
+                "truncationReason", "",
+                "hasMore", false);
     }
 
     public Map<String, Object> listNamespaces(JsonNode args) throws SQLException, SecretStoreException {
@@ -111,7 +128,13 @@ public final class McpDatabaseService {
                     }
                 });
         AUDIT.info("mcp.tool=list_namespaces connectionId={} count={}", connectionId, namespaces.size());
-        return map("connectionId", connectionId, "namespaces", namespaces);
+        return map(
+                "connectionId", connectionId,
+                "namespaces", namespaces,
+                "total", namespaces.size(),
+                "truncated", false,
+                "truncationReason", "",
+                "hasMore", false);
     }
 
     public Map<String, Object> searchObjects(JsonNode args) throws SQLException, SecretStoreException {
@@ -379,6 +402,8 @@ public final class McpDatabaseService {
         McpConfig config = requireEnabledConfig();
         String connectionId = requiredText(args, "connectionId");
         String sql = requiredText(args, "sql");
+        boolean checkSchema = optionalBoolean(args, "checkSchema", false);
+        String requestedNs = optionalText(args, "namespace");
         McpAccessPolicy.AuthorizedConnection target = accessPolicy.requireAuthorized(config, connectionId);
         DatabaseProvider provider = target.provider();
         SqlDialect dialect = provider.dialect();
@@ -387,16 +412,27 @@ public final class McpDatabaseService {
         List<SqlDiagnostic> diagnostics = dialect.syntaxDiagnostics(sql);
         McpReadOnlyGuard.ValidationResult readOnlyResult = McpReadOnlyGuard.inspect(provider, sql);
 
+        boolean allReadOnly = !statements.isEmpty();
         List<Map<String, Object>> statementInfos = new ArrayList<Map<String, Object>>(statements.size());
         for (SqlStatement statement : statements) {
+            boolean stmtReadOnly = McpReadOnlyGuard.isReadOnlyStatement(provider, statement);
+            if (!stmtReadOnly) {
+                allReadOnly = false;
+            }
             boolean highRiskDml = dialect.requiresWhereClauseConfirmation(statement)
                     || SqlDmlRiskAnalyzer.requiresWhereClauseConfirmation(
                     statement.text(), "mysql".equalsIgnoreCase(provider.id()));
+            String executionTarget = (stmtReadOnly && statements.size() == 1 && readOnlyResult.allowed())
+                    ? "mcp_execute_query"
+                    : "editor_manual_only";
             statementInfos.add(map(
                     "type", statement.type().name(),
                     "startOffset", statement.startOffset(),
                     "endOffset", statement.endOffset(),
-                    "requiresWhereConfirmation", highRiskDml));
+                    "readOnly", Boolean.valueOf(stmtReadOnly),
+                    "requiresWhereConfirmation", Boolean.valueOf(highRiskDml),
+                    "dmlRiskLevel", highRiskDml ? "HIGH_RISK_NO_WHERE" : "NONE",
+                    "executionTarget", executionTarget));
         }
 
         List<Map<String, Object>> diagList = new ArrayList<Map<String, Object>>(diagnostics.size());
@@ -410,17 +446,92 @@ public final class McpDatabaseService {
                     "endOffset", d.endOffset()));
         }
 
-        AUDIT.info("mcp.tool=validate_sql connectionId={} {}", connectionId, SqlLogSupport.summary(sql));
-        return map(
+        boolean syntaxValid = diagList.isEmpty();
+        String validationScope = "syntax_only";
+        Boolean schemaValid = null;
+        String warning = "";
+
+        if (checkSchema) {
+            if (!syntaxValid) {
+                warning = "SQL 存在语法错误，已跳过在线语义与对象存在性校验";
+            } else if (!readOnlyResult.allowed() || statements.size() != 1) {
+                warning = "checkSchema 仅支持单条只读查询，已跳过在线语义校验";
+            } else {
+                validationScope = "syntax_and_schema";
+                final String singleSql = statements.get(0).text();
+                int timeoutSeconds = config.limits().queryTimeoutSeconds();
+                try {
+                    jdbcPool.withSession(target, requestedNs, true, timeoutSeconds,
+                            new McpJdbcPool.SessionCallback<Void>() {
+                                @Override public Void execute(DatabaseSession session, String resolvedNamespace)
+                                        throws SQLException {
+                                    ExecutionPlanAdapter adapter = provider.executionPlans();
+                                    if (provider.capabilities().supports(DatabaseCapability.EXPLAIN_PLAN) && adapter != null) {
+                                        adapter.explain(session, singleSql, new ExecutionPlanAdapter.Control() {
+                                            @Override public void active(Statement statement) throws SQLException {
+                                                applyQueryTimeout(statement, timeoutSeconds);
+                                            }
+                                            @Override public void checkCancelled() { }
+                                            @Override public void cleanup() { }
+                                        });
+                                    } else {
+                                        String probeSql = "sqlite".equalsIgnoreCase(provider.id())
+                                                ? "EXPLAIN QUERY PLAN " + singleSql
+                                                : singleSql;
+                                        try (PreparedStatement ps = session.jdbcConnection().prepareStatement(probeSql)) {
+                                            applyQueryTimeout(ps, timeoutSeconds);
+                                        }
+                                    }
+                                    return null;
+                                }
+                            });
+                    schemaValid = Boolean.TRUE;
+                } catch (SQLException semanticFailure) {
+                    schemaValid = Boolean.FALSE;
+                    Map<String, Object> errDetails = sqlExceptionDetails(semanticFailure, provider.id());
+                    String errCode = errDetails.containsKey("vendorErrorCode")
+                            ? String.valueOf(errDetails.get("vendorErrorCode"))
+                            : "SEMANTIC_ERROR";
+                    Map<String, Object> semanticDiag = map(
+                            "code", errCode,
+                            "category", "SEMANTIC",
+                            "severity", "ERROR",
+                            "message", SqlLogSupport.sanitizeMessage(semanticFailure.getMessage()),
+                            "startOffset", Integer.valueOf(0),
+                            "endOffset", Integer.valueOf(sql.length()));
+                    if (errDetails.containsKey("sqlState")) {
+                        semanticDiag.put("sqlState", errDetails.get("sqlState"));
+                    }
+                    if (errDetails.containsKey("vendorCode")) {
+                        semanticDiag.put("vendorCode", errDetails.get("vendorCode"));
+                    }
+                    diagList.add(semanticDiag);
+                }
+            }
+        }
+
+        boolean mcpExecutable = readOnlyResult.allowed() && syntaxValid
+                && (schemaValid == null || schemaValid.booleanValue());
+
+        AUDIT.info("mcp.tool=validate_sql connectionId={} scope={} {}", connectionId, validationScope, SqlLogSupport.summary(sql));
+        Map<String, Object> response = map(
                 "connectionId", connectionId,
                 "providerId", provider.id(),
+                "validationScope", validationScope,
                 "statementCount", statements.size(),
                 "statements", statementInfos,
-                "syntaxValid", diagList.isEmpty(),
+                "syntaxValid", Boolean.valueOf(syntaxValid),
+                "isReadOnlyScript", Boolean.valueOf(allReadOnly),
+                "mcpExecutable", Boolean.valueOf(mcpExecutable),
                 "diagnostics", diagList,
-                "readOnlyAllowed", readOnlyResult.allowed(),
+                "readOnlyAllowed", Boolean.valueOf(readOnlyResult.allowed()),
                 "readOnlyRejectionCode", readOnlyResult.rejectionCode(),
-                "readOnlyRejectionReason", readOnlyResult.rejectionReason());
+                "readOnlyRejectionReason", readOnlyResult.rejectionReason(),
+                "warning", warning);
+        if (schemaValid != null) {
+            response.put("schemaValid", schemaValid);
+        }
+        return response;
     }
 
     public Map<String, Object> explainSql(JsonNode args) throws SQLException, SecretStoreException {
@@ -502,6 +613,10 @@ public final class McpDatabaseService {
         int requestedMaxRows = hasRequestedMaxRows ? args.get("maxRows").asInt(globalMaxRows) : globalMaxRows;
         int maxRows = Math.max(1, Math.min(globalMaxRows, requestedMaxRows));
         boolean maxRowsClamped = hasRequestedMaxRows && requestedMaxRows > globalMaxRows;
+        int offset = clampInt(args, "offset", 0, 0, MAX_QUERY_OFFSET);
+        String rawValueFormat = optionalText(args, "valueFormat");
+        final boolean typedFormat = "typed".equalsIgnoreCase(rawValueFormat);
+        final String valueFormat = typedFormat ? "typed" : "string";
         String warning = maxRowsClamped
                 ? ("请求的 maxRows(" + requestedMaxRows + ") 超过当前全局上限(" + globalMaxRows + ")，已按 " + globalMaxRows + " 行执行")
                 : "";
@@ -520,7 +635,7 @@ public final class McpDatabaseService {
                         try (Statement jdbcStatement = session.jdbcConnection().createStatement()) {
                             applyQueryTimeout(jdbcStatement, timeoutSeconds);
                             try {
-                                jdbcStatement.setMaxRows(maxRows + 1);
+                                jdbcStatement.setMaxRows(offset + maxRows + 1);
                             } catch (SQLException ignored) {
                             }
                             boolean hasResult = jdbcStatement.execute(statement.text());
@@ -531,29 +646,45 @@ public final class McpDatabaseService {
                                         "columns", Collections.emptyList(),
                                         "rows", Collections.emptyList(),
                                         "rowCount", 0,
+                                        "offset", Integer.valueOf(offset),
+                                        "hasMore", Boolean.FALSE,
+                                        "nextOffset", null,
+                                        "valueFormat", valueFormat,
                                         "effectiveMaxRows", maxRows,
                                         "globalMaxRows", globalMaxRows,
                                         "maxRowsClamped", maxRowsClamped,
                                         "warning", warning,
                                         "truncated", false,
-                                        "truncationReason", "");
+                                        "truncationReason", "",
+                                        "cellTruncated", false);
                             }
                             try (ResultSet rs = jdbcStatement.getResultSet()) {
                                 ResultSetMetaData md = rs.getMetaData();
                                 int colCount = md.getColumnCount();
+                                int[] sqlTypes = new int[colCount];
                                 List<Map<String, Object>> columns = new ArrayList<Map<String, Object>>(colCount);
                                 for (int i = 1; i <= colCount; i++) {
                                     String label = md.getColumnLabel(i);
                                     String name = md.getColumnName(i);
                                     String display = label == null || label.trim().isEmpty() ? name : label;
+                                    int colType = md.getColumnType(i);
+                                    sqlTypes[i - 1] = colType;
+                                    String typeName = md.getColumnTypeName(i);
                                     columns.add(map(
                                             "name", display,
                                             "columnName", name,
-                                            "typeName", md.getColumnTypeName(i),
+                                            "typeName", typeName,
+                                            "jdbcType", jdbcTypeName(colType),
+                                            "jsonType", jsonTypeName(colType, typeName),
                                             "nullable", md.isNullable(i) != ResultSetMetaData.columnNoNulls));
                                 }
 
-                                List<List<String>> rows = new ArrayList<List<String>>();
+                                int skipped = 0;
+                                while (skipped < offset && rs.next()) {
+                                    skipped++;
+                                }
+
+                                List<List<Object>> rows = new ArrayList<List<Object>>();
                                 int approximateBytes = 512 + colCount * 64;
                                 boolean truncated = false;
                                 boolean anyCellTruncated = false;
@@ -565,16 +696,28 @@ public final class McpDatabaseService {
                                         truncationReason = "maxRows";
                                         break;
                                     }
-                                    List<String> row = new ArrayList<String>(colCount);
+                                    List<Object> row = new ArrayList<Object>(colCount);
                                     int rowBytes = 8;
                                     for (int i = 1; i <= colCount; i++) {
-                                        String raw = QueryRunner.displayValue(rs.getObject(i), maxCellChars + 1);
-                                        if (raw != null && raw.length() > maxCellChars) {
-                                            raw = raw.substring(0, maxCellChars) + "…[truncated]";
-                                            anyCellTruncated = true;
+                                        Object rawObj = rs.getObject(i);
+                                        Object cellValue;
+                                        if (typedFormat) {
+                                            CellConversion converted = toTypedCell(rawObj, sqlTypes[i - 1], maxCellChars);
+                                            cellValue = converted.value;
+                                            if (converted.truncated) {
+                                                anyCellTruncated = true;
+                                            }
+                                        } else {
+                                            String raw = QueryRunner.displayValue(rawObj, maxCellChars + 1);
+                                            if (raw != null && raw.length() > maxCellChars) {
+                                                raw = raw.substring(0, maxCellChars) + "…[truncated]";
+                                                anyCellTruncated = true;
+                                            }
+                                            cellValue = raw;
                                         }
-                                        row.add(raw);
-                                        rowBytes += raw == null ? 6 : raw.getBytes(StandardCharsets.UTF_8).length + 4;
+                                        row.add(cellValue);
+                                        rowBytes += cellValue == null ? 6
+                                                : String.valueOf(cellValue).getBytes(StandardCharsets.UTF_8).length + 4;
                                     }
                                     if (!rows.isEmpty() && approximateBytes + rowBytes > maxPayloadBytes) {
                                         truncated = true;
@@ -585,12 +728,17 @@ public final class McpDatabaseService {
                                     approximateBytes += rowBytes;
                                 }
 
+                                Integer nextOffset = truncated ? Integer.valueOf(offset + rows.size()) : null;
                                 return map(
                                         "connectionId", connectionId,
                                         "namespace", resolvedNamespace,
                                         "columns", columns,
                                         "rows", rows,
                                         "rowCount", rows.size(),
+                                        "offset", Integer.valueOf(offset),
+                                        "hasMore", Boolean.valueOf(truncated),
+                                        "nextOffset", nextOffset,
+                                        "valueFormat", valueFormat,
                                         "effectiveMaxRows", maxRows,
                                         "globalMaxRows", globalMaxRows,
                                         "maxRowsClamped", maxRowsClamped,
@@ -620,16 +768,21 @@ public final class McpDatabaseService {
         String connectionId = optionalText(args, "connectionId");
         String namespace = optionalText(args, "namespace");
         String title = optionalText(args, "title");
+        String rawMode = optionalText(args, "mode");
+        String mode = "replace_active".equalsIgnoreCase(rawMode) ? "replace_active" : "new_tab";
         if (!connectionId.isEmpty()) {
             accessPolicy.requireAuthorized(config, connectionId);
         }
-        McpEditorBridge.OpenSqlResult opened = editorBridge.openSqlInEditor(connectionId, namespace, title, sql);
-        AUDIT.info("mcp.tool=open_sql_in_editor opened={} connectionId={} workspaceId={}",
-                opened.opened(), connectionId, opened.workspaceId());
+        McpEditorBridge.OpenSqlResult opened = editorBridge.openSqlInEditor(connectionId, namespace, title, sql, mode);
+        AUDIT.info("mcp.tool=open_sql_in_editor opened={} action={} editorId={} connectionId={} workspaceId={}",
+                opened.opened(), opened.action(), opened.editorId(), connectionId, opened.workspaceId());
         return map(
                 "opened", opened.opened(),
+                "action", opened.action(),
                 "workspaceId", opened.workspaceId(),
                 "workspaceName", opened.workspaceName(),
+                "editorId", opened.editorId(),
+                "title", opened.title(),
                 "message", opened.message(),
                 "autoExecuted", false);
     }
@@ -851,6 +1004,157 @@ public final class McpDatabaseService {
             result.put(String.valueOf(kv[i]), kv[i + 1]);
         }
         return result;
+    }
+
+    public static Map<String, Object> sqlExceptionDetails(SQLException exception, String providerId) {
+        Map<String, Object> details = new LinkedHashMap<String, Object>();
+        if (exception == null) {
+            return details;
+        }
+        details.put("errorClass", exception.getClass().getSimpleName());
+        if (providerId != null && !providerId.isEmpty()) {
+            details.put("providerId", providerId);
+        }
+        String sqlState = exception.getSQLState();
+        if (sqlState != null && !sqlState.trim().isEmpty()) {
+            details.put("sqlState", sqlState.trim());
+        }
+        int vendorCode = exception.getErrorCode();
+        if (vendorCode != 0) {
+            details.put("vendorCode", Integer.valueOf(vendorCode));
+        }
+        String message = exception.getMessage();
+        if (message != null && !message.isEmpty()) {
+            Matcher matcher = VENDOR_ERROR_CODE_PATTERN.matcher(message);
+            if (matcher.find()) {
+                details.put("vendorErrorCode", matcher.group());
+            }
+        }
+        return details;
+    }
+
+    private static String jdbcTypeName(int sqlType) {
+        try {
+            return JDBCType.valueOf(sqlType).getName();
+        } catch (IllegalArgumentException ignored) {
+            return String.valueOf(sqlType);
+        }
+    }
+
+    private static String jsonTypeName(int sqlType, String rawTypeName) {
+        String upper = rawTypeName == null ? "" : rawTypeName.toUpperCase(Locale.ROOT);
+        switch (sqlType) {
+            case Types.BIT:
+            case Types.BOOLEAN:
+                return "boolean";
+            case Types.TINYINT:
+            case Types.SMALLINT:
+            case Types.INTEGER:
+            case Types.BIGINT:
+            case Types.FLOAT:
+            case Types.REAL:
+            case Types.DOUBLE:
+            case Types.NUMERIC:
+            case Types.DECIMAL:
+                return "number";
+            case Types.DATE:
+            case Types.TIME:
+            case Types.TIMESTAMP:
+            case Types.TIME_WITH_TIMEZONE:
+            case Types.TIMESTAMP_WITH_TIMEZONE:
+                return "temporal";
+            case Types.CLOB:
+            case Types.NCLOB:
+            case Types.LONGVARCHAR:
+            case Types.LONGNVARCHAR:
+                return "lob";
+            case Types.BINARY:
+            case Types.VARBINARY:
+            case Types.LONGVARBINARY:
+            case Types.BLOB:
+                return "binary";
+            default:
+                if (upper.contains("CLOB") || upper.contains("TEXT")) return "lob";
+                if (upper.contains("BLOB") || upper.contains("RAW") || upper.contains("BINARY")) return "binary";
+                if (upper.contains("TIMESTAMP") || upper.contains("DATE") || upper.contains("TIME")) return "temporal";
+                if (upper.contains("INT") || upper.contains("NUM") || upper.contains("DEC")
+                        || upper.contains("FLOAT") || upper.contains("DOUBLE") || upper.contains("REAL")) {
+                    return "number";
+                }
+                if (upper.contains("BOOL")) return "boolean";
+                return "string";
+        }
+    }
+
+    private static CellConversion toTypedCell(Object rawObj, int sqlType, int maxCellChars) throws SQLException {
+        if (rawObj == null) {
+            return new CellConversion(null, false);
+        }
+        if (rawObj instanceof Boolean) {
+            return new CellConversion(rawObj, false);
+        }
+        if (rawObj instanceof Byte || rawObj instanceof Short || rawObj instanceof Integer) {
+            return new CellConversion(Integer.valueOf(((Number) rawObj).intValue()), false);
+        }
+        if (rawObj instanceof Long) {
+            long val = ((Long) rawObj).longValue();
+            if (Math.abs(val) <= MAX_SAFE_JS_INTEGER) {
+                return new CellConversion(Long.valueOf(val), false);
+            }
+            return new CellConversion(Long.toString(val), false);
+        }
+        if (rawObj instanceof Float || rawObj instanceof Double) {
+            double val = ((Number) rawObj).doubleValue();
+            if (Double.isFinite(val)) {
+                return new CellConversion(Double.valueOf(val), false);
+            }
+            return new CellConversion(String.valueOf(rawObj), false);
+        }
+        if (rawObj instanceof BigDecimal) {
+            BigDecimal bd = (BigDecimal) rawObj;
+            if (bd.scale() <= 0) {
+                try {
+                    long exact = bd.longValueExact();
+                    if (Math.abs(exact) <= MAX_SAFE_JS_INTEGER) {
+                        return new CellConversion(Long.valueOf(exact), false);
+                    }
+                } catch (ArithmeticException ignored) {
+                }
+            } else if (bd.precision() <= 15) {
+                double dbl = bd.doubleValue();
+                if (Double.isFinite(dbl) && BigDecimal.valueOf(dbl).compareTo(bd) == 0) {
+                    return new CellConversion(Double.valueOf(dbl), false);
+                }
+            }
+            return new CellConversion(bd.toPlainString(), false);
+        }
+        if (rawObj instanceof Timestamp) {
+            return new CellConversion(((Timestamp) rawObj).toLocalDateTime().toString(), false);
+        }
+        if (rawObj instanceof java.sql.Date) {
+            return new CellConversion(((java.sql.Date) rawObj).toLocalDate().toString(), false);
+        }
+        if (rawObj instanceof Time) {
+            return new CellConversion(((Time) rawObj).toLocalTime().toString(), false);
+        }
+        if (rawObj instanceof java.time.temporal.TemporalAccessor) {
+            return new CellConversion(rawObj.toString(), false);
+        }
+        String display = QueryRunner.displayValue(rawObj, maxCellChars + 1);
+        if (display != null && display.length() > maxCellChars) {
+            return new CellConversion(display.substring(0, maxCellChars) + "…[truncated]", true);
+        }
+        return new CellConversion(display, false);
+    }
+
+    private static final class CellConversion {
+        private final Object value;
+        private final boolean truncated;
+
+        private CellConversion(Object value, boolean truncated) {
+            this.value = value;
+            this.truncated = truncated;
+        }
     }
 
     private static final class BoundedUtf8Writer extends Writer {

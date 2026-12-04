@@ -538,6 +538,7 @@ export class RpcClient {
       };
       case "mcp.sessions.clear": return { path: "/api/v1/mcp/sessions", method: "DELETE" };
       case "mcp.editorContextReply": return { path: `${ws}/mcp/editor-context`, method: "POST", body };
+      case "mcp.editorOpenReply": return { path: `${ws}/mcp/editor-open-result`, method: "POST", body };
       case "csv.preview": return { path: `${ws}/csv/preview`, method: "POST", body };
       case "csv.import": return { path: `${ws}/csv/imports`, method: "POST", body };
       case "app.closeDecision": return body.allow

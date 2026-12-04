@@ -2,6 +2,7 @@ package com.dbstudio.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.dbstudio.mysql.MySqlDatabaseProvider;
@@ -51,6 +52,22 @@ class McpReadOnlyGuardTest {
         assertFalse(sqliteSyntax.allowed());
         assertEquals("SQL_SYNTAX_ERROR", sqliteSyntax.rejectionCode());
         assertFalse(sqliteSyntax.diagnostics().isEmpty());
+    }
+
+    @Test
+    void populatesStructuredDetailsOnRejection() {
+        McpToolException updateEx = assertThrows(McpToolException.class,
+                () -> McpReadOnlyGuard.requireReadOnlyQuery(mysql, "UPDATE users SET name = 'a'"));
+        assertEquals("NON_QUERY_FORBIDDEN", updateEx.code());
+        assertEquals("NON_QUERY_FORBIDDEN", updateEx.details().get("rejectionCode"));
+        assertEquals("UPDATE", updateEx.details().get("firstKeyword"));
+        assertEquals(Integer.valueOf(1), updateEx.details().get("statementCount"));
+        assertTrue(updateEx.details().containsKey("statementType"));
+
+        McpToolException multiEx = assertThrows(McpToolException.class,
+                () -> McpReadOnlyGuard.requireReadOnlyQuery(sqlite, "SELECT 1; SELECT 2"));
+        assertEquals("MULTI_STATEMENT_FORBIDDEN", multiEx.code());
+        assertEquals(Integer.valueOf(2), multiEx.details().get("statementCount"));
     }
 
     private static void assertRejected(DatabaseProvider provider, String sql, String expectedCode) {

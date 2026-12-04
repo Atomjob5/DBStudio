@@ -9,24 +9,42 @@ package com.dbstudio.mcp;
 public interface McpEditorBridge {
     OpenSqlResult openSqlInEditor(String connectionId, String namespace, String title, String sql);
 
+    default OpenSqlResult openSqlInEditor(String connectionId, String namespace, String title, String sql, String mode) {
+        return openSqlInEditor(connectionId, namespace, title, sql);
+    }
+
     EditorContextSnapshot captureActiveEditorContext();
 
     final class OpenSqlResult {
         private final boolean opened;
+        private final String action;
         private final String workspaceId;
         private final String workspaceName;
+        private final String editorId;
+        private final String title;
         private final String message;
 
         public OpenSqlResult(boolean opened, String workspaceId, String workspaceName, String message) {
+            this(opened, opened ? "created_draft_tab" : "none", workspaceId, workspaceName, "", "", message);
+        }
+
+        public OpenSqlResult(boolean opened, String action, String workspaceId, String workspaceName,
+                             String editorId, String title, String message) {
             this.opened = opened;
+            this.action = action == null ? "" : action;
             this.workspaceId = workspaceId == null ? "" : workspaceId;
             this.workspaceName = workspaceName == null ? "" : workspaceName;
+            this.editorId = editorId == null ? "" : editorId;
+            this.title = title == null ? "" : title;
             this.message = message == null ? "" : message;
         }
 
         public boolean opened() { return opened; }
+        public String action() { return action; }
         public String workspaceId() { return workspaceId; }
         public String workspaceName() { return workspaceName; }
+        public String editorId() { return editorId; }
+        public String title() { return title; }
         public String message() { return message; }
     }
 
