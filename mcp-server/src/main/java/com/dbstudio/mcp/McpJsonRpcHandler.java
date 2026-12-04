@@ -33,7 +33,7 @@ public final class McpJsonRpcHandler {
     public McpJsonRpcHandler(McpDatabaseService service, ObjectMapper mapper, String serverVersion) {
         this.service = service;
         this.mapper = mapper;
-        this.serverVersion = serverVersion == null || serverVersion.trim().isEmpty() ? "1.5.2" : serverVersion;
+        this.serverVersion = serverVersion == null || serverVersion.trim().isEmpty() ? "1.5.4" : serverVersion;
     }
 
     public DispatchResult handle(JsonNode request) {

@@ -50,6 +50,8 @@ export interface McpSessionInfo {
   createdAt: number;
   lastAccessAt: number;
   hasStream: boolean;
+  initialized?: boolean;
+  toolCallCount?: number;
 }
 
 export interface McpSessionsResponse {

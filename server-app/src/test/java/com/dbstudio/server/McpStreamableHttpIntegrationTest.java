@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -384,10 +385,6 @@ class McpStreamableHttpIntegrationTest {
         String firstSessionId = firstSessionResp.getHeaders().getFirst(McpHttpController.HEADER_SESSION_ID);
         assertNotNull(firstSessionId);
 
-        ResponseEntity<String> cappedResp = postMcp(newToken, null, null,
-                jsonRpc(28, "initialize", initParams));
-        assertEquals(HttpStatus.TOO_MANY_REQUESTS, cappedResp.getStatusCode());
-
         Map<String, Object> listed = adminExchange(HttpMethod.GET, "/api/v1/mcp/sessions", null, cookie);
         assertEquals(1, ((Number) listed.get("activeSessions")).intValue());
         assertEquals(1, ((Number) listed.get("maxSessions")).intValue());
@@ -397,10 +394,157 @@ class McpStreamableHttpIntegrationTest {
         assertEquals("integration-client", sessionRows.get(0).get("clientName"));
         assertEquals("2.1.0", sessionRows.get(0).get("clientVersion"));
 
+        // Within handshake grace window, 2nd initialize is deterministically rejected with 429 (-32002)
+        // and does NOT silently destroy firstSessionId.
+        ResponseEntity<String> cappedResp = postMcp(newToken, null, null,
+                jsonRpc(28, "initialize", initParams));
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, cappedResp.getStatusCode());
+        assertTrue(cappedResp.getBody().contains("-32002"), String.valueOf(cappedResp.getBody()));
+
+        ResponseEntity<String> stillAlivePingResp = postMcp(newToken, firstSessionId, null,
+                jsonRpc(29, "ping", Collections.<String, Object>emptyMap()));
+        assertEquals(HttpStatus.OK, stillAlivePingResp.getStatusCode());
+
         Map<String, Object> removed = adminExchange(
                 HttpMethod.DELETE, "/api/v1/mcp/sessions/" + firstSessionId, null, cookie);
         assertEquals(Boolean.TRUE, removed.get("removed"));
         assertEquals(0, ((Number) removed.get("activeSessions")).intValue());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void reclaimsAbnormallyDisconnectedAndIdleSseSessionsInModeAAndModeB() throws Exception {
+        String cookie = authenticate();
+        Map<String, Object> previousStatus = adminExchange(HttpMethod.GET, "/api/v1/mcp/config", null, cookie);
+        Object previousConfig = previousStatus.get("config");
+        List<Socket> keptOpenSockets = new ArrayList<Socket>();
+        try {
+            Map<String, Object> cappedConfig = buildMcpConfigPayload(
+                    true, true, Collections.<String>emptyList(), true, false);
+            Map<String, Object> cappedLimits = (Map<String, Object>) cappedConfig.get("limits");
+            cappedLimits.put("maxSessions", 2);
+            adminExchange(HttpMethod.PUT, "/api/v1/mcp/config", cappedConfig, cookie);
+            adminExchange(HttpMethod.DELETE, "/api/v1/mcp/sessions", null, cookie);
+
+            Map<String, Object> revealed = adminExchange(
+                    HttpMethod.POST, "/api/v1/mcp/token/reveal", Collections.<String, Object>emptyMap(), cookie);
+            String bearerToken = String.valueOf(revealed.get("token"));
+
+            Map<String, Object> reproInitParams = new LinkedHashMap<String, Object>();
+            reproInitParams.put("protocolVersion", "2025-03-26");
+            Map<String, Object> reproClientInfo = new LinkedHashMap<String, Object>();
+            reproClientInfo.put("name", "copilot-repro");
+            reproClientInfo.put("version", "1.0.0");
+            reproInitParams.put("clientInfo", reproClientInfo);
+
+            // Mode B: initialize + GET /mcp (:connected) + SO_LINGER(1,0) RST close
+            for (int i = 0; i < 3; i++) {
+                ResponseEntity<String> initResp = postMcp(bearerToken, null, null,
+                        jsonRpc(100 + i, "initialize", reproInitParams));
+                assertEquals(HttpStatus.OK, initResp.getStatusCode());
+                String sid = initResp.getHeaders().getFirst(McpHttpController.HEADER_SESSION_ID);
+                assertNotNull(sid);
+
+                Socket rawSocket = openSseSocket(bearerToken, sid);
+                rawSocket.setSoLinger(true, 0);
+                rawSocket.close();
+            }
+
+            Thread.sleep(150L);
+
+            Map<String, Object> afterModeB = adminExchange(HttpMethod.GET, "/api/v1/mcp/sessions", null, cookie);
+            assertEquals(0, ((Number) afterModeB.get("activeSessions")).intValue(),
+                    "Uninitialized RST-closed SSE sessions should be removed immediately: " + afterModeB);
+
+            // Mode A: 1 active initialized client ("dbstudio") + 5 open idle "copilot-repro" SSE streams
+            Map<String, Object> dbstudioInitParams = new LinkedHashMap<String, Object>();
+            dbstudioInitParams.put("protocolVersion", "2025-03-26");
+            Map<String, Object> dbstudioClientInfo = new LinkedHashMap<String, Object>();
+            dbstudioClientInfo.put("name", "dbstudio");
+            dbstudioClientInfo.put("version", "1.5.4");
+            dbstudioInitParams.put("clientInfo", dbstudioClientInfo);
+
+            ResponseEntity<String> dbstudioInit = postMcp(bearerToken, null, null,
+                    jsonRpc(200, "initialize", dbstudioInitParams));
+            assertEquals(HttpStatus.OK, dbstudioInit.getStatusCode());
+            String dbstudioSessionId = dbstudioInit.getHeaders().getFirst(McpHttpController.HEADER_SESSION_ID);
+            assertNotNull(dbstudioSessionId);
+
+            // Call tools/list so dbstudio session is marked initialized
+            ResponseEntity<String> dbstudioTools = postMcp(bearerToken, dbstudioSessionId, null,
+                    jsonRpc(201, "tools/list", Collections.<String, Object>emptyMap()));
+            assertEquals(HttpStatus.OK, dbstudioTools.getStatusCode());
+            keptOpenSockets.add(openSseSocket(bearerToken, dbstudioSessionId));
+
+            // Mode A: 1 active initialized client ("dbstudio") + 1 open "copilot-repro" SSE fills maxSessions=2.
+            // A 3rd concurrent initialize within active/handshake protection must get 429 (-32002)
+            // rather than silently kicking active sessions or mid-handshake sessions.
+            ResponseEntity<String> reproInit1 = postMcp(bearerToken, null, null,
+                    jsonRpc(210, "initialize", reproInitParams));
+            assertEquals(HttpStatus.OK, reproInit1.getStatusCode());
+            String reproSid1 = reproInit1.getHeaders().getFirst(McpHttpController.HEADER_SESSION_ID);
+            assertNotNull(reproSid1);
+            keptOpenSockets.add(openSseSocket(bearerToken, reproSid1));
+
+            ResponseEntity<String> reproInit2 = postMcp(bearerToken, null, null,
+                    jsonRpc(211, "initialize", reproInitParams));
+            assertEquals(HttpStatus.TOO_MANY_REQUESTS, reproInit2.getStatusCode(),
+                    "Active & handshaking sessions must be protected with 429: " + reproInit2.getBody());
+            assertTrue(reproInit2.getBody().contains("-32002"), String.valueOf(reproInit2.getBody()));
+
+            Map<String, Object> afterModeA = adminExchange(HttpMethod.GET, "/api/v1/mcp/sessions", null, cookie);
+            assertEquals(2, ((Number) afterModeA.get("activeSessions")).intValue());
+
+            ResponseEntity<String> dbstudioPing = postMcp(bearerToken, dbstudioSessionId, null,
+                    jsonRpc(220, "ping", Collections.<String, Object>emptyMap()));
+            assertEquals(HttpStatus.OK, dbstudioPing.getStatusCode());
+
+            // Admin clear all removes every session
+            Map<String, Object> cleared = adminExchange(HttpMethod.DELETE, "/api/v1/mcp/sessions", null, cookie);
+            assertEquals(Boolean.TRUE, cleared.get("cleared"));
+            assertEquals(0, ((Number) cleared.get("activeSessions")).intValue());
+
+            Map<String, Object> afterClear = adminExchange(HttpMethod.GET, "/api/v1/mcp/sessions", null, cookie);
+            assertEquals(0, ((Number) afterClear.get("activeSessions")).intValue());
+        } finally {
+            for (Socket socket : keptOpenSockets) {
+                try {
+                    socket.close();
+                } catch (Exception ignored) {
+                }
+            }
+            adminExchange(HttpMethod.DELETE, "/api/v1/mcp/sessions", null, cookie);
+            if (previousConfig != null) {
+                adminExchange(HttpMethod.PUT, "/api/v1/mcp/config", previousConfig, cookie);
+            }
+        }
+    }
+
+    private Socket openSseSocket(String bearerToken, String sessionId) throws Exception {
+        Socket rawSocket = new Socket("127.0.0.1", port);
+        rawSocket.setSoTimeout(5000);
+        OutputStream out = rawSocket.getOutputStream();
+        String getReq = "GET /mcp HTTP/1.1\r\n"
+                + "Host: 127.0.0.1:" + port + "\r\n"
+                + "Origin: " + origin() + "\r\n"
+                + "Authorization: Bearer " + bearerToken + "\r\n"
+                + "Accept: text/event-stream\r\n"
+                + McpHttpController.HEADER_SESSION_ID + ": " + sessionId + "\r\n\r\n";
+        out.write(getReq.getBytes(StandardCharsets.UTF_8));
+        out.flush();
+
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(rawSocket.getInputStream(), StandardCharsets.UTF_8));
+        String line;
+        boolean sawConnected = false;
+        while ((line = reader.readLine()) != null) {
+            if (line.contains(":connected")) {
+                sawConnected = true;
+                break;
+            }
+        }
+        assertTrue(sawConnected, "Expected :connected SSE frame");
+        return rawSocket;
     }
 
     private JsonNode callTool(String bearerToken, String sessionId, int id, String name, Map<String, Object> arguments)

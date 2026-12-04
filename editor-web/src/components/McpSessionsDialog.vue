@@ -32,9 +32,9 @@
               </span>
               <span
                 class="mcp-session-transport"
-                :class="session.hasStream ? 'is-stream' : 'is-polling'"
+                :class="transportClass(session)"
               >
-                {{ session.hasStream ? "SSE 在线" : "HTTP 会话" }}
+                {{ formatTransportLabel(session) }}
               </span>
               <span class="mcp-session-protocol">{{ session.protocolVersion }}</span>
             </div>
@@ -67,7 +67,7 @@
           活跃会话：{{ sessions.length }} / {{ maxSessions }}
         </span>
         <div class="mcp-sessions-actions">
-          <el-button size="small" :disabled="loading" @click="loadSessions">
+          <el-button size="small" :disabled="loading" data-testid="mcp-sessions-refresh" @click="loadSessions">
             刷新
           </el-button>
           <el-button
@@ -77,6 +77,7 @@
             type="danger"
             :loading="clearingAll"
             :disabled="loading"
+            data-testid="mcp-sessions-clear-all"
             @click="clearAllSessions"
           >
             断开全部
@@ -154,8 +155,17 @@ async function clearAllSessions(): Promise<void> {
   clearingAll.value = true;
   try {
     const res = await rpc.request<{ cleared: boolean; activeSessions: number }>("mcp.sessions.clear");
-    sessions.value = [];
-    emit("updated", res.activeSessions ?? 0);
+    let nextSessions: McpSessionInfo[] = [];
+    let nextCount = res.activeSessions ?? 0;
+    try {
+      const latest = await rpc.request<McpSessionsResponse>("mcp.sessions.list");
+      nextSessions = Array.isArray(latest.sessions) ? latest.sessions : [];
+      nextCount = latest.activeSessions ?? nextSessions.length;
+    } catch {
+      nextSessions = [];
+    }
+    sessions.value = nextSessions;
+    emit("updated", nextCount);
     notify.success("已断开全部 MCP 会话");
   } catch (error) {
     notify.error(error instanceof Error && error.message ? error.message : "断开 MCP 会话失败");
@@ -169,6 +179,18 @@ function formatClientLabel(session: McpSessionInfo): string {
   const version = session.clientVersion?.trim();
   if (!name) return "未知客户端";
   return version ? `${name} (${version})` : name;
+}
+
+function transportClass(session: McpSessionInfo): string {
+  if (session.initialized === false) return "is-handshake";
+  return session.hasStream ? "is-stream" : "is-polling";
+}
+
+function formatTransportLabel(session: McpSessionInfo): string {
+  if (session.initialized === false) {
+    return session.hasStream ? "SSE 握手中" : "待握手";
+  }
+  return session.hasStream ? "SSE 在线" : "HTTP 会话";
 }
 
 function shortenSessionId(id: string): string {
@@ -241,6 +263,11 @@ function formatTimestamp(ms: number): string {
 .mcp-session-transport.is-stream {
   color: var(--db-success, #16a34a);
   background: color-mix(in srgb, var(--db-success, #16a34a) 12%, transparent);
+}
+
+.mcp-session-transport.is-handshake {
+  color: var(--db-warning, #d97706);
+  background: color-mix(in srgb, var(--db-warning, #d97706) 14%, transparent);
 }
 
 .mcp-session-transport.is-polling {

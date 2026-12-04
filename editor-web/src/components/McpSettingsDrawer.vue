@@ -68,6 +68,7 @@
             type="danger"
             :disabled="sessionClearing"
             :loading="sessionClearing"
+            data-testid="mcp-drawer-clear-sessions"
             @click="clearActiveSessions"
           >
             断开全部

@@ -79,11 +79,26 @@ public final class McpHttpController {
             }
             activeSession = sessions.get(sessionId.trim());
             if (activeSession == null) {
+                LOG.info("MCP 请求会话不存在或已回收 method={} sessionId={}", method, sessionId.trim());
                 return jsonRpcError(HttpStatus.NOT_FOUND, -32001, "MCP 会话不存在或已失效，请重新初始化");
+            }
+            activeSession.markInitialized();
+            if ("tools/call".equals(method)) {
+                activeSession.recordToolCall();
             }
         }
 
-        McpJsonRpcHandler.DispatchResult result = rpcHandler.handle(body);
+        final McpJsonRpcHandler.DispatchResult result;
+        if (activeSession != null) {
+            activeSession.beginRequest();
+            try {
+                result = rpcHandler.handle(body);
+            } finally {
+                activeSession.endRequest();
+            }
+        } else {
+            result = rpcHandler.handle(body);
+        }
         if (result.isInitialize()) {
             int maxSessions = McpConfig.Limits.DEFAULT_MAX_SESSIONS;
             try {
@@ -143,10 +158,20 @@ public final class McpHttpController {
             @Override public void send(String jsonPayload) {
                 try {
                     emitter.send(SseEmitter.event().name("message").data(jsonPayload, MediaType.APPLICATION_JSON));
-                } catch (IOException failure) {
-                    LOG.debug("发送 MCP SSE 通知失败 sessionId={}", session.id());
-                    session.detachStream(this);
+                } catch (IOException | RuntimeException failure) {
+                    handleStreamDisconnected(session, this, "MCP SSE 推送通知失败，已断开流", failureMessage(failure));
                     safeComplete(emitter);
+                }
+            }
+
+            @Override public boolean heartbeat() {
+                try {
+                    emitter.send(SseEmitter.event().comment("keepalive"));
+                    return true;
+                } catch (IOException | RuntimeException failure) {
+                    handleStreamDisconnected(session, this, "MCP SSE 心跳检测失败，已断开流", failureMessage(failure));
+                    safeComplete(emitter);
+                    return false;
                 }
             }
 
@@ -156,14 +181,21 @@ public final class McpHttpController {
         };
 
         session.attachStream(sink);
+        LOG.info("MCP SSE 通道已建立 sessionId={} client={}", session.id(), formatClient(session));
         emitter.onCompletion(new Runnable() {
-            @Override public void run() { session.detachStream(sink); }
+            @Override public void run() {
+                handleStreamDisconnected(session, sink, "MCP SSE 通道已关闭", "completed");
+            }
         });
         emitter.onTimeout(new Runnable() {
-            @Override public void run() { session.detachStream(sink); }
+            @Override public void run() {
+                handleStreamDisconnected(session, sink, "MCP SSE 通道已关闭", "timeout");
+            }
         });
         emitter.onError(new Consumer<Throwable>() {
-            @Override public void accept(Throwable ignored) { session.detachStream(sink); }
+            @Override public void accept(Throwable failure) {
+                handleStreamDisconnected(session, sink, "MCP SSE 通道异常断开", failureMessage(failure));
+            }
         });
 
         response.setHeader(HEADER_SESSION_ID, session.id());
@@ -173,11 +205,23 @@ public final class McpHttpController {
 
         try {
             emitter.send(SseEmitter.event().comment("connected"));
-        } catch (IOException ignored) {
-            session.detachStream(sink);
+        } catch (IOException | RuntimeException failure) {
+            handleStreamDisconnected(session, sink, "MCP SSE 初始握手发送失败，已断开流", failureMessage(failure));
+            safeComplete(emitter);
         }
 
         return emitter;
+    }
+
+    private void handleStreamDisconnected(McpSession session,
+                                          McpSessionRegistry.NotificationSink sink,
+                                          String logMessage,
+                                          String reason) {
+        if (session.markStreamDisconnected(sink)) {
+            LOG.info("{} sessionId={} client={} reason={}",
+                    logMessage, session.id(), formatClient(session), reason);
+            sessions.onStreamDisconnected(session);
+        }
     }
 
     @DeleteMapping
@@ -186,9 +230,28 @@ public final class McpHttpController {
         if (sessionId == null || sessionId.trim().isEmpty()) {
             return jsonRpcError(HttpStatus.BAD_REQUEST, -32001, "缺少 Mcp-Session-Id");
         }
-        boolean removed = sessions.remove(sessionId.trim());
+        boolean removed = sessions.remove(sessionId.trim(), "client_delete");
         return removed ? ResponseEntity.noContent().build()
                 : jsonRpcError(HttpStatus.NOT_FOUND, -32001, "MCP 会话不存在或已结束");
+    }
+
+    private static String formatClient(McpSession session) {
+        String name = session.clientName();
+        String version = session.clientVersion();
+        if (name == null || name.isEmpty()) {
+            return "unknown";
+        }
+        return (version == null || version.isEmpty()) ? name : name + "/" + version;
+    }
+
+    private static String failureMessage(Throwable failure) {
+        if (failure == null) {
+            return "unknown";
+        }
+        String message = failure.getMessage();
+        return (message == null || message.trim().isEmpty())
+                ? failure.getClass().getSimpleName()
+                : failure.getClass().getSimpleName() + ": " + message;
     }
 
     private static void safeComplete(SseEmitter emitter) {

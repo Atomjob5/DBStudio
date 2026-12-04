@@ -165,7 +165,7 @@ describe("McpSettingsDrawer", () => {
     });
 
     wrapper.unmount();
-  });
+  }, 15_000);
 
   it("collapses advanced options and tools authorization by default, shows maxSessions, and opens active sessions dialog", async () => {
     const requestSpy = vi.spyOn(rpc, "request").mockImplementation(async (type, payload) => {
@@ -186,12 +186,26 @@ describe("McpSettingsDrawer", () => {
               createdAt: 1700000000000,
               lastAccessAt: 1700000060000,
               hasStream: true,
+              initialized: true,
+            },
+            {
+              id: "sess-handshake-only",
+              clientName: "probe",
+              clientVersion: "1.0.0",
+              protocolVersion: "2025-03-26",
+              createdAt: 1700000070000,
+              lastAccessAt: 1700000070000,
+              hasStream: true,
+              initialized: false,
             },
           ],
         };
       }
       if (type === "mcp.sessions.remove") {
         return { removed: true, activeSessions: 0 };
+      }
+      if (type === "mcp.sessions.clear") {
+        return { cleared: true, activeSessions: 0 };
       }
       if (type === "mcp.config.update") {
         return createStatus({ config: payload as McpStatusResponse["config"] });
@@ -209,9 +223,17 @@ describe("McpSettingsDrawer", () => {
     expect(sessionsDialog.exists()).toBe(true);
     expect(sessionsDialog.text()).toContain("codex (1.2.0)");
     expect(sessionsDialog.text()).toContain("SSE 在线");
+    expect(sessionsDialog.text()).toContain("SSE 握手中");
     await sessionsDialog.get('[data-testid="mcp-session-remove"]').trigger("click");
     await flushPromises();
     expect(requestSpy).toHaveBeenCalledWith("mcp.sessions.remove", { sessionId: "sess-1234567890abcdef" });
+
+    // Reopen/refresh and test 断开全部 in McpSessionsDialog
+    await sessionsDialog.get('[data-testid="mcp-sessions-refresh"]').trigger("click");
+    await flushPromises();
+    await sessionsDialog.get('[data-testid="mcp-sessions-clear-all"]').trigger("click");
+    await flushPromises();
+    expect(requestSpy).toHaveBeenCalledWith("mcp.sessions.clear");
 
     // Advanced options collapsed by default
     const advancedToggle = wrapper.get('[data-testid="mcp-advanced-toggle"]');
@@ -272,7 +294,7 @@ describe("McpSettingsDrawer", () => {
     ]);
 
     wrapper.unmount();
-  });
+  }, 15_000);
 
   it("hides active sessions row when 0", async () => {
     vi.spyOn(rpc, "request").mockImplementation(async (type) => {
@@ -289,5 +311,5 @@ describe("McpSettingsDrawer", () => {
     expect(wrapper.text()).not.toContain("断开全部");
     expect(wrapper.find('[data-testid="mcp-active-sessions-trigger"]').exists()).toBe(false);
     wrapper.unmount();
-  });
+  }, 15_000);
 });

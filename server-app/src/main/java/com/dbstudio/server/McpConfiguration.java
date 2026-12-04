@@ -65,13 +65,13 @@ public class McpConfiguration {
                                                final McpConfigService configService,
                                                final McpSessionRegistry sessionRegistry,
                                                final McpJdbcPool jdbcPool,
-                                               @Value("${dbstudio.version:1.5.2}") String version) {
+                                               @Value("${dbstudio.version:1.5.4}") String version) {
         final McpJsonRpcHandler handler = new McpJsonRpcHandler(databaseService, mapper, version);
         configService.addChangeListener(new Consumer<McpConfig>() {
             @Override public void accept(McpConfig updated) {
                 if (!updated.enabled()) {
                     jdbcPool.invalidateAll();
-                    sessionRegistry.invalidateAll();
+                    sessionRegistry.invalidateAll("mcp_disabled");
                 } else {
                     jdbcPool.invalidateSoft();
                     sessionRegistry.broadcastNotification(handler.listChangedNotificationsJson());

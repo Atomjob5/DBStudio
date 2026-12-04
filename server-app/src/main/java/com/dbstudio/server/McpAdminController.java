@@ -14,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import javax.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1")
 public final class McpAdminController {
+    private static final Logger LOG = LoggerFactory.getLogger(McpAdminController.class);
     private final McpConfigService configService;
     private final McpAccessPolicy accessPolicy;
     private final McpSessionRegistry sessionRegistry;
@@ -78,7 +81,7 @@ public final class McpAdminController {
     @PostMapping("/mcp/token/rotate")
     public Map<String, Object> rotateToken() throws SecretStoreException {
         String token = configService.rotateToken();
-        sessionRegistry.invalidateAll();
+        sessionRegistry.invalidateAll("token_rotated");
         return ApiPayloads.map(
                 "token", token,
                 "maskedToken", configService.maskedToken(),
@@ -99,7 +102,9 @@ public final class McpAdminController {
                     "protocolVersion", session.protocolVersion(),
                     "createdAt", session.createdAt(),
                     "lastAccessAt", session.lastAccessAt(),
-                    "hasStream", session.hasStream()));
+                    "hasStream", session.hasStream(),
+                    "initialized", Boolean.valueOf(session.isInitialized()),
+                    "toolCallCount", Long.valueOf(session.toolCallCount())));
         }
         return ApiPayloads.map(
                 "activeSessions", sessions.size(),
@@ -109,19 +114,26 @@ public final class McpAdminController {
 
     @DeleteMapping("/mcp/sessions")
     public Map<String, Object> clearSessions() {
-        sessionRegistry.invalidateAll();
+        int clearedCount = sessionRegistry.invalidateAll("admin_clear");
         jdbcPool.invalidateAll();
+        int remaining = sessionRegistry.activeCount();
+        LOG.info("管理员清理全部 MCP 会话 clearedCount={} activeSessions={}",
+                Integer.valueOf(clearedCount), Integer.valueOf(remaining));
         return ApiPayloads.map(
                 "cleared", true,
-                "activeSessions", sessionRegistry.activeCount());
+                "clearedCount", Integer.valueOf(clearedCount),
+                "activeSessions", remaining);
     }
 
     @DeleteMapping("/mcp/sessions/{sessionId}")
     public Map<String, Object> removeSession(@PathVariable String sessionId) {
-        boolean removed = sessionRegistry.remove(sessionId);
+        boolean removed = sessionRegistry.remove(sessionId, "admin_delete");
+        int remaining = sessionRegistry.activeCount();
+        LOG.info("管理员断开单个 MCP 会话 sessionId={} removed={} activeSessions={}",
+                sessionId, Boolean.valueOf(removed), Integer.valueOf(remaining));
         return ApiPayloads.map(
                 "removed", removed,
-                "activeSessions", sessionRegistry.activeCount());
+                "activeSessions", remaining);
     }
 
     @PostMapping("/workspaces/{workspaceId}/mcp/editor-context")
