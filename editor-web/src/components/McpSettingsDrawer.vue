@@ -283,6 +283,13 @@
             data-testid="mcp-tool-row"
           >
             <div class="setting-label mcp-tool-label">
+              <img
+                v-if="toolIcon(tool.name)"
+                :src="toolIcon(tool.name)"
+                class="mcp-tool-icon"
+                alt=""
+                aria-hidden="true"
+              />
               <code class="mcp-mono mcp-tool-name" :title="tool.name">{{ tool.name }}</code>
               <el-popover
                 trigger="hover"
@@ -401,6 +408,33 @@ import { notify } from "../notifications";
 import type { ConnectionEnvironment, ConnectionSystem, ProviderInfo, SavedProfile } from "../types";
 import McpScopeDialog from "./McpScopeDialog.vue";
 import McpSessionsDialog from "./McpSessionsDialog.vue";
+import iconDescribeObject from "../assets/mcp-tools/describe_object.png";
+import iconExecuteQuery from "../assets/mcp-tools/execute_query.png";
+import iconExplainSql from "../assets/mcp-tools/explain_sql.png";
+import iconGetActiveEditorContext from "../assets/mcp-tools/get_active_editor_context.png";
+import iconGetObjectDdl from "../assets/mcp-tools/get_object_ddl.png";
+import iconListConnections from "../assets/mcp-tools/list_connections.png";
+import iconListNamespaces from "../assets/mcp-tools/list_namespaces.png";
+import iconOpenSqlInEditor from "../assets/mcp-tools/open_sql_in_editor.png";
+import iconSearchObjects from "../assets/mcp-tools/search_objects.png";
+import iconValidateSql from "../assets/mcp-tools/validate_sql.png";
+
+const MCP_TOOL_ICONS: Record<string, string> = {
+  list_connections: iconListConnections,
+  list_namespaces: iconListNamespaces,
+  search_objects: iconSearchObjects,
+  describe_object: iconDescribeObject,
+  get_object_ddl: iconGetObjectDdl,
+  validate_sql: iconValidateSql,
+  explain_sql: iconExplainSql,
+  execute_query: iconExecuteQuery,
+  open_sql_in_editor: iconOpenSqlInEditor,
+  get_active_editor_context: iconGetActiveEditorContext,
+};
+
+function toolIcon(name: string): string {
+  return MCP_TOOL_ICONS[name] ?? "";
+}
 
 const props = defineProps<{
   modelValue: boolean;
@@ -997,6 +1031,14 @@ function errorMessage(error: unknown, fallback: string): string {
 
 .mcp-tool-label {
   gap: 8px;
+}
+
+.mcp-tool-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  object-fit: contain;
 }
 
 .mcp-tool-name {
