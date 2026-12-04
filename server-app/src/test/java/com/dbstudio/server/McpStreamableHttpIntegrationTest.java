@@ -111,6 +111,20 @@ class McpStreamableHttpIntegrationTest {
         // 3. Configure MCP enabled + authorize profileId + enable both editor bridge flags
         Map<String, Object> initialMcpStatus = adminExchange(HttpMethod.GET, "/api/v1/mcp/config", null, cookie);
         assertEquals(Boolean.FALSE, ((Map<String, Object>) initialMcpStatus.get("config")).get("enabled"));
+        List<Map<String, Object>> catalogTools = (List<Map<String, Object>>) initialMcpStatus.get("tools");
+        assertNotNull(catalogTools);
+        assertEquals(10, catalogTools.size());
+        Map<String, Object> catalogSearchTool = catalogTools.stream()
+                .filter(item -> "search_objects".equals(item.get("name")))
+                .findFirst()
+                .orElseThrow(AssertionError::new);
+        List<Map<String, Object>> searchParams = (List<Map<String, Object>>) catalogSearchTool.get("parameters");
+        assertTrue(searchParams.stream().anyMatch(p ->
+                "connectionId".equals(p.get("name"))
+                        && "string".equals(p.get("type"))
+                        && Boolean.TRUE.equals(p.get("required"))));
+        assertTrue(searchParams.stream().anyMatch(p ->
+                "objectTypes".equals(p.get("name")) && "string[]".equals(p.get("type"))));
 
         Map<String, Object> updateBody = buildMcpConfigPayload(
                 true, true, Collections.singletonList(profileId), true, true);
@@ -348,6 +362,45 @@ class McpStreamableHttpIntegrationTest {
         ResponseEntity<String> afterDeleteResp = postMcp(newToken, session2, null,
                 jsonRpc(26, "ping", Collections.<String, Object>emptyMap()));
         assertEquals(HttpStatus.NOT_FOUND, afterDeleteResp.getStatusCode());
+
+        // 12. maxSessions cap + GET /api/v1/mcp/sessions + DELETE /api/v1/mcp/sessions/{id}
+        Map<String, Object> cappedConfig = buildMcpConfigPayload(
+                true, true, Collections.singletonList(profileId), true, false);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> cappedLimits = (Map<String, Object>) cappedConfig.get("limits");
+        cappedLimits.put("maxSessions", 1);
+        adminExchange(HttpMethod.PUT, "/api/v1/mcp/config", cappedConfig, cookie);
+
+        Map<String, Object> initParams = new LinkedHashMap<String, Object>();
+        initParams.put("protocolVersion", "2025-03-26");
+        Map<String, Object> clientInfo = new LinkedHashMap<String, Object>();
+        clientInfo.put("name", "integration-client");
+        clientInfo.put("version", "2.1.0");
+        initParams.put("clientInfo", clientInfo);
+
+        ResponseEntity<String> firstSessionResp = postMcp(newToken, null, null,
+                jsonRpc(27, "initialize", initParams));
+        assertEquals(HttpStatus.OK, firstSessionResp.getStatusCode());
+        String firstSessionId = firstSessionResp.getHeaders().getFirst(McpHttpController.HEADER_SESSION_ID);
+        assertNotNull(firstSessionId);
+
+        ResponseEntity<String> cappedResp = postMcp(newToken, null, null,
+                jsonRpc(28, "initialize", initParams));
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, cappedResp.getStatusCode());
+
+        Map<String, Object> listed = adminExchange(HttpMethod.GET, "/api/v1/mcp/sessions", null, cookie);
+        assertEquals(1, ((Number) listed.get("activeSessions")).intValue());
+        assertEquals(1, ((Number) listed.get("maxSessions")).intValue());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> sessionRows = (List<Map<String, Object>>) listed.get("sessions");
+        assertEquals(1, sessionRows.size());
+        assertEquals("integration-client", sessionRows.get(0).get("clientName"));
+        assertEquals("2.1.0", sessionRows.get(0).get("clientVersion"));
+
+        Map<String, Object> removed = adminExchange(
+                HttpMethod.DELETE, "/api/v1/mcp/sessions/" + firstSessionId, null, cookie);
+        assertEquals(Boolean.TRUE, removed.get("removed"));
+        assertEquals(0, ((Number) removed.get("activeSessions")).intValue());
     }
 
     private JsonNode callTool(String bearerToken, String sessionId, int id, String name, Map<String, Object> arguments)

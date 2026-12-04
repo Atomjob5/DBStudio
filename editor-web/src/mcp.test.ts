@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  MCP_TOOL_CATALOG,
   buildMcpClientSnippet,
   cloneMcpConfig,
   computeEffectiveAuthorizedProfileIds,
+  createDefaultMcpConfig,
   extractCurrentSqlStatement,
+  isMcpToolEnabled,
+  setMcpToolEnabled,
   summarizeScope,
   toggleEnvironmentScope,
   toggleProfileScope,
@@ -105,5 +109,31 @@ describe("buildMcpClientSnippet", () => {
     const curlWithForcedBearer = buildMcpClientSnippet("curl", "http://127.0.0.1:9000/mcp", false, "dbst_forced");
     expect(curlWithForcedBearer).toContain("http://127.0.0.1:9000/mcp");
     expect(curlWithForcedBearer).toContain("Authorization: Bearer dbst_forced");
+  });
+});
+
+describe("mcp limits and tool authorization", () => {
+  it("clamps maxSessions and migrates legacy editorBridge into disabledTools", () => {
+    const defaults = createDefaultMcpConfig();
+    expect(defaults.limits.maxSessions).toBe(10);
+    expect(defaults.disabledTools).toEqual(["get_active_editor_context"]);
+    expect(MCP_TOOL_CATALOG).toHaveLength(10);
+
+    const clampedHigh = cloneMcpConfig({ limits: { maxRows: 100, queryTimeoutSeconds: 30, maxCellChars: 2000, maxPayloadBytes: 262144, maxSessions: 999 } });
+    expect(clampedHigh.limits.maxSessions).toBe(100);
+
+    const clampedLow = cloneMcpConfig({ limits: { maxRows: 100, queryTimeoutSeconds: 30, maxCellChars: 2000, maxPayloadBytes: 262144, maxSessions: 0 } });
+    expect(clampedLow.limits.maxSessions).toBe(1);
+
+    const legacy = cloneMcpConfig({
+      editorBridge: { allowOpenSql: false, allowReadActiveEditor: true },
+    });
+    expect(legacy.disabledTools).toEqual(["open_sql_in_editor"]);
+    expect(isMcpToolEnabled(legacy, "open_sql_in_editor")).toBe(false);
+    expect(isMcpToolEnabled(legacy, "get_active_editor_context")).toBe(true);
+
+    setMcpToolEnabled(legacy, "get_active_editor_context", false);
+    expect(legacy.editorBridge.allowReadActiveEditor).toBe(false);
+    expect(legacy.disabledTools).toContain("get_active_editor_context");
   });
 });

@@ -11,6 +11,7 @@ export interface McpLimits {
   queryTimeoutSeconds: number;
   maxCellChars: number;
   maxPayloadBytes: number;
+  maxSessions: number;
 }
 
 export interface McpEditorBridgeConfig {
@@ -24,6 +25,37 @@ export interface McpConfig {
   scope: McpScope;
   limits: McpLimits;
   editorBridge: McpEditorBridgeConfig;
+  disabledTools: string[];
+}
+
+export interface McpToolParameter {
+  name: string;
+  type: string;
+  description: string;
+  required: boolean;
+}
+
+export interface McpToolDescriptor {
+  name: string;
+  description: string;
+  defaultEnabled?: boolean;
+  parameters: readonly McpToolParameter[];
+}
+
+export interface McpSessionInfo {
+  id: string;
+  clientName: string;
+  clientVersion: string;
+  protocolVersion: string;
+  createdAt: number;
+  lastAccessAt: number;
+  hasStream: boolean;
+}
+
+export interface McpSessionsResponse {
+  activeSessions: number;
+  maxSessions: number;
+  sessions: McpSessionInfo[];
 }
 
 export interface McpPasswordStatus {
@@ -53,6 +85,7 @@ export interface McpStatusResponse {
   summary: McpScopeSummary;
   passwordStatus: Record<string, McpPasswordStatus>;
   unsavedPasswordConnections: McpUnsavedPasswordConnection[];
+  tools?: McpToolDescriptor[];
 }
 
 export interface McpTokenResponse {
@@ -69,7 +102,107 @@ export const MCP_LIMIT_BOUNDS = {
   queryTimeoutSeconds: { min: 5, max: 300, default: 30 },
   maxCellChars: { min: 200, max: 20000, default: 2000 },
   maxPayloadBytes: { min: 16384, max: 2097152, default: 262144 },
+  maxSessions: { min: 1, max: 100, default: 10 },
 } as const;
+
+export const MCP_TOOL_CATALOG: readonly McpToolDescriptor[] = [
+  {
+    name: "list_connections",
+    description: "列出当前被授权给 MCP 使用的数据库连接（包含所属系统、环境、数据库类型和连接 ID）。",
+    defaultEnabled: true,
+    parameters: [],
+  },
+  {
+    name: "list_namespaces",
+    description: "列出指定连接下可见的数据库或 Schema 命名空间列表。",
+    defaultEnabled: true,
+    parameters: [
+      { name: "connectionId", type: "string", description: "由 list_connections 返回的连接 ID", required: true },
+    ],
+  },
+  {
+    name: "search_objects",
+    description: "在指定连接和命名空间中按关键字与对象类型分页检索表、视图、存储过程等数据库对象。",
+    defaultEnabled: true,
+    parameters: [
+      { name: "connectionId", type: "string", description: "连接 ID", required: true },
+      { name: "namespace", type: "string", description: "可选，目标数据库或 Schema 名称，默认当前命名空间", required: false },
+      { name: "objectTypes", type: "string[]", description: "可选对象类型列表，如 TABLE、VIEW、PROCEDURE、FUNCTION、PACKAGE、TRIGGER、SEQUENCE", required: false },
+      { name: "keyword", type: "string", description: "可选，按名称或备注模糊过滤", required: false },
+      { name: "limit", type: "integer", description: "可选，每页最大返回条数（1-200，默认50）", required: false },
+      { name: "offset", type: "integer", description: "可选，分页偏移量（默认0）", required: false },
+    ],
+  },
+  {
+    name: "describe_object",
+    description: "一次返回指定表或视图的字段列表、主键/唯一键、索引以及可选分区信息。",
+    defaultEnabled: true,
+    parameters: [
+      { name: "connectionId", type: "string", description: "连接 ID", required: true },
+      { name: "namespace", type: "string", description: "可选，数据库或 Schema 名称", required: false },
+      { name: "objectName", type: "string", description: "表或视图名称", required: true },
+      { name: "includePartitions", type: "boolean", description: "可选，是否附带分区概览（默认 false）", required: false },
+    ],
+  },
+  {
+    name: "get_object_ddl",
+    description: "获取指定表、视图、存储过程、函数、包或触发器的定义 DDL 源码。",
+    defaultEnabled: true,
+    parameters: [
+      { name: "connectionId", type: "string", description: "连接 ID", required: true },
+      { name: "namespace", type: "string", description: "可选，数据库或 Schema 名称", required: false },
+      { name: "objectName", type: "string", description: "对象名称", required: true },
+      { name: "objectType", type: "string", description: "可选，对象类型，如 TABLE、VIEW、PROCEDURE、FUNCTION、TRIGGER", required: false },
+    ],
+  },
+  {
+    name: "validate_sql",
+    description: "离线按目标数据库方言校验 SQL 语法、拆分语句并检查只读与高危 DML 风险（不连接数据库）。",
+    defaultEnabled: true,
+    parameters: [
+      { name: "connectionId", type: "string", description: "连接 ID", required: true },
+      { name: "sql", type: "string", description: "待校验的 SQL 脚本或单条语句", required: true },
+    ],
+  },
+  {
+    name: "explain_sql",
+    description: "获取单条 SQL 的数据库估算执行计划（不实际执行目标语句）。",
+    defaultEnabled: true,
+    parameters: [
+      { name: "connectionId", type: "string", description: "连接 ID", required: true },
+      { name: "sql", type: "string", description: "待分析的单条 SQL", required: true },
+      { name: "namespace", type: "string", description: "可选，执行计划使用的当前数据库或 Schema", required: false },
+    ],
+  },
+  {
+    name: "execute_query",
+    description: "执行单条只读 SQL 查询（SELECT / WITH SELECT / SHOW / DESCRIBE / EXPLAIN），强制超时、行数上限与字段截断。",
+    defaultEnabled: true,
+    parameters: [
+      { name: "connectionId", type: "string", description: "连接 ID", required: true },
+      { name: "sql", type: "string", description: "单条只读查询语句", required: true },
+      { name: "namespace", type: "string", description: "可选，执行查询前切换的数据库或 Schema", required: false },
+      { name: "maxRows", type: "integer", description: "可选，最大返回行数（受全局上限约束，默认100）", required: false },
+    ],
+  },
+  {
+    name: "open_sql_in_editor",
+    description: "将生成的 SQL 发送到 DBStudio 工作台新建未保存 SQL 标签页并绑定目标连接；只创建草稿，绝不自动执行。",
+    defaultEnabled: true,
+    parameters: [
+      { name: "sql", type: "string", description: "要展示在编辑器中的 SQL 内容", required: true },
+      { name: "connectionId", type: "string", description: "可选，自动绑定到标签页的已授权连接 ID", required: false },
+      { name: "namespace", type: "string", description: "可选，提示性的命名空间名称", required: false },
+      { name: "title", type: "string", description: "可选，新建标签页标题", required: false },
+    ],
+  },
+  {
+    name: "get_active_editor_context",
+    description: "获取 DBStudio 当前激活 SQL 标签页中的完整 SQL、鼠标选区文本、光标所在当前语句及绑定连接。",
+    defaultEnabled: false,
+    parameters: [],
+  },
+];
 
 export const MCP_TOKEN_PLACEHOLDER = "<YOUR_DBSTUDIO_MCP_TOKEN>";
 
@@ -83,16 +216,39 @@ export function createDefaultMcpConfig(): McpConfig {
       queryTimeoutSeconds: MCP_LIMIT_BOUNDS.queryTimeoutSeconds.default,
       maxCellChars: MCP_LIMIT_BOUNDS.maxCellChars.default,
       maxPayloadBytes: MCP_LIMIT_BOUNDS.maxPayloadBytes.default,
+      maxSessions: MCP_LIMIT_BOUNDS.maxSessions.default,
     },
     editorBridge: {
       allowOpenSql: true,
       allowReadActiveEditor: false,
     },
+    disabledTools: ["get_active_editor_context"],
   };
 }
 
 export function cloneMcpConfig(config?: Partial<McpConfig> | null): McpConfig {
   const defaults = createDefaultMcpConfig();
+  const baseBridge: McpEditorBridgeConfig = {
+    allowOpenSql: config?.editorBridge?.allowOpenSql ?? defaults.editorBridge.allowOpenSql,
+    allowReadActiveEditor: config?.editorBridge?.allowReadActiveEditor ?? defaults.editorBridge.allowReadActiveEditor,
+  };
+  let disabledTools: string[];
+  let editorBridge: McpEditorBridgeConfig;
+  if (Array.isArray(config?.disabledTools)) {
+    disabledTools = dedupeStrings(config.disabledTools);
+    const disabledSet = new Set(disabledTools);
+    editorBridge = {
+      allowOpenSql: !disabledSet.has("open_sql_in_editor"),
+      allowReadActiveEditor: !disabledSet.has("get_active_editor_context"),
+    };
+  } else {
+    const derived: string[] = [];
+    if (!baseBridge.allowOpenSql) derived.push("open_sql_in_editor");
+    if (!baseBridge.allowReadActiveEditor) derived.push("get_active_editor_context");
+    disabledTools = derived;
+    editorBridge = baseBridge;
+  }
+
   return {
     enabled: Boolean(config?.enabled ?? defaults.enabled),
     requireAuth: true,
@@ -106,12 +262,30 @@ export function cloneMcpConfig(config?: Partial<McpConfig> | null): McpConfig {
       queryTimeoutSeconds: clampInt(config?.limits?.queryTimeoutSeconds, MCP_LIMIT_BOUNDS.queryTimeoutSeconds),
       maxCellChars: clampInt(config?.limits?.maxCellChars, MCP_LIMIT_BOUNDS.maxCellChars),
       maxPayloadBytes: clampInt(config?.limits?.maxPayloadBytes, MCP_LIMIT_BOUNDS.maxPayloadBytes),
+      maxSessions: clampInt(config?.limits?.maxSessions, MCP_LIMIT_BOUNDS.maxSessions),
     },
-    editorBridge: {
-      allowOpenSql: config?.editorBridge?.allowOpenSql ?? defaults.editorBridge.allowOpenSql,
-      allowReadActiveEditor: config?.editorBridge?.allowReadActiveEditor ?? defaults.editorBridge.allowReadActiveEditor,
-    },
+    editorBridge,
+    disabledTools,
   };
+}
+
+export function isMcpToolEnabled(config: McpConfig, toolName: string): boolean {
+  return !config.disabledTools.includes(toolName);
+}
+
+export function setMcpToolEnabled(config: McpConfig, toolName: string, enabled: boolean): void {
+  const next = new Set(config.disabledTools);
+  if (enabled) {
+    next.delete(toolName);
+  } else {
+    next.add(toolName);
+  }
+  config.disabledTools = [...next];
+  if (toolName === "open_sql_in_editor") {
+    config.editorBridge.allowOpenSql = enabled;
+  } else if (toolName === "get_active_editor_context") {
+    config.editorBridge.allowReadActiveEditor = enabled;
+  }
 }
 
 function dedupeStrings(values: readonly string[]): string[] {

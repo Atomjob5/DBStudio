@@ -4,7 +4,7 @@ import { historyContextId } from "../history";
 import { DEFAULT_SHORTCUT_BINDINGS, serializeShortcutBindings } from "../shortcuts";
 import { DEFAULT_COLOR_SCHEMES, serializeColorSchemeSettings } from "../appearance";
 import type { JvmMetrics } from "../jvmResources";
-import { cloneMcpConfig, createDefaultMcpConfig, findUnsavedPasswordConnections, summarizeScope,
+import { MCP_TOOL_CATALOG, cloneMcpConfig, createDefaultMcpConfig, findUnsavedPasswordConnections, summarizeScope,
   type McpConfig, type McpPasswordStatus, type McpStatusResponse } from "../mcp";
 
 const mockJvm: JvmMetrics = {
@@ -140,6 +140,7 @@ function buildMockMcpStatus(): McpStatusResponse {
     unsavedPasswordConnections: findUnsavedPasswordConnections(
       mockMcpConfig.scope, systems, environments, profiles, passwordStatus,
     ),
+    tools: [...MCP_TOOL_CATALOG],
   };
 }
 
@@ -639,6 +640,29 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
       tokenConfigured: true,
       activeSessions: 0,
     };
+  }
+  if (type === "mcp.sessions.list") {
+    const now = Date.now();
+    const sessions = mockMcpSessions > 0
+      ? Array.from({ length: mockMcpSessions }, (_, i) => ({
+          id: `mock-session-${i + 1}`,
+          clientName: i === 0 ? "codex" : "claude-code",
+          clientVersion: "1.0.0",
+          protocolVersion: "2025-03-26",
+          createdAt: now - (i + 1) * 60_000,
+          lastAccessAt: now - i * 10_000,
+          hasStream: i === 0,
+        }))
+      : [];
+    return {
+      activeSessions: mockMcpSessions,
+      maxSessions: mockMcpConfig.limits.maxSessions,
+      sessions,
+    };
+  }
+  if (type === "mcp.sessions.remove") {
+    if (mockMcpSessions > 0) mockMcpSessions -= 1;
+    return { removed: true, activeSessions: mockMcpSessions };
   }
   if (type === "mcp.sessions.clear") {
     mockMcpSessions = 0;

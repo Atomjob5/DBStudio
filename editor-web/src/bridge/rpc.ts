@@ -426,7 +426,8 @@ export class RpcClient {
     if (!this.workspaceId && ![
       "settings.get", "settings.update",
       "history.list", "history.search", "history.detail", "history.filters",
-      "mcp.config.get", "mcp.config.update", "mcp.token.reveal", "mcp.token.rotate", "mcp.sessions.clear"
+      "mcp.config.get", "mcp.config.update", "mcp.token.reveal", "mcp.token.rotate",
+      "mcp.sessions.list", "mcp.sessions.remove", "mcp.sessions.clear"
     ].includes(type)) {
       throw new Error("尚未选择工作空间");
     }
@@ -531,6 +532,10 @@ export class RpcClient {
       case "mcp.config.update": return { path: "/api/v1/mcp/config", method: "PUT", body };
       case "mcp.token.reveal": return { path: "/api/v1/mcp/token/reveal", method: "POST", body: {} };
       case "mcp.token.rotate": return { path: "/api/v1/mcp/token/rotate", method: "POST", body: {} };
+      case "mcp.sessions.list": return { path: "/api/v1/mcp/sessions", method: "GET" };
+      case "mcp.sessions.remove": return {
+        path: `/api/v1/mcp/sessions/${encodeURIComponent(String(body.sessionId ?? ""))}`, method: "DELETE"
+      };
       case "mcp.sessions.clear": return { path: "/api/v1/mcp/sessions", method: "DELETE" };
       case "mcp.editorContextReply": return { path: `${ws}/mcp/editor-context`, method: "POST", body };
       case "csv.preview": return { path: `${ws}/csv/preview`, method: "POST", body };

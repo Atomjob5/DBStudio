@@ -51,8 +51,16 @@
 
         <div v-if="activeSessions > 0" class="compact-setting-row">
           <div class="setting-label">
-            <span>活跃会话</span>
-            <span class="mcp-session-badge">{{ activeSessions }}</span>
+            <button
+              type="button"
+              class="mcp-session-trigger"
+              data-testid="mcp-active-sessions-trigger"
+              title="点击查看当前活跃连接会话"
+              @click="sessionsDialogOpen = true"
+            >
+              <span>活跃会话</span>
+              <span class="mcp-session-badge">{{ activeSessions }}</span>
+            </button>
           </div>
           <el-button
             size="small"
@@ -92,7 +100,6 @@
           >
             <span class="mcp-scope-conn-name" :title="item.profile.name">{{ item.profile.name }}</span>
             <span class="mcp-scope-conn-path" :title="item.path">{{ item.path }}</span>
-            <span class="mcp-scope-provider">{{ item.providerName }}</span>
             <el-tooltip
               v-if="item.missingPassword"
               content="MCP 后台无法弹窗输入密码，请先在连接配置中勾选「记住密码」并保存"
@@ -100,6 +107,16 @@
             >
               <span class="mcp-password-warning">未保存密码</span>
             </el-tooltip>
+            <el-button
+              size="small"
+              text
+              type="danger"
+              class="mcp-scope-remove-btn"
+              data-testid="mcp-remove-scope-item"
+              @click="removeAuthorizedConnection(item.profile.id)"
+            >
+              删除
+            </el-button>
           </div>
         </div>
       </section>
@@ -157,31 +174,19 @@
 
         <div v-if="advancedOpen" class="mcp-advanced-body">
           <div class="compact-setting-row">
-            <div class="setting-label">
-              <span>允许向编辑器发送 SQL 草稿</span>
-              <el-tooltip content="仅打开未保存 SQL 标签页并绑定连接，绝不自动执行。" placement="top">
-                <el-icon class="setting-help" tabindex="0" aria-label="允许向编辑器发送 SQL 草稿说明"><HelpCircleIcon /></el-icon>
-              </el-tooltip>
-            </div>
-            <el-switch
-              v-model="draft.editorBridge.allowOpenSql"
+            <div class="setting-label"><span>最大会话数量</span></div>
+            <el-input-number
+              v-model="draft.limits.maxSessions"
+              class="compact-number"
               size="small"
-              aria-label="允许向编辑器发送 SQL 草稿"
-            />
-          </div>
-
-          <div class="compact-setting-row">
-            <div class="setting-label">
-              <span>允许读取当前编辑器内容与选区</span>
-              <el-tooltip content="开启后 AI 可读取活动标签 SQL、选区和光标所在语句。" placement="top">
-                <el-icon class="setting-help" tabindex="0" aria-label="允许读取当前编辑器内容与选区说明"><HelpCircleIcon /></el-icon>
-              </el-tooltip>
-            </div>
-            <el-switch
-              v-model="draft.editorBridge.allowReadActiveEditor"
-              size="small"
-              aria-label="允许读取当前编辑器内容与选区"
-            />
+              :min="MCP_LIMIT_BOUNDS.maxSessions.min"
+              :max="MCP_LIMIT_BOUNDS.maxSessions.max"
+              controls-position="right"
+              aria-label="最大会话数量"
+            >
+              <template #increase-icon><ChevronUpIcon /></template>
+              <template #decrease-icon><ChevronDownIcon /></template>
+            </el-input-number>
           </div>
 
           <div class="compact-setting-row">
@@ -251,6 +256,78 @@
           </div>
         </div>
       </section>
+
+      <!-- Card 5: Tools 授权（默认折叠） -->
+      <section class="settings-section mcp-advanced-section">
+        <button
+          type="button"
+          class="mcp-advanced-trigger"
+          :aria-expanded="toolsOpen"
+          data-testid="mcp-tools-toggle"
+          @click="toolsOpen = !toolsOpen"
+        >
+          <span class="mcp-tools-trigger-title">
+            <strong>Tools 授权</strong>
+            <span class="mcp-session-badge">{{ enabledToolsCount }}/{{ toolCatalog.length }}</span>
+          </span>
+          <el-icon class="mcp-advanced-chevron" :class="{ 'is-open': toolsOpen }" aria-hidden="true">
+            <ChevronRightIcon />
+          </el-icon>
+        </button>
+
+        <div v-if="toolsOpen" class="mcp-advanced-body" data-testid="mcp-tools-list">
+          <div
+            v-for="tool in toolCatalog"
+            :key="tool.name"
+            class="compact-setting-row mcp-tool-row"
+            data-testid="mcp-tool-row"
+          >
+            <div class="setting-label mcp-tool-label">
+              <code class="mcp-mono mcp-tool-name" :title="tool.name">{{ tool.name }}</code>
+              <el-popover
+                trigger="hover"
+                placement="left"
+                :width="340"
+                :show-after="120"
+                :hide-after="150"
+                popper-class="mcp-tool-popover"
+              >
+                <template #reference>
+                  <el-icon class="setting-help mcp-tool-info" tabindex="0" :aria-label="`${tool.name} 说明`">
+                    <StatusInfoIcon />
+                  </el-icon>
+                </template>
+                <div class="mcp-tool-pop-body" data-testid="mcp-tool-popover-body">
+                  <div class="mcp-tool-pop-header">
+                    <code class="mcp-mono mcp-tool-pop-name">{{ tool.name }}</code>
+                  </div>
+                  <div class="mcp-tool-pop-desc">{{ tool.description }}</div>
+                  <div class="mcp-tool-pop-section">
+                    <div class="mcp-tool-pop-section-title">parameters:</div>
+                    <div v-if="!tool.parameters?.length" class="mcp-tool-pop-empty">无参数</div>
+                    <div v-else class="mcp-tool-pop-params">
+                      <div v-for="param in tool.parameters" :key="param.name" class="mcp-tool-param-item">
+                        <div class="mcp-tool-param-head">
+                          <code class="mcp-mono mcp-tool-param-name">{{ param.name }}</code>
+                          <span class="mcp-tool-param-type">[{{ param.type }}]</span>
+                          <span v-if="param.required" class="mcp-tool-param-required" title="必填">*</span>
+                        </div>
+                        <div class="mcp-tool-param-desc">{{ param.description }}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </el-popover>
+            </div>
+            <el-switch
+              :model-value="isMcpToolEnabled(draft, tool.name)"
+              size="small"
+              :aria-label="`授权工具 ${tool.name}`"
+              @update:model-value="onToggleTool(tool.name, Boolean($event))"
+            />
+          </div>
+        </div>
+      </section>
     </div>
 
     <template #footer>
@@ -281,6 +358,11 @@
       :password-status-map="passwordStatusMap"
       @confirm="applyScopeDraft"
     />
+
+    <McpSessionsDialog
+      v-model="sessionsDialogOpen"
+      @updated="onSessionsUpdated"
+    />
   </el-drawer>
 </template>
 
@@ -296,13 +378,18 @@ import {
   ChevronUpIcon,
   CopyIcon,
   HelpCircleIcon,
+  StatusInfoIcon,
 } from "../icons";
 import {
   MCP_LIMIT_BOUNDS,
+  MCP_TOOL_CATALOG,
   buildMcpClientSnippet,
   cloneMcpConfig,
   computeEffectiveAuthorizedProfileIds,
   createDefaultMcpConfig,
+  isMcpToolEnabled,
+  setMcpToolEnabled,
+  toggleProfileScope,
   type McpClientSnippetFormat,
   type McpConfig,
   type McpPasswordStatus,
@@ -313,6 +400,7 @@ import {
 import { notify } from "../notifications";
 import type { ConnectionEnvironment, ConnectionSystem, ProviderInfo, SavedProfile } from "../types";
 import McpScopeDialog from "./McpScopeDialog.vue";
+import McpSessionsDialog from "./McpSessionsDialog.vue";
 
 const props = defineProps<{
   modelValue: boolean;
@@ -336,13 +424,21 @@ const baselineJson = ref(JSON.stringify(createDefaultMcpConfig()));
 const revealedToken = ref("");
 const snippetFormat = ref<McpClientSnippetFormat>("json");
 const advancedOpen = ref(false);
+const toolsOpen = ref(false);
 const scopeDialogOpen = ref(false);
+const sessionsDialogOpen = ref(false);
 const copiedKey = ref<"" | "endpoint" | "snippet">("");
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
 const endpointUrl = computed(() => status.value?.endpointUrl || "http://127.0.0.1:8088/mcp");
 const activeSessions = computed(() => status.value?.activeSessions ?? 0);
 const isDirty = computed(() => JSON.stringify(cloneMcpConfig(draft.value)) !== baselineJson.value);
+const toolCatalog = computed(() =>
+  status.value?.tools && status.value.tools.length > 0 ? status.value.tools : MCP_TOOL_CATALOG,
+);
+const enabledToolsCount = computed(() =>
+  toolCatalog.value.filter((tool) => isMcpToolEnabled(draft.value, tool.name)).length,
+);
 
 const clientSnippet = computed(() =>
   buildMcpClientSnippet(
@@ -394,7 +490,6 @@ const authorizedConnections = computed(() => {
       return {
         profile,
         path: pathParts.join(" / "),
-        providerName: providerLabel(profile.providerId),
         missingPassword,
       };
     });
@@ -428,7 +523,9 @@ function markCopied(key: "endpoint" | "snippet"): void {
 function handleClosed(): void {
   revealedToken.value = "";
   advancedOpen.value = false;
+  toolsOpen.value = false;
   scopeDialogOpen.value = false;
+  sessionsDialogOpen.value = false;
   copiedKey.value = "";
 }
 
@@ -578,8 +675,24 @@ function applyScopeDraft(nextScope: McpScope): void {
   };
 }
 
-function providerLabel(providerId: string): string {
-  return props.providers.find((item) => item.id === providerId)?.displayName || providerId;
+function removeAuthorizedConnection(profileId: string): void {
+  draft.value.scope = toggleProfileScope(
+    draft.value.scope,
+    profileId,
+    false,
+    props.environments,
+    props.profiles,
+  );
+}
+
+function onToggleTool(toolName: string, enabled: boolean): void {
+  setMcpToolEnabled(draft.value, toolName, enabled);
+}
+
+function onSessionsUpdated(count: number): void {
+  if (status.value) {
+    status.value = { ...status.value, activeSessions: count };
+  }
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -694,6 +807,27 @@ function errorMessage(error: unknown, fallback: string): string {
   flex-shrink: 0;
   gap: 4px;
   padding: 0 8px;
+}
+
+.mcp-session-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mcp-session-trigger:hover {
+    background: color-mix(in srgb, var(--db-text) 5%, transparent);
+  }
 }
 
 .mcp-session-badge {
@@ -848,6 +982,117 @@ function errorMessage(error: unknown, fallback: string): string {
 .mcp-advanced-body {
   padding: 0 16px 12px;
   border-top: 1px solid var(--db-border-soft);
+}
+
+.mcp-scope-remove-btn {
+  flex-shrink: 0;
+  padding: 0 4px;
+}
+
+.mcp-tools-trigger-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-tool-label {
+  gap: 8px;
+}
+
+.mcp-tool-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-tool-pop-body {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  color: var(--db-text);
+  line-height: 1.5;
+}
+
+.mcp-tool-pop-header {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--db-border-soft);
+}
+
+.mcp-tool-pop-name {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--db-text);
+}
+
+.mcp-tool-pop-desc {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--db-border-soft);
+  color: var(--db-text-secondary);
+}
+
+.mcp-tool-pop-section {
+  padding-top: 8px;
+}
+
+.mcp-tool-pop-section-title {
+  font-family: var(--db-editor-font-family, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--db-muted);
+  margin-bottom: 6px;
+}
+
+.mcp-tool-pop-empty {
+  padding-left: 10px;
+  font-size: 11.5px;
+  color: var(--db-muted);
+}
+
+.mcp-tool-pop-params {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-left: 10px;
+}
+
+.mcp-tool-param-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mcp-tool-param-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.mcp-tool-param-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--db-text);
+}
+
+.mcp-tool-param-type {
+  font-family: var(--db-editor-font-family, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 11px;
+  color: var(--db-accent);
+}
+
+.mcp-tool-param-required {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--el-color-danger, #ef4444);
+  line-height: 1;
+}
+
+.mcp-tool-param-desc {
+  font-size: 11.5px;
+  color: var(--db-text-secondary);
+  line-height: 1.4;
 }
 
 /* Footer */

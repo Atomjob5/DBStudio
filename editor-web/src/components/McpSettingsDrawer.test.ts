@@ -27,8 +27,9 @@ function createStatus(overrides?: Partial<McpStatusResponse>): McpStatusResponse
       enabled: false,
       requireAuth: true,
       scope: { systemIds: [], environmentIds: [], profileIds: [] },
-      limits: { maxRows: 100, queryTimeoutSeconds: 30, maxCellChars: 2000, maxPayloadBytes: 262144 },
+      limits: { maxRows: 100, queryTimeoutSeconds: 30, maxCellChars: 2000, maxPayloadBytes: 262144, maxSessions: 10 },
       editorBridge: { allowOpenSql: true, allowReadActiveEditor: false },
+      disabledTools: ["get_active_editor_context"],
     },
     endpointUrl: "http://127.0.0.1:8088/mcp",
     tokenConfigured: true,
@@ -134,6 +135,16 @@ describe("McpSettingsDrawer", () => {
     expect(scopeList.text()).toContain("测试 MySQL");
     expect(scopeList.text()).toContain("本地 SQLite");
     expect(scopeList.text()).toContain("未保存密码");
+    expect(scopeList.find(".mcp-scope-provider").exists()).toBe(false);
+
+    // Quick-delete first authorized connection from draft without confirmation dialog
+    const removeButtons = scopeList.findAll('[data-testid="mcp-remove-scope-item"]');
+    expect(removeButtons).toHaveLength(2);
+    expect(removeButtons[0]!.text()).toBe("删除");
+    await removeButtons[0]!.trigger("click");
+    await flushPromises();
+    expect(scopeList.text()).not.toContain("测试 MySQL");
+    expect(scopeList.text()).toContain("本地 SQLite");
 
     // Enable MCP and save unified config
     const enableSwitch = wrapper.findAllComponents({ name: "ElSwitch" })[0]!;
@@ -150,13 +161,120 @@ describe("McpSettingsDrawer", () => {
     expect(updateCall![1]).toMatchObject({
       enabled: true,
       requireAuth: true,
-      scope: { systemIds: ["sys-1"], environmentIds: [], profileIds: [] },
+      scope: { systemIds: [], environmentIds: [], profileIds: ["prof-sqlite"] },
     });
 
     wrapper.unmount();
   });
 
-  it("collapses advanced options by default, omits Bearer toggle, and hides active sessions when 0", async () => {
+  it("collapses advanced options and tools authorization by default, shows maxSessions, and opens active sessions dialog", async () => {
+    const requestSpy = vi.spyOn(rpc, "request").mockImplementation(async (type, payload) => {
+      if (type === "mcp.config.get") return createStatus({ activeSessions: 2 });
+      if (type === "mcp.token.reveal") {
+        return { token: "dbst_token_1234", maskedToken: "dbst_to••••1234", tokenConfigured: true };
+      }
+      if (type === "mcp.sessions.list") {
+        return {
+          activeSessions: 2,
+          maxSessions: 10,
+          sessions: [
+            {
+              id: "sess-1234567890abcdef",
+              clientName: "codex",
+              clientVersion: "1.2.0",
+              protocolVersion: "2025-03-26",
+              createdAt: 1700000000000,
+              lastAccessAt: 1700000060000,
+              hasStream: true,
+            },
+          ],
+        };
+      }
+      if (type === "mcp.sessions.remove") {
+        return { removed: true, activeSessions: 0 };
+      }
+      if (type === "mcp.config.update") {
+        return createStatus({ config: payload as McpStatusResponse["config"] });
+      }
+      return {};
+    });
+
+    const wrapper = mountDrawer();
+    await flushPromises();
+
+    // Clicking active sessions opens McpSessionsDialog
+    await wrapper.get('[data-testid="mcp-active-sessions-trigger"]').trigger("click");
+    await flushPromises();
+    const sessionsDialog = wrapper.findComponent({ name: "McpSessionsDialog" });
+    expect(sessionsDialog.exists()).toBe(true);
+    expect(sessionsDialog.text()).toContain("codex (1.2.0)");
+    expect(sessionsDialog.text()).toContain("SSE 在线");
+    await sessionsDialog.get('[data-testid="mcp-session-remove"]').trigger("click");
+    await flushPromises();
+    expect(requestSpy).toHaveBeenCalledWith("mcp.sessions.remove", { sessionId: "sess-1234567890abcdef" });
+
+    // Advanced options collapsed by default
+    const advancedToggle = wrapper.get('[data-testid="mcp-advanced-toggle"]');
+    expect(advancedToggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.text()).not.toContain("最大会话数量");
+    expect(wrapper.text()).not.toContain("单次最大返回行数");
+
+    await advancedToggle.trigger("click");
+    await flushPromises();
+
+    expect(advancedToggle.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.text()).not.toContain("要求 Bearer 访问令牌");
+    expect(wrapper.text()).not.toContain("允许向编辑器发送 SQL 草稿");
+    expect(wrapper.text()).not.toContain("允许读取当前编辑器内容与选区");
+    expect(wrapper.text()).toContain("最大会话数量");
+    expect(wrapper.text()).toContain("单次最大返回行数");
+    expect(wrapper.text()).toContain("最大返回体积（KiB）");
+
+    // Tools authorization collapsed by default
+    const toolsToggle = wrapper.get('[data-testid="mcp-tools-toggle"]');
+    expect(toolsToggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.find('[data-testid="mcp-tools-list"]').exists()).toBe(false);
+
+    await toolsToggle.trigger("click");
+    await flushPromises();
+
+    expect(toolsToggle.attributes("aria-expanded")).toBe("true");
+    const toolRows = wrapper.findAll('[data-testid="mcp-tool-row"]');
+    expect(toolRows).toHaveLength(10);
+    expect(toolRows[0]!.text()).toContain("list_connections");
+
+    // Rich tool popovers render description and structured parameters
+    const popoverBodies = wrapper.findAll('[data-testid="mcp-tool-popover-body"]');
+    expect(popoverBodies).toHaveLength(10);
+    expect(popoverBodies[0]!.text()).toContain("list_connections");
+    expect(popoverBodies[0]!.text()).toContain("parameters:");
+    expect(popoverBodies[0]!.text()).toContain("无参数");
+    const searchBody = popoverBodies.find((b) => b.text().includes("search_objects"));
+    expect(searchBody).toBeDefined();
+    expect(searchBody!.text()).toContain("connectionId");
+    expect(searchBody!.text()).toContain("[string]");
+    expect(searchBody!.text()).toContain("[string[]]");
+
+    // Disable list_connections and save
+    const firstToolSwitch = toolRows[0]!.findComponent({ name: "ElSwitch" });
+    firstToolSwitch.vm.$emit("update:modelValue", false);
+    await flushPromises();
+
+    const saveBtn = wrapper.findAll("button").find((b) => b.text().includes("保存配置"));
+    await saveBtn!.trigger("click");
+    await flushPromises();
+
+    const updateCall = requestSpy.mock.calls.find(([type]) => type === "mcp.config.update");
+    expect(updateCall).toBeDefined();
+    expect((updateCall![1] as McpStatusResponse["config"]).disabledTools).toEqual([
+      "get_active_editor_context",
+      "list_connections",
+    ]);
+
+    wrapper.unmount();
+  });
+
+  it("hides active sessions row when 0", async () => {
     vi.spyOn(rpc, "request").mockImplementation(async (type) => {
       if (type === "mcp.config.get") return createStatus({ activeSessions: 0 });
       if (type === "mcp.token.reveal") {
@@ -169,22 +287,7 @@ describe("McpSettingsDrawer", () => {
     await flushPromises();
 
     expect(wrapper.text()).not.toContain("断开全部");
-
-    const advancedToggle = wrapper.get('[data-testid="mcp-advanced-toggle"]');
-    expect(advancedToggle.attributes("aria-expanded")).toBe("false");
-    expect(wrapper.text()).not.toContain("允许向编辑器发送 SQL 草稿");
-    expect(wrapper.text()).not.toContain("单次最大返回行数");
-
-    await advancedToggle.trigger("click");
-    await flushPromises();
-
-    expect(advancedToggle.attributes("aria-expanded")).toBe("true");
-    expect(wrapper.text()).not.toContain("要求 Bearer 访问令牌");
-    expect(wrapper.text()).toContain("允许向编辑器发送 SQL 草稿");
-    expect(wrapper.text()).toContain("允许读取当前编辑器内容与选区");
-    expect(wrapper.text()).toContain("单次最大返回行数");
-    expect(wrapper.text()).toContain("最大返回体积（KiB）");
-
+    expect(wrapper.find('[data-testid="mcp-active-sessions-trigger"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });

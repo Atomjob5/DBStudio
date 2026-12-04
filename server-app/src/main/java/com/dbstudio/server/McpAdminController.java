@@ -6,6 +6,7 @@ import com.dbstudio.mcp.McpConfig;
 import com.dbstudio.mcp.McpConfigService;
 import com.dbstudio.mcp.McpEditorBridge.EditorContextSnapshot;
 import com.dbstudio.mcp.McpJdbcPool;
+import com.dbstudio.mcp.McpJsonRpcHandler;
 import com.dbstudio.mcp.McpSessionRegistry;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -34,19 +35,22 @@ public final class McpAdminController {
     private final McpJdbcPool jdbcPool;
     private final WorkspaceMcpEditorBridge editorBridge;
     private final WorkspaceRegistry workspaces;
+    private final McpJsonRpcHandler rpcHandler;
 
     public McpAdminController(McpConfigService configService,
                               McpAccessPolicy accessPolicy,
                               McpSessionRegistry sessionRegistry,
                               McpJdbcPool jdbcPool,
                               WorkspaceMcpEditorBridge editorBridge,
-                              WorkspaceRegistry workspaces) {
+                              WorkspaceRegistry workspaces,
+                              McpJsonRpcHandler rpcHandler) {
         this.configService = configService;
         this.accessPolicy = accessPolicy;
         this.sessionRegistry = sessionRegistry;
         this.jdbcPool = jdbcPool;
         this.editorBridge = editorBridge;
         this.workspaces = workspaces;
+        this.rpcHandler = rpcHandler;
     }
 
     @GetMapping("/mcp/config")
@@ -82,12 +86,41 @@ public final class McpAdminController {
                 "activeSessions", sessionRegistry.activeCount());
     }
 
+    @GetMapping("/mcp/sessions")
+    public Map<String, Object> listSessions() throws SQLException {
+        int maxSessions = configService.loadConfig().limits().maxSessions();
+        List<McpSessionRegistry.McpSession> active = sessionRegistry.listSessions();
+        List<Map<String, Object>> sessions = new ArrayList<Map<String, Object>>(active.size());
+        for (McpSessionRegistry.McpSession session : active) {
+            sessions.add(ApiPayloads.map(
+                    "id", session.id(),
+                    "clientName", session.clientName(),
+                    "clientVersion", session.clientVersion(),
+                    "protocolVersion", session.protocolVersion(),
+                    "createdAt", session.createdAt(),
+                    "lastAccessAt", session.lastAccessAt(),
+                    "hasStream", session.hasStream()));
+        }
+        return ApiPayloads.map(
+                "activeSessions", sessions.size(),
+                "maxSessions", maxSessions,
+                "sessions", sessions);
+    }
+
     @DeleteMapping("/mcp/sessions")
     public Map<String, Object> clearSessions() {
         sessionRegistry.invalidateAll();
         jdbcPool.invalidateAll();
         return ApiPayloads.map(
                 "cleared", true,
+                "activeSessions", sessionRegistry.activeCount());
+    }
+
+    @DeleteMapping("/mcp/sessions/{sessionId}")
+    public Map<String, Object> removeSession(@PathVariable String sessionId) {
+        boolean removed = sessionRegistry.remove(sessionId);
+        return ApiPayloads.map(
+                "removed", removed,
                 "activeSessions", sessionRegistry.activeCount());
     }
 
@@ -155,6 +188,7 @@ public final class McpAdminController {
                 "systemCount", summary.systemCount()));
         result.put("passwordStatus", passwordStatus);
         result.put("unsavedPasswordConnections", unsaved);
+        result.put("tools", rpcHandler.toolCatalog());
         return result;
     }
 

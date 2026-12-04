@@ -69,10 +69,11 @@ public class McpConfiguration {
         final McpJsonRpcHandler handler = new McpJsonRpcHandler(databaseService, mapper, version);
         configService.addChangeListener(new Consumer<McpConfig>() {
             @Override public void accept(McpConfig updated) {
-                jdbcPool.invalidateAll();
                 if (!updated.enabled()) {
+                    jdbcPool.invalidateAll();
                     sessionRegistry.invalidateAll();
                 } else {
+                    jdbcPool.invalidateSoft();
                     sessionRegistry.broadcastNotification(handler.listChangedNotificationsJson());
                     sessionRegistry.broadcastNotification(handler.resourcesChangedNotificationJson());
                 }
