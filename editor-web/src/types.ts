@@ -662,6 +662,66 @@ export interface ResultExportRequest {
   includeSourceSql?: boolean;
 }
 
+export interface ResultExportTaskStartResponse {
+  taskId: string;
+  filename: string;
+  format: ResultExportFormat;
+  scope: "visible" | "full";
+  connectionName?: string;
+  targetCount?: number;
+  startedAt: number;
+}
+
+export interface ResultExportTaskProgressEvent {
+  taskId: string;
+  filename: string;
+  format: ResultExportFormat;
+  scope: "visible" | "full";
+  connectionName?: string;
+  phase: "streaming" | "packing";
+  rows: number;
+  sheetCount: number;
+  percent: number;
+  rowsPerSecond: number;
+  elapsedMs: number;
+}
+
+export interface ResultExportTaskCompletedEvent {
+  taskId: string;
+  filename: string;
+  format: ResultExportFormat;
+  scope: "visible" | "full";
+  connectionName?: string;
+  rows: number;
+  sheetCount: number;
+  fileSize: number;
+  elapsedMs: number;
+  expiresAt: number;
+  downloadUrl: string;
+}
+
+export interface ResultExportTaskCancelledEvent {
+  taskId: string;
+  filename: string;
+  format: ResultExportFormat;
+  scope: "visible" | "full";
+  connectionName?: string;
+  rows: number;
+  elapsedMs: number;
+}
+
+export interface ResultExportTaskFailedEvent {
+  taskId: string;
+  filename: string;
+  format: ResultExportFormat;
+  scope: "visible" | "full";
+  connectionName?: string;
+  rows: number;
+  elapsedMs: number;
+  code?: string;
+  message: string;
+}
+
 export interface QueryColumn {
   label: string;
   name: string;

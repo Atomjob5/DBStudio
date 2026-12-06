@@ -1,5 +1,5 @@
-import type { ConnectionImportPreview, ObjectDdlStreamEvent, ResultExportRequest, TransportState,
-  WorkspaceOpenResponse, WorkspaceSummary } from "../types";
+import type { ConnectionImportPreview, ObjectDdlStreamEvent, ResultExportRequest, ResultExportTaskStartResponse,
+  TransportState, WorkspaceOpenResponse, WorkspaceSummary } from "../types";
 
 export interface RpcError { code: string; message: string; details?: unknown; requestId?: string; }
 type EventListener = (payload: unknown) => void;
@@ -277,6 +277,58 @@ export class RpcClient {
     if (this.mock) { await this.mock("editor.draft", { ...payload, editorId }, this.emitBound); return; }
     await this.fetchJson(`/api/v1/workspaces/${this.workspaceId}/editors/${encodeURIComponent(editorId)}/draft`,
       "PUT", payload, 30_000, true, keepalive);
+  }
+
+  async startResultExportTask(request: ResultExportRequest): Promise<ResultExportTaskStartResponse> {
+    await this.ensureOperational();
+    if (this.mock) {
+      const mocked = await this.mock("result.export", { ...request }, this.emitBound) as Partial<ResultExportTaskStartResponse> | undefined;
+      const multi = (request.targets?.length ?? 1) > 1;
+      const prefix = request.scope === "full"
+        ? (multi ? "dbstudio-full-results" : "dbstudio-full-result")
+        : (multi ? "dbstudio-results" : "dbstudio-result");
+      const extension = multi && request.format === "csv"
+        ? "zip"
+        : request.format === "excel" ? "xlsx" : request.format === "sql" ? "sql" : "csv";
+      return {
+        taskId: mocked?.taskId || `mock-export-${Date.now()}`,
+        filename: mocked?.filename || `${prefix}.${extension}`,
+        format: request.format,
+        scope: request.scope,
+        connectionName: mocked?.connectionName || "",
+        targetCount: request.targets?.length ?? 1,
+        startedAt: Date.now()
+      };
+    }
+    const body = { ...request, clientId: this.browserClientId };
+    return this.fetchJson<ResultExportTaskStartResponse>(
+      `/api/v1/workspaces/${this.workspaceId}/result-exports/tasks`, "POST", body, 30_000
+    );
+  }
+
+  async cancelResultExportTask(taskId: string): Promise<{ taskId: string; cancelled: boolean }> {
+    await this.ensureOperational();
+    if (this.mock) {
+      await this.mock("result.exportCancel", { taskId }, this.emitBound);
+      return { taskId, cancelled: true };
+    }
+    return this.fetchJson<{ taskId: string; cancelled: boolean }>(
+      `/api/v1/workspaces/${this.workspaceId}/result-exports/tasks/${encodeURIComponent(taskId)}`,
+      "DELETE", undefined, 15_000
+    );
+  }
+
+  triggerExportFileDownload(downloadUrl: string, filename: string): void {
+    if (this.mock) return;
+    const separator = downloadUrl.includes("?") ? "&" : "?";
+    const url = `${downloadUrl}${separator}clientId=${encodeURIComponent(this.browserClientId)}`;
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.style.display = "none";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
   }
 
   async downloadResultExport(request: ResultExportRequest): Promise<void> {

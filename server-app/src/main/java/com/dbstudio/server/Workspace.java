@@ -56,6 +56,7 @@ final class Workspace implements AutoCloseable {
     private final Path temporaryDirectory;
     private final Map<String, Path> uploads = new ConcurrentHashMap<String, Path>();
     private final Map<String, LargeValueDraft> largeValueDrafts = new ConcurrentHashMap<String, LargeValueDraft>();
+    private final ResultExportTaskStore exportTasks = new ResultExportTaskStore();
     private final ExecutorService tasks;
     private final AtomicInteger activeTasks = new AtomicInteger();
     private final AtomicInteger activeExports = new AtomicInteger();
@@ -1237,6 +1238,38 @@ final class Workspace implements AutoCloseable {
         long write(OutputStream output) throws Exception;
     }
 
+    ResultExportTaskStore exportTasks() {
+        return exportTasks;
+    }
+
+    Path createExportFile(String taskId, String filename) throws IOException {
+        Path exportDir = temporaryDirectory.resolve("exports");
+        Files.createDirectories(exportDir);
+        String safeName = filename == null ? "export.dat"
+                : filename.replaceAll("[^A-Za-z0-9._-]", "_");
+        return exportDir.resolve(taskId + "-" + safeName);
+    }
+
+    java.util.concurrent.Future<?> submitBackground(final Runnable runnable) {
+        activeTasks.incrementAndGet();
+        try {
+            return tasks.submit(new Runnable() {
+                @Override public void run() {
+                    try {
+                        runnable.run();
+                    } finally {
+                        activeTasks.decrementAndGet();
+                        retryResultCleanup();
+                    }
+                }
+            });
+        } catch (RuntimeException failure) {
+            activeTasks.decrementAndGet();
+            retryResultCleanup();
+            throw failure;
+        }
+    }
+
     String startTask(final String kind, final TaskOperation operation) {
         final String taskId = UUID.randomUUID().toString(); activeTasks.incrementAndGet();
         LOG.info("Workspace任务开始 workspaceId={} taskId={} kind={}", id, taskId, kind);
@@ -1271,6 +1304,7 @@ final class Workspace implements AutoCloseable {
     @Override public synchronized void close() {
         closed = true;
         disconnectedResults.clear(); abandonedResults.clear();
+        exportTasks.close();
         tasks.shutdownNow();
         for (EditorSession editor : new ArrayList<EditorSession>(editors.all())) releaseEditorLease(editor, true);
         editors.close();

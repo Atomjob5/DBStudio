@@ -15,11 +15,13 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.concurrent.CancellationException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -53,6 +55,50 @@ import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 public final class ResultExportService {
     private static final int EXCEL_COLUMN_LIMIT = SpreadsheetVersion.EXCEL2007.getMaxColumns();
     private static final int EXCEL_MAX_ROWS = SpreadsheetVersion.EXCEL2007.getMaxRows();
+    public static final int EXPORT_JDBC_FETCH_SIZE = 2_000;
+    private static final int PROGRESS_REPORT_ROW_INTERVAL = 2_000;
+    private static final long PROGRESS_REPORT_MIN_NANOS = 350_000_000L;
+
+    /** 导出进度与取消控制回调。 */
+    public interface ExportObserver {
+        ExportObserver NOOP = new ExportObserver() {
+            @Override public void onStatementOpened(Statement statement) { }
+            @Override public void onProgress(long rows, int sheetCount, String phase, int percent) { }
+            @Override public boolean isCancelled() { return false; }
+        };
+
+        void onStatementOpened(Statement statement);
+
+        void onProgress(long rows, int sheetCount, String phase, int percent);
+
+        boolean isCancelled();
+    }
+
+    /** 导出完成统计摘要。 */
+    public static final class ExportSummary {
+        private final long rows;
+        private final int sheetCount;
+
+        public ExportSummary(long rows, int sheetCount) {
+            this.rows = rows;
+            this.sheetCount = sheetCount;
+        }
+
+        public long rows() {
+            return rows;
+        }
+
+        public int sheetCount() {
+            return sheetCount;
+        }
+    }
+
+    /** 用户主动取消导出时抛出的受控异常。 */
+    public static final class ExportCancelledException extends CancellationException {
+        public ExportCancelledException() {
+            super("导出已取消");
+        }
+    }
 
     private final CsvService csv;
 
@@ -134,22 +180,27 @@ public final class ResultExportService {
                                    SqlDialect dialect, ResultExportHeaderOptions headerOptions,
                                    boolean includeSourceSql)
             throws IOException {
+        writeLoadedTargets(targets, output, format, dialect, headerOptions, includeSourceSql, ExportObserver.NOOP);
+    }
+
+    public ExportSummary writeLoadedTargets(List<ExportTarget> targets, OutputStream output, String format,
+                                            SqlDialect dialect, ResultExportHeaderOptions headerOptions,
+                                            boolean includeSourceSql, ExportObserver observer)
+            throws IOException {
         if (targets == null || targets.isEmpty()) {
             throw new IllegalArgumentException("导出目标不能为空");
         }
+        ExportObserver safeObserver = observer == null ? ExportObserver.NOOP : observer;
         ResultExportHeaderOptions options = headerOptions == null
                 ? ResultExportHeaderOptions.defaultOptions() : headerOptions;
         if ("csv".equals(format)) {
-            writeLoadedCsvTargets(targets, output, options);
-            return;
+            return writeLoadedCsvTargets(targets, output, options, safeObserver);
         }
         if ("excel".equals(format)) {
-            writeLoadedExcelTargets(targets, output, options, includeSourceSql);
-            return;
+            return writeLoadedExcelTargets(targets, output, options, includeSourceSql, safeObserver);
         }
         if ("sql".equals(format)) {
-            writeLoadedSqlTargets(targets, output, dialect, includeSourceSql);
-            return;
+            return writeLoadedSqlTargets(targets, output, dialect, includeSourceSql, safeObserver);
         }
         throw new IllegalArgumentException("不支持的导出格式：" + format);
     }
@@ -178,22 +229,27 @@ public final class ResultExportService {
                                  String format, SqlDialect dialect, ResultExportHeaderOptions headerOptions,
                                  boolean includeSourceSql)
             throws SQLException, IOException {
+        writeFullTargets(session, targets, output, format, dialect, headerOptions, includeSourceSql, ExportObserver.NOOP);
+    }
+
+    public ExportSummary writeFullTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
+                                          String format, SqlDialect dialect, ResultExportHeaderOptions headerOptions,
+                                          boolean includeSourceSql, ExportObserver observer)
+            throws SQLException, IOException {
         if (targets == null || targets.isEmpty()) {
             throw new IllegalArgumentException("导出目标不能为空");
         }
+        ExportObserver safeObserver = observer == null ? ExportObserver.NOOP : observer;
         ResultExportHeaderOptions options = headerOptions == null
                 ? ResultExportHeaderOptions.defaultOptions() : headerOptions;
         if ("csv".equals(format)) {
-            writeFullCsvTargets(session, targets, output, options);
-            return;
+            return writeFullCsvTargets(session, targets, output, options, safeObserver);
         }
         if ("excel".equals(format)) {
-            writeFullExcelTargets(session, targets, output, options, includeSourceSql);
-            return;
+            return writeFullExcelTargets(session, targets, output, options, includeSourceSql, safeObserver);
         }
         if ("sql".equals(format)) {
-            writeFullSqlTargets(session, targets, output, dialect, includeSourceSql);
-            return;
+            return writeFullSqlTargets(session, targets, output, dialect, includeSourceSql, safeObserver);
         }
         throw new IllegalArgumentException("不支持的导出格式：" + format);
     }
@@ -249,16 +305,25 @@ public final class ResultExportService {
         return !tableName(target.qualifiedName()).isEmpty();
     }
 
-    private void writeLoadedExcelTargets(List<ExportTarget> targets, OutputStream output,
-                                         ResultExportHeaderOptions options,
-                                         boolean includeSourceSql) throws IOException {
+    private ExportSummary writeLoadedExcelTargets(List<ExportTarget> targets, OutputStream output,
+                                                  ResultExportHeaderOptions options,
+                                                  boolean includeSourceSql,
+                                                  ExportObserver observer) throws IOException {
+        long totalExpected = 0L;
+        for (ExportTarget target : targets) {
+            totalExpected += target.rowIndices().size();
+        }
+        ProgressReporter reporter = new ProgressReporter(observer, totalExpected);
         SXSSFWorkbook workbook = new SXSSFWorkbook(100);
         workbook.setCompressTempFiles(true);
         try {
             ExcelStylePalette palette = new ExcelStylePalette(workbook, options);
             Set<String> usedSheetNames = new HashSet<String>();
             List<SqlSheetEntry> sqlEntries = new ArrayList<SqlSheetEntry>(targets.size());
+            long writtenRows = 0L;
+            int totalSheets = 0;
             for (int index = 0; index < targets.size(); index++) {
+                checkCancelled(observer);
                 ExportTarget target = targets.get(index);
                 StatementResult result = target.source();
                 validateColumns(result.columns().size(), target.columnIndices());
@@ -276,95 +341,132 @@ public final class ResultExportService {
                 String baseSheetName = resolveExcelBaseName(preferredName, index, targets.size());
                 SheetState state = new SheetState(workbook, palette, layout, options,
                         target.columnIndices().size(), baseSheetName, usedSheetNames);
+                int baseSheets = totalSheets;
                 sqlEntries.add(new SqlSheetEntry(state.firstSheetName(), result.sql()));
                 for (Integer rowIndex : target.rowIndices()) {
+                    checkCancelled(observer);
+                    int beforeSheets = state.sheetCount();
                     state.write(valueAt(result.rows().get(rowIndex), target.columnIndices()));
+                    writtenRows++;
+                    totalSheets = baseSheets + state.sheetCount();
+                    reporter.onRow(writtenRows, totalSheets, state.sheetCount() > beforeSheets);
                 }
+                totalSheets = baseSheets + state.sheetCount();
             }
             if (includeSourceSql) {
                 appendSourceSqlSheet(workbook, palette, sqlEntries, usedSheetNames);
             }
+            checkCancelled(observer);
+            observer.onProgress(writtenRows, Math.max(1, totalSheets), "packing", 50);
             workbook.write(output);
+            observer.onProgress(writtenRows, Math.max(1, totalSheets), "packing", 100);
+            return new ExportSummary(writtenRows, Math.max(1, totalSheets));
         } finally {
             workbook.dispose();
             workbook.close();
         }
     }
 
-    private void writeFullExcelTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
-                                       ResultExportHeaderOptions options,
-                                       boolean includeSourceSql) throws SQLException, IOException {
+    private ExportSummary writeFullExcelTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
+                                                ResultExportHeaderOptions options,
+                                                boolean includeSourceSql,
+                                                ExportObserver observer) throws SQLException, IOException {
+        ProgressReporter reporter = new ProgressReporter(observer, -1L);
         SXSSFWorkbook workbook = new SXSSFWorkbook(100);
         workbook.setCompressTempFiles(true);
         try {
             ExcelStylePalette palette = new ExcelStylePalette(workbook, options);
             Set<String> usedSheetNames = new HashSet<String>();
             List<SqlSheetEntry> sqlEntries = new ArrayList<SqlSheetEntry>(targets.size());
+            long writtenRows = 0L;
+            int totalSheets = 0;
             for (int targetIndex = 0; targetIndex < targets.size(); targetIndex++) {
+                checkCancelled(observer);
                 ExportTarget target = targets.get(targetIndex);
                 StatementResult source = target.source();
-                try (Statement statement = session.jdbcConnection().createStatement()) {
-                    statement.setFetchSize(QueryRunner.JDBC_FETCH_SIZE);
-                    if (!statement.execute(source.sql())) {
-                        throw new SQLException("该语句没有返回结果集");
+                try (StreamingQuery query = openStreamingQuery(session, source.sql(), observer)) {
+                    ResultSet resultSet = query.resultSet();
+                    ResultSetMetaData metadata = resultSet.getMetaData();
+                    int count = metadata.getColumnCount();
+                    if (count > EXCEL_COLUMN_LIMIT) {
+                        throw new IOException("结果字段数超过 Excel 限制");
                     }
-                    try (ResultSet resultSet = statement.getResultSet()) {
-                        ResultSetMetaData metadata = resultSet.getMetaData();
-                        int count = metadata.getColumnCount();
-                        if (count > EXCEL_COLUMN_LIMIT) {
-                            throw new IOException("结果字段数超过 Excel 限制");
-                        }
-                        List<String> names = new ArrayList<String>(count);
+                    List<String> names = new ArrayList<String>(count);
+                    for (int index = 1; index <= count; index++) {
+                        names.add(metadata.getColumnLabel(index));
+                    }
+                    List<String> remarks = resolveFullRemarks(source, target.columnRemarks(), names);
+                    HeaderLayout layout = options.buildHeaderLayout(names, remarks);
+                    String preferredName = target.sheetName().isEmpty() ? target.title() : target.sheetName();
+                    String baseSheetName = resolveExcelBaseName(preferredName, targetIndex, targets.size());
+                    SheetState state = new SheetState(workbook, palette, layout, options, count,
+                            baseSheetName, usedSheetNames);
+                    int baseSheets = totalSheets;
+                    sqlEntries.add(new SqlSheetEntry(state.firstSheetName(), source.sql()));
+                    reporter.forceReport(writtenRows, baseSheets + state.sheetCount());
+                    while (resultSet.next()) {
+                        checkCancelled(observer);
+                        List<String> values = new ArrayList<String>(count);
                         for (int index = 1; index <= count; index++) {
-                            names.add(metadata.getColumnLabel(index));
+                            values.add(QueryRunner.displayValue(resultSet.getObject(index)));
                         }
-                        List<String> remarks = resolveFullRemarks(source, target.columnRemarks(), names);
-                        HeaderLayout layout = options.buildHeaderLayout(names, remarks);
-                        String preferredName = target.sheetName().isEmpty() ? target.title() : target.sheetName();
-                        String baseSheetName = resolveExcelBaseName(preferredName, targetIndex, targets.size());
-                        SheetState state = new SheetState(workbook, palette, layout, options, count,
-                                baseSheetName, usedSheetNames);
-                        sqlEntries.add(new SqlSheetEntry(state.firstSheetName(), source.sql()));
-                        while (resultSet.next()) {
-                            List<String> values = new ArrayList<String>(count);
-                            for (int index = 1; index <= count; index++) {
-                                values.add(QueryRunner.displayValue(resultSet.getObject(index)));
-                            }
-                            state.write(values);
-                        }
+                        int beforeSheets = state.sheetCount();
+                        state.write(values);
+                        writtenRows++;
+                        totalSheets = baseSheets + state.sheetCount();
+                        reporter.onRow(writtenRows, totalSheets, state.sheetCount() > beforeSheets);
                     }
+                    totalSheets = baseSheets + state.sheetCount();
                 }
             }
             if (includeSourceSql) {
                 appendSourceSqlSheet(workbook, palette, sqlEntries, usedSheetNames);
             }
+            checkCancelled(observer);
+            observer.onProgress(writtenRows, Math.max(1, totalSheets), "packing", 50);
             workbook.write(output);
+            observer.onProgress(writtenRows, Math.max(1, totalSheets), "packing", 100);
+            return new ExportSummary(writtenRows, Math.max(1, totalSheets));
         } finally {
             workbook.dispose();
             workbook.close();
         }
     }
 
-    private void writeLoadedCsvTargets(List<ExportTarget> targets, OutputStream output,
-                                       ResultExportHeaderOptions options) throws IOException {
+    private ExportSummary writeLoadedCsvTargets(List<ExportTarget> targets, OutputStream output,
+                                                ResultExportHeaderOptions options,
+                                                ExportObserver observer) throws IOException {
+        long totalExpected = 0L;
+        for (ExportTarget target : targets) {
+            totalExpected += target.rowIndices().size();
+        }
+        ProgressReporter reporter = new ProgressReporter(observer, totalExpected);
+        long[] writtenRows = new long[] { 0L };
         if (targets.size() == 1) {
-            writeSingleLoadedCsv(targets.get(0), output, options);
-            return;
+            writeSingleLoadedCsv(targets.get(0), output, options, observer, reporter, writtenRows);
+            return new ExportSummary(writtenRows[0], 1);
         }
         ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8);
         Set<String> usedEntries = new HashSet<String>();
         for (int index = 0; index < targets.size(); index++) {
+            checkCancelled(observer);
             ExportTarget target = targets.get(index);
             String entryName = uniqueZipCsvEntryName(target.title(), index, usedEntries);
             zip.putNextEntry(new ZipEntry(entryName));
-            writeSingleLoadedCsv(target, new NonClosingOutputStream(zip), options);
+            writeSingleLoadedCsv(target, new NonClosingOutputStream(zip), options, observer, reporter, writtenRows);
             zip.closeEntry();
         }
+        observer.onProgress(writtenRows[0], targets.size(), "packing", 80);
         zip.finish();
+        observer.onProgress(writtenRows[0], targets.size(), "packing", 100);
+        return new ExportSummary(writtenRows[0], targets.size());
     }
 
     private void writeSingleLoadedCsv(ExportTarget target, OutputStream output,
-                                      ResultExportHeaderOptions options) throws IOException {
+                                      ResultExportHeaderOptions options,
+                                      ExportObserver observer,
+                                      ProgressReporter reporter,
+                                      long[] writtenRows) throws IOException {
         StatementResult result = target.source();
         List<Integer> rowIndices = target.rowIndices();
         List<Integer> columnIndices = target.columnIndices();
@@ -383,6 +485,7 @@ public final class ResultExportService {
                 printer.printRecord(layout.row2());
             }
             for (Integer rowIndex : rowIndices) {
+                checkCancelled(observer);
                 List<String> values = new ArrayList<String>(columnIndices.size());
                 List<String> row = result.rows().get(rowIndex);
                 for (Integer column : columnIndices) {
@@ -390,80 +493,99 @@ public final class ResultExportService {
                     values.add(value == null ? CsvService.NULL_VALUE : value);
                 }
                 printer.printRecord(values);
+                writtenRows[0]++;
+                reporter.onRow(writtenRows[0], 1, false);
             }
         }
     }
 
-    private void writeFullCsvTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
-                                     ResultExportHeaderOptions options) throws SQLException, IOException {
+    private ExportSummary writeFullCsvTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
+                                              ResultExportHeaderOptions options,
+                                              ExportObserver observer) throws SQLException, IOException {
+        ProgressReporter reporter = new ProgressReporter(observer, -1L);
+        long[] writtenRows = new long[] { 0L };
         if (targets.size() == 1) {
-            writeSingleFullCsv(session, targets.get(0), output, options);
-            return;
+            writeSingleFullCsv(session, targets.get(0), output, options, observer, reporter, writtenRows);
+            return new ExportSummary(writtenRows[0], 1);
         }
         ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8);
         Set<String> usedEntries = new HashSet<String>();
         for (int index = 0; index < targets.size(); index++) {
+            checkCancelled(observer);
             ExportTarget target = targets.get(index);
             String entryName = uniqueZipCsvEntryName(target.title(), index, usedEntries);
             zip.putNextEntry(new ZipEntry(entryName));
-            writeSingleFullCsv(session, target, new NonClosingOutputStream(zip), options);
+            writeSingleFullCsv(session, target, new NonClosingOutputStream(zip), options, observer, reporter, writtenRows);
             zip.closeEntry();
         }
+        observer.onProgress(writtenRows[0], targets.size(), "packing", 80);
         zip.finish();
+        observer.onProgress(writtenRows[0], targets.size(), "packing", 100);
+        return new ExportSummary(writtenRows[0], targets.size());
     }
 
     private void writeSingleFullCsv(DatabaseSession session, ExportTarget target, OutputStream output,
-                                    ResultExportHeaderOptions options) throws SQLException, IOException {
+                                    ResultExportHeaderOptions options,
+                                    ExportObserver observer,
+                                    ProgressReporter reporter,
+                                    long[] writtenRows) throws SQLException, IOException {
         StatementResult source = target.source();
-        if (options.mode() == ResultExportHeaderOptions.HeaderMode.NAME) {
-            csv.exportQuery(session, source.sql(), new OutputStreamWriter(output, StandardCharsets.UTF_8), ',',
-                    value -> { });
-            return;
-        }
-        try (Statement statement = session.jdbcConnection().createStatement();
+        try (StreamingQuery query = openStreamingQuery(session, source.sql(), observer);
              CSVPrinter printer = new CSVPrinter(new OutputStreamWriter(output, StandardCharsets.UTF_8),
                      CSVFormat.DEFAULT.builder().setRecordSeparator(System.lineSeparator()).get())) {
-            statement.setFetchSize(QueryRunner.JDBC_FETCH_SIZE);
-            if (!statement.execute(source.sql())) {
-                throw new SQLException("该语句没有返回结果集");
+            ResultSet resultSet = query.resultSet();
+            ResultSetMetaData metadata = resultSet.getMetaData();
+            int columnCount = metadata.getColumnCount();
+            List<String> names = new ArrayList<String>(columnCount);
+            for (int index = 1; index <= columnCount; index++) {
+                names.add(metadata.getColumnLabel(index));
             }
-            try (ResultSet resultSet = statement.getResultSet()) {
-                ResultSetMetaData metadata = resultSet.getMetaData();
-                int columnCount = metadata.getColumnCount();
-                List<String> names = new ArrayList<String>(columnCount);
-                for (int index = 1; index <= columnCount; index++) {
-                    names.add(metadata.getColumnLabel(index));
-                }
+            if (options.mode() == ResultExportHeaderOptions.HeaderMode.NAME) {
+                printer.printRecord(names);
+            } else {
                 List<String> remarks = resolveFullRemarks(source, target.columnRemarks(), names);
                 HeaderLayout layout = options.buildHeaderLayout(names, remarks);
                 printer.printRecord(layout.row1());
                 if (layout.row2() != null) {
                     printer.printRecord(layout.row2());
                 }
-                while (resultSet.next()) {
-                    List<String> values = new ArrayList<String>(columnCount);
-                    for (int index = 1; index <= columnCount; index++) {
-                        String display = QueryRunner.displayValue(resultSet.getObject(index));
-                        values.add(display == null ? CsvService.NULL_VALUE : display);
-                    }
-                    printer.printRecord(values);
+            }
+            while (resultSet.next()) {
+                checkCancelled(observer);
+                List<String> values = new ArrayList<String>(columnCount);
+                for (int index = 1; index <= columnCount; index++) {
+                    String display = QueryRunner.displayValue(resultSet.getObject(index));
+                    values.add(display == null ? CsvService.NULL_VALUE : display);
                 }
+                printer.printRecord(values);
+                writtenRows[0]++;
+                if (writtenRows[0] % PROGRESS_REPORT_ROW_INTERVAL == 0) {
+                    printer.flush();
+                }
+                reporter.onRow(writtenRows[0], 1, false);
             }
         }
     }
 
-    private void writeLoadedSqlTargets(List<ExportTarget> targets, OutputStream output, SqlDialect dialect,
-                                       boolean includeSourceSql)
+    private ExportSummary writeLoadedSqlTargets(List<ExportTarget> targets, OutputStream output, SqlDialect dialect,
+                                                boolean includeSourceSql, ExportObserver observer)
             throws IOException {
+        long totalExpected = 0L;
+        for (ExportTarget target : targets) {
+            totalExpected += target.rowIndices().size();
+        }
+        ProgressReporter reporter = new ProgressReporter(observer, totalExpected);
+        long[] writtenRows = new long[] { 0L };
         if (targets.size() == 1) {
             ExportTarget single = targets.get(0);
             try (Writer writer = new OutputStreamWriter(output, StandardCharsets.UTF_8)) {
                 if (includeSourceSql) {
                     writeSourceSqlComment(writer, single.source().sql());
                 }
-                writeLoadedSqlSingle(single.source(), writer, single.rowIndices(), single.columnIndices(), dialect);
+                writeLoadedSqlSingle(single.source(), writer, single.rowIndices(), single.columnIndices(),
+                        dialect, observer, reporter, writtenRows);
             }
-            return;
+            return new ExportSummary(writtenRows[0], 1);
         }
         List<ExportTarget> supported = new ArrayList<ExportTarget>();
         for (ExportTarget target : targets) {
@@ -478,6 +600,7 @@ public final class ResultExportService {
         }
         try (Writer writer = new OutputStreamWriter(output, StandardCharsets.UTF_8)) {
             for (int index = 0; index < supported.size(); index++) {
+                checkCancelled(observer);
                 ExportTarget target = supported.get(index);
                 if (index > 0) {
                     writer.write('\n');
@@ -488,22 +611,27 @@ public final class ResultExportService {
                 if (includeSourceSql) {
                     writeSourceSqlComment(writer, target.source().sql());
                 }
-                writeLoadedSqlSingle(target.source(), writer, target.rowIndices(), target.columnIndices(), dialect);
+                writeLoadedSqlSingle(target.source(), writer, target.rowIndices(), target.columnIndices(),
+                        dialect, observer, reporter, writtenRows);
             }
         }
+        return new ExportSummary(writtenRows[0], supported.size());
     }
 
-    private void writeFullSqlTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
-                                     SqlDialect dialect, boolean includeSourceSql) throws SQLException, IOException {
+    private ExportSummary writeFullSqlTargets(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
+                                              SqlDialect dialect, boolean includeSourceSql,
+                                              ExportObserver observer) throws SQLException, IOException {
+        ProgressReporter reporter = new ProgressReporter(observer, -1L);
+        long[] writtenRows = new long[] { 0L };
         if (targets.size() == 1) {
             ExportTarget single = targets.get(0);
             try (Writer writer = new OutputStreamWriter(output, StandardCharsets.UTF_8)) {
                 if (includeSourceSql) {
                     writeSourceSqlComment(writer, single.source().sql());
                 }
-                writeFullSqlSingle(session, single.source(), writer, dialect);
+                writeFullSqlSingle(session, single.source(), writer, dialect, observer, reporter, writtenRows);
             }
-            return;
+            return new ExportSummary(writtenRows[0], 1);
         }
         List<ExportTarget> supported = new ArrayList<ExportTarget>();
         for (ExportTarget target : targets) {
@@ -517,6 +645,7 @@ public final class ResultExportService {
         }
         try (Writer writer = new OutputStreamWriter(output, StandardCharsets.UTF_8)) {
             for (int index = 0; index < supported.size(); index++) {
+                checkCancelled(observer);
                 ExportTarget target = supported.get(index);
                 if (index > 0) {
                     writer.write('\n');
@@ -527,9 +656,10 @@ public final class ResultExportService {
                 if (includeSourceSql) {
                     writeSourceSqlComment(writer, target.source().sql());
                 }
-                writeFullSqlSingle(session, target.source(), writer, dialect);
+                writeFullSqlSingle(session, target.source(), writer, dialect, observer, reporter, writtenRows);
             }
         }
+        return new ExportSummary(writtenRows[0], supported.size());
     }
 
     private static void writeSourceSqlComment(Writer writer, String sql) throws IOException {
@@ -546,7 +676,9 @@ public final class ResultExportService {
     }
 
     private void writeLoadedSqlSingle(StatementResult result, Writer writer, List<Integer> rowIndices,
-                                      List<Integer> columnIndices, SqlDialect dialect) throws IOException {
+                                      List<Integer> columnIndices, SqlDialect dialect,
+                                      ExportObserver observer, ProgressReporter reporter,
+                                      long[] writtenRows) throws IOException {
         validateColumns(result.columns().size(), columnIndices);
         validateRows(result.rows().size(), rowIndices);
         if (!canExportSql(result, columnIndices, dialect)) {
@@ -558,11 +690,12 @@ public final class ResultExportService {
             columns.add(targetColumns.get(index));
         }
         writeSqlRows(writer, result.mutationTarget(), columns, rowIndices,
-                row -> result.rows().get(row), dialect);
+                row -> result.rows().get(row), dialect, observer, reporter, writtenRows);
     }
 
     private void writeFullSqlSingle(DatabaseSession session, StatementResult source, Writer writer,
-                                    SqlDialect dialect) throws SQLException, IOException {
+                                    SqlDialect dialect, ExportObserver observer,
+                                    ProgressReporter reporter, long[] writtenRows) throws SQLException, IOException {
         List<Integer> indices = allColumnIndices(source);
         if (!canExportSql(source, indices, dialect)) {
             throw new IOException("当前结果无法可靠映射到单一目标表");
@@ -572,38 +705,44 @@ public final class ResultExportService {
         for (Integer index : indices) {
             columns.add(targetColumns.get(index));
         }
-        try (Statement statement = session.jdbcConnection().createStatement()) {
-            statement.setFetchSize(QueryRunner.JDBC_FETCH_SIZE);
-            if (!statement.execute(source.sql())) {
-                throw new SQLException("该语句没有返回结果集");
+        try (StreamingQuery query = openStreamingQuery(session, source.sql(), observer)) {
+            ResultSet resultSet = query.resultSet();
+            ResultSetMetaData metadata = resultSet.getMetaData();
+            if (metadata.getColumnCount() != indices.size()) {
+                throw new IOException("重新执行后的结果字段数已变化，无法生成 SQL 文件");
             }
-            try (ResultSet resultSet = statement.getResultSet()) {
-                ResultSetMetaData metadata = resultSet.getMetaData();
-                if (metadata.getColumnCount() != indices.size()) {
-                    throw new IOException("重新执行后的结果字段数已变化，无法生成 SQL 文件");
+            for (int index = 0; index < indices.size(); index++) {
+                String label = metadata.getColumnLabel(index + 1);
+                if (!source.columns().get(index).equals(label)) {
+                    throw new IOException("重新执行后的结果字段已变化，无法生成 SQL 文件");
                 }
-                for (int index = 0; index < indices.size(); index++) {
-                    String label = metadata.getColumnLabel(index + 1);
-                    if (!source.columns().get(index).equals(label)) {
-                        throw new IOException("重新执行后的结果字段已变化，无法生成 SQL 文件");
-                    }
+            }
+            while (resultSet.next()) {
+                checkCancelled(observer);
+                List<String> row = new ArrayList<String>(indices.size());
+                for (int index = 1; index <= metadata.getColumnCount(); index++) {
+                    row.add(QueryRunner.displayValue(resultSet.getObject(index)));
                 }
-                while (resultSet.next()) {
-                    List<String> row = new ArrayList<String>(indices.size());
-                    for (int index = 1; index <= metadata.getColumnCount(); index++) {
-                        row.add(QueryRunner.displayValue(resultSet.getObject(index)));
-                    }
-                    writeSqlRow(writer, source.mutationTarget(), columns, row, dialect);
+                writeSqlRow(writer, source.mutationTarget(), columns, row, dialect);
+                writtenRows[0]++;
+                if (writtenRows[0] % PROGRESS_REPORT_ROW_INTERVAL == 0) {
+                    writer.flush();
                 }
+                reporter.onRow(writtenRows[0], 1, false);
             }
         }
     }
 
     private void writeSqlRows(Writer writer, ResultMutationTarget target,
                               List<ResultMutationTarget.Column> columns, Iterable<Integer> rows,
-                              RowValues values, SqlDialect dialect) throws IOException {
+                              RowValues values, SqlDialect dialect,
+                              ExportObserver observer, ProgressReporter reporter,
+                              long[] writtenRows) throws IOException {
         for (Integer rowIndex : rows) {
+            checkCancelled(observer);
             writeSqlRow(writer, target, columns, values.values(rowIndex), dialect);
+            writtenRows[0]++;
+            reporter.onRow(writtenRows[0], 1, false);
         }
     }
 
@@ -1112,6 +1251,10 @@ public final class ResultExportService {
             return firstSheetName;
         }
 
+        private int sheetCount() {
+            return sheetNumber;
+        }
+
         private void createSheet() {
             int number = sheetNumber++;
             String name = uniqueSheetName(baseSheetName, number, usedSheetNames);
@@ -1234,6 +1377,136 @@ public final class ResultExportService {
                 width += ch > 127 ? 2 : 1;
             }
             return width;
+        }
+    }
+
+    private static void checkCancelled(ExportObserver observer) {
+        if (observer.isCancelled() || Thread.currentThread().isInterrupted()) {
+            throw new ExportCancelledException();
+        }
+    }
+
+    /** 优先使用 PreparedStatement 启用 MySQL/OceanBase 服务端游标，避免百万行全量进入 JVM 堆内存。 */
+    private static StreamingQuery openStreamingQuery(DatabaseSession session, String sql,
+                                                     ExportObserver observer) throws SQLException {
+        checkCancelled(observer);
+        java.sql.Connection connection = session.jdbcConnection();
+        try {
+            PreparedStatement prepared = connection.prepareStatement(
+                    sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+            try {
+                prepared.setFetchSize(EXPORT_JDBC_FETCH_SIZE);
+                observer.onStatementOpened(prepared);
+                if (!prepared.execute()) {
+                    prepared.close();
+                    throw new SQLException("该语句没有返回结果集");
+                }
+                ResultSet resultSet = prepared.getResultSet();
+                if (resultSet == null) {
+                    prepared.close();
+                    throw new SQLException("该语句没有返回结果集");
+                }
+                return new StreamingQuery(prepared, resultSet);
+            } catch (SQLException | RuntimeException failure) {
+                try { prepared.close(); } catch (SQLException suppressed) { failure.addSuppressed(suppressed); }
+                if (observer.isCancelled() || Thread.currentThread().isInterrupted()) {
+                    throw new ExportCancelledException();
+                }
+                throw failure;
+            }
+        } catch (UnsupportedOperationException fallback) {
+            Statement statement = connection.createStatement();
+            try {
+                statement.setFetchSize(EXPORT_JDBC_FETCH_SIZE);
+                observer.onStatementOpened(statement);
+                if (!statement.execute(sql)) {
+                    statement.close();
+                    throw new SQLException("该语句没有返回结果集");
+                }
+                ResultSet resultSet = statement.getResultSet();
+                if (resultSet == null) {
+                    statement.close();
+                    throw new SQLException("该语句没有返回结果集");
+                }
+                return new StreamingQuery(statement, resultSet);
+            } catch (SQLException | RuntimeException failure) {
+                try { statement.close(); } catch (SQLException suppressed) { failure.addSuppressed(suppressed); }
+                if (observer.isCancelled() || Thread.currentThread().isInterrupted()) {
+                    throw new ExportCancelledException();
+                }
+                throw failure;
+            }
+        }
+    }
+
+    private static final class StreamingQuery implements AutoCloseable {
+        private final Statement statement;
+        private final ResultSet resultSet;
+
+        private StreamingQuery(Statement statement, ResultSet resultSet) {
+            this.statement = statement;
+            this.resultSet = resultSet;
+        }
+
+        private ResultSet resultSet() {
+            return resultSet;
+        }
+
+        @Override
+        public void close() throws SQLException {
+            SQLException primary = null;
+            try {
+                resultSet.close();
+            } catch (SQLException exception) {
+                primary = exception;
+            }
+            try {
+                statement.close();
+            } catch (SQLException exception) {
+                if (primary == null) {
+                    primary = exception;
+                } else {
+                    primary.addSuppressed(exception);
+                }
+            }
+            if (primary != null) {
+                throw primary;
+            }
+        }
+    }
+
+    private static final class ProgressReporter {
+        private final ExportObserver observer;
+        private final long expectedTotal;
+        private long lastReportedNanos;
+
+        private ProgressReporter(ExportObserver observer, long expectedTotal) {
+            this.observer = observer;
+            this.expectedTotal = expectedTotal;
+        }
+
+        private void onRow(long rows, int sheetCount, boolean force) {
+            if (!force && rows % PROGRESS_REPORT_ROW_INTERVAL != 0) {
+                return;
+            }
+            long now = System.nanoTime();
+            if (!force && lastReportedNanos != 0L && now - lastReportedNanos < PROGRESS_REPORT_MIN_NANOS) {
+                return;
+            }
+            lastReportedNanos = now;
+            observer.onProgress(rows, sheetCount, "streaming", computePercent(rows));
+        }
+
+        private void forceReport(long rows, int sheetCount) {
+            lastReportedNanos = System.nanoTime();
+            observer.onProgress(rows, sheetCount, "streaming", computePercent(rows));
+        }
+
+        private int computePercent(long rows) {
+            if (expectedTotal <= 0L) {
+                return -1;
+            }
+            return (int) Math.min(99L, Math.max(0L, (rows * 100L) / expectedTotal));
         }
     }
 }

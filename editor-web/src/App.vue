@@ -463,7 +463,22 @@ import { formatCompletionBytes, useMetadataStore } from "./stores/metadata";
 import { useQueryStore } from "./stores/query";
 import { useResultEditStore, type ResultEditSession } from "./stores/resultEdits";
 import { useSettingsStore } from "./stores/settings";
+import {
+  formatExportBadge,
+  formatExportBytes,
+  formatExportDuration,
+  formatExportRows,
+  useExportTasksStore,
+  type ExportTaskItem
+} from "./stores/exportTasks";
 import { useStatusBarStore } from "./stores/statusBar";
+import type {
+  ResultExportTaskCancelledEvent,
+  ResultExportTaskCompletedEvent,
+  ResultExportTaskFailedEvent,
+  ResultExportTaskProgressEvent,
+  ResultExportTaskStartResponse
+} from "./types";
 import type { ColumnLayoutScope } from "./columnLayout";
 import type { CopySeparator } from "./resultCopy";
 import type { ResultCompareHighlightMode, ResultCompareScope } from "./resultCompare";
@@ -509,6 +524,7 @@ async function flushResultTokenCleanup(): Promise<void> {
 }
 watch(() => resultEdits.cleanupQueue.length, () => { void flushResultTokenCleanup(); });
 const statusBar = useStatusBarStore();
+const exportTasks = useExportTasksStore();
 const connectionDialog = ref(false); const historyDrawer = ref(false); const jdbcTaskManagerDrawer = ref(false);
 const settingsDrawer = ref(false);
 const appearanceDrawer = ref(false); const appearanceSaving = ref(false);
@@ -1144,6 +1160,20 @@ const systemStatusItems = computed<StatusBarSystemItem[]>(() => {
     values.push({ id: "system:transaction", label: "事务状态", message: "事务断连保护中",
       tone: "warning", updatedAt: 1 });
   }
+  for (const task of exportTasks.activeTasks) {
+    const badge = formatExportBadge(task.format, task.filename);
+    const summary = task.phase === "packing"
+      ? `打包 ${badge}${task.percent >= 0 ? ` · ${task.percent}%` : "…"}`
+      : `导出 ${badge} · ${formatExportRows(task.rows)} 行${task.sheetCount > 1 ? `（Sheet ${task.sheetCount}）` : ""}`;
+    values.push({
+      id: `export:${task.taskId}`,
+      label: `导出 ${badge}`,
+      message: summary,
+      tone: "running",
+      updatedAt: task.updatedAt,
+      dismissible: false
+    });
+  }
   for (const task of Object.values(statusBar.tasks)) {
     values.push({ id: task.id, label: task.label, message: task.message, tone: task.state,
       updatedAt: task.updatedAt, dismissible: task.dismissible });
@@ -1219,10 +1249,15 @@ watch(notificationDrawerOpen, (open) => {
   setNotificationDrawerOpen(open);
 }, { immediate: true });
 watch(systemStatusItems, (items) => {
-  notify.syncStatuses(items.map((item) => ({
-    ...item,
-    onDismiss: item.dismissible || item.id.startsWith("completion:") ? () => dismissStatusTask(item.id) : undefined
-  })));
+  notify.syncStatuses(items
+    .filter((item) => !item.id.startsWith("export:"))
+    .map((item) => ({
+      ...item,
+      onDismiss: item.dismissible || item.id.startsWith("completion:") ? () => dismissStatusTask(item.id) : undefined
+    })));
+}, { immediate: true });
+watch(() => exportTasks.allTasks, (tasks) => {
+  syncExportTaskNotifications(tasks);
 }, { immediate: true });
 watch([workspaceOpened, upgradeNotice], ([opened, notice]) => {
   if (!opened || !notice) {
@@ -1786,6 +1821,73 @@ function installEventHandlers(): void {
     const success = data.result?.rows === undefined ? undefined : `已处理 ${data.result.rows} 行`;
     statusBar.complete(data.taskId, data.kind || "background", data.error?.message, success);
   }));
+  disposers.push(rpc.on("export.started", (raw) => {
+    const data = raw as ResultExportTaskStartResponse;
+    if (!data.taskId) return;
+    exportTasks.registerStarted(data);
+  }));
+  disposers.push(rpc.on("export.progress", (raw) => {
+    const data = raw as ResultExportTaskProgressEvent;
+    if (!data.taskId) return;
+    exportTasks.updateProgress(data);
+  }));
+  disposers.push(rpc.on("export.completed", (raw) => {
+    const data = raw as ResultExportTaskCompletedEvent;
+    if (!data.taskId) return;
+    const item = exportTasks.markCompleted(data);
+    if (data.downloadUrl) {
+      rpc.triggerExportFileDownload(data.downloadUrl, data.filename);
+    }
+    const badge = formatExportBadge(item.format, item.filename);
+    const sizeText = formatExportBytes(item.fileSize);
+    notify.success(
+      `${item.filename}（${formatExportRows(item.rows)} 行${sizeText ? ` · ${sizeText}` : ""}）已开始流式下载。`,
+      {
+        title: `${badge} 导出完成`,
+        priority: "normal",
+        persist: false,
+        toast: true,
+        action: data.downloadUrl
+          ? {
+              label: "重新下载",
+              variant: "primary",
+              closeOnClick: false,
+              onClick: () => rpc.triggerExportFileDownload(data.downloadUrl, data.filename)
+            }
+          : undefined
+      }
+    );
+  }));
+  disposers.push(rpc.on("export.cancelled", (raw) => {
+    const data = raw as ResultExportTaskCancelledEvent;
+    if (!data.taskId) return;
+    const item = exportTasks.markCancelled(data);
+    const badge = formatExportBadge(item.format, item.filename);
+    notify.warning("数据库查询已中断，临时文件已自动清理。", {
+      title: `已取消 ${badge} 导出`,
+      priority: "normal",
+      persist: false,
+      toast: true
+    });
+  }));
+  disposers.push(rpc.on("export.failed", (raw) => {
+    const data = raw as ResultExportTaskFailedEvent;
+    if (!data.taskId) return;
+    const item = exportTasks.markFailed(data);
+    const badge = formatExportBadge(item.format, item.filename);
+    notify.error(item.errorMessage || "导出过程中发生错误，临时文件已清理。", {
+      title: `${badge} 导出失败`,
+      priority: "important",
+      persist: false,
+      toast: true,
+      action: item.request
+        ? {
+            label: "重试",
+            onClick: () => { void exportResult(item.request!); }
+          }
+        : undefined
+    });
+  }));
   disposers.push(rpc.on("metadata.completionProgress", (raw) => {
     metadata.updateProgress(raw as CompletionProgress);
   }));
@@ -1963,7 +2065,7 @@ async function bootstrapWorkspace(recovered: RecoveredEditor[]): Promise<void> {
     executionTimelineStageTimers.forEach((timer) => window.clearTimeout(timer));
     executionTimelineStageTimers.clear();
     executionTimelineSessions.clear();
-    editors.clear(); queries.clear(); resultEdits.clear(); statusBar.clear(); resultLoading.value = undefined;
+    editors.clear(); queries.clear(); resultEdits.clear(); statusBar.clear(); exportTasks.clear(); resultLoading.value = undefined;
     clearPendingResultBatches();
     resultReloadRequired.clear();
     for (const pending of pendingLoadAll.values()) pending.reject(new Error("工作区已切换"));
@@ -4176,6 +4278,173 @@ function handleResultTabsWheel(event: WheelEvent): void {
   nav.dispatchEvent(translated);
   if (translated.defaultPrevented) event.preventDefault();
 }
+function syncExportTaskNotifications(tasks: readonly ExportTaskItem[]): void {
+  for (const task of tasks) {
+    const id = `export:${task.taskId}`;
+    const badge = formatExportBadge(task.format, task.filename);
+    const scopeLabel = task.scope === "full" ? "完整导出" : "可见导出";
+    const baseFootnote = task.connectionName ? `${task.connectionName} · ${scopeLabel}` : scopeLabel;
+
+    if (task.state === "running") {
+      const isPacking = task.phase === "packing";
+      const indeterminate = !isPacking && task.percent < 0;
+      const message = task.cancelling
+        ? "正在取消导出并中断数据库查询…"
+        : isPacking
+          ? `数据读取完成（${formatExportRows(task.rows)} 行），正在打包生成文件…`
+          : task.sheetCount > 1
+            ? `超过单表 104 万行上限，已自动续写至第 ${task.sheetCount} 个 Sheet…`
+            : `正在流式读取并写入 ${badge} 文件…`;
+      const metricLeft = isPacking
+        ? (task.percent >= 0 ? `打包进度 ${task.percent}%` : "正在打包…")
+        : `已写入 ${formatExportRows(task.rows)} 行`;
+      const metricRight = isPacking
+        ? (task.format === "excel" ? `共 ${task.sheetCount} 个 Sheet` : badge)
+        : [
+            task.format === "excel" ? `Sheet ${task.sheetCount}` : "",
+            task.rowsPerSecond > 0 ? `${formatExportRows(task.rowsPerSecond)} 行/秒` : ""
+          ].filter(Boolean).join(" · ");
+
+      notify.upsertStatus({
+        id,
+        title: task.filename,
+        badge,
+        message,
+        tone: "running",
+        priority: "important",
+        read: true,
+        toast: false,
+        pinnedActive: true,
+        dismissible: false,
+        elapsedText: formatExportDuration(task.elapsedMs),
+        footnote: baseFootnote,
+        updatedAt: task.updatedAt,
+        progress: {
+          percent: indeterminate ? 0 : Math.max(0, Math.min(100, task.percent)),
+          indeterminate,
+          metricLeft,
+          metricRight
+        },
+        action: {
+          label: task.cancelling ? "正在取消…" : "取消导出",
+          variant: "danger",
+          disabled: Boolean(task.cancelling),
+          closeOnClick: false,
+          onClick: () => { void cancelExportTask(task.taskId); }
+        }
+      });
+      continue;
+    }
+
+    if (task.state === "completed") {
+      const expired = Boolean(task.expiresAt && Date.now() >= task.expiresAt);
+      const remainingMin = task.expiresAt
+        ? Math.max(1, Math.ceil((task.expiresAt - Date.now()) / 60_000))
+        : 30;
+      const parts = [
+        `共 ${formatExportRows(task.rows)} 行${task.format === "excel" && task.sheetCount > 1 ? `（${task.sheetCount} 个 Sheet）` : ""}`,
+        formatExportBytes(task.fileSize),
+        `耗时 ${formatExportDuration(task.elapsedMs)}`
+      ].filter(Boolean);
+
+      notify.upsertStatus({
+        id,
+        title: task.filename,
+        badge,
+        message: "导出完成 · 已自动开始下载",
+        detail: parts.join(" · "),
+        footnote: expired ? "临时文件已过期，请重新导出" : `临时文件保留约 ${remainingMin} 分钟`,
+        tone: "success",
+        priority: "normal",
+        read: false,
+        toast: false,
+        pinnedActive: false,
+        dismissible: true,
+        updatedAt: task.updatedAt,
+        onDismiss: () => exportTasks.remove(task.taskId),
+        action: !expired && task.downloadUrl
+          ? {
+              label: "重新下载",
+              variant: "primary",
+              closeOnClick: false,
+              onClick: () => rpc.triggerExportFileDownload(task.downloadUrl!, task.filename)
+            }
+          : task.request
+            ? {
+                label: "重新导出",
+                variant: "default",
+                closeOnClick: false,
+                onClick: () => { void exportResult(task.request!); }
+              }
+            : undefined
+      });
+      continue;
+    }
+
+    if (task.state === "cancelled") {
+      notify.upsertStatus({
+        id,
+        title: task.filename,
+        badge,
+        message: "已取消导出",
+        detail: `已在写入 ${formatExportRows(task.rows)} 行时中断并清理临时文件。`,
+        footnote: baseFootnote,
+        tone: "warning",
+        priority: "normal",
+        read: true,
+        toast: false,
+        pinnedActive: false,
+        dismissible: true,
+        updatedAt: task.updatedAt,
+        onDismiss: () => exportTasks.remove(task.taskId),
+        action: task.request
+          ? {
+              label: "重新导出",
+              variant: "default",
+              closeOnClick: false,
+              onClick: () => { void exportResult(task.request!); }
+            }
+          : undefined
+      });
+      continue;
+    }
+
+    notify.upsertStatus({
+      id,
+      title: task.filename,
+      badge,
+      message: "导出失败",
+      detail: task.errorMessage || `在写入 ${formatExportRows(task.rows)} 行时发生错误。`,
+      footnote: `${baseFootnote} · 耗时 ${formatExportDuration(task.elapsedMs)}`,
+      tone: "error",
+      priority: "important",
+      read: false,
+      toast: false,
+      pinnedActive: false,
+      dismissible: true,
+      updatedAt: task.updatedAt,
+      onDismiss: () => exportTasks.remove(task.taskId),
+      action: task.request
+        ? {
+            label: "重试导出",
+            variant: "default",
+            closeOnClick: false,
+            onClick: () => { void exportResult(task.request!); }
+          }
+        : undefined
+    });
+  }
+}
+
+async function cancelExportTask(taskId: string): Promise<void> {
+  exportTasks.markCancelling(taskId);
+  try {
+    await rpc.cancelResultExportTask(taskId);
+  } catch (error) {
+    reportError(error);
+  }
+}
+
 async function exportResult(request: ResultExportRequest): Promise<void> {
   if (!editors.active || (!request.targets?.length && activeExecution.value?.historical)) {
     notify.warning(request.scope === "full" ? "断线前快照不能重新执行完整导出" : "断线前快照不能通过服务端导出，可继续复制已加载内容");
@@ -4186,13 +4455,25 @@ async function exportResult(request: ResultExportRequest): Promise<void> {
     return;
   }
   try {
-    await rpc.downloadResultExport(request);
+    const started = await rpc.startResultExportTask(request);
+    exportTasks.registerStarted(started, request);
+    const badge = formatExportBadge(started.format, started.filename);
     const count = request.targets?.length ?? 1;
-    if (count > 1) {
-      notify.success(request.scope === "full" ? `已开始导出全部 ${count} 个完整结果集` : `已开始导出全部 ${count} 个结果集`);
-    } else {
-      notify.success(request.scope === "full" ? "已开始流式导出完整结果" : "已开始下载当前可见结果");
-    }
+    notify.info(
+      count > 1
+        ? `共 ${count} 个结果集正在后台导出，可在通知中心查看进度或随时取消。`
+        : "可在通知中心查看实时进度或随时取消，期间可继续执行其他查询。",
+      {
+        title: `已开始后台导出 ${badge}`,
+        priority: "normal",
+        persist: false,
+        toast: true,
+        action: {
+          label: "查看通知中心",
+          onClick: () => { notificationDrawerOpen.value = true; }
+        }
+      }
+    );
   } catch (error) {
     reportError(error);
   }

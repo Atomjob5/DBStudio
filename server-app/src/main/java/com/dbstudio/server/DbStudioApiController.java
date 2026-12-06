@@ -56,16 +56,20 @@ import com.dbstudio.spi.SqlDmlRiskAnalyzer;
 import com.dbstudio.spi.SqlDiagnostic;
 import com.dbstudio.spi.SqlStatement;
 import com.dbstudio.spi.StatementType;
+import java.io.BufferedOutputStream;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -84,6 +88,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -2507,6 +2512,266 @@ public final class DbStudioApiController {
         catch (RuntimeException failure) { abandonBeforeStart.run(); throw failure; }
     }
 
+    @PostMapping("/workspaces/{workspaceId}/result-exports/tasks")
+    public Map<String, Object> startResultExportTask(@PathVariable final String workspaceId,
+                                                     @RequestBody Map<String, Object> body) throws IOException {
+        final Workspace workspace = workspaces.require(workspaceId);
+        final String editorId = ApiPayloads.required(body, "editorId");
+        final EditorSession editor = workspace.editors().require(editorId);
+        rejectPendingResultChanges(editor, "导出");
+        ensureEditorContext(workspace, editor);
+        final String format = ApiPayloads.required(body, "format").toLowerCase(Locale.ROOT);
+        if (!Arrays.asList("csv", "excel", "sql").contains(format)) {
+            throw new ApiException("INVALID_EXPORT_FORMAT", "导出格式必须是 csv、excel 或 sql");
+        }
+        final String scope = ApiPayloads.required(body, "scope").toLowerCase(Locale.ROOT);
+        if (!"visible".equals(scope) && !"full".equals(scope)) {
+            throw new ApiException("INVALID_EXPORT_SCOPE", "导出范围必须是 visible 或 full");
+        }
+        final ResultExportHeaderOptions headerOptions;
+        try {
+            headerOptions = ResultExportHeaderOptions.fromMap(ApiPayloads.object(body, "headerOptions"));
+        } catch (IllegalArgumentException exception) {
+            throw new ApiException("INVALID_EXPORT_OPTIONS", exception.getMessage());
+        }
+        final boolean includeSourceSql = parseIncludeSourceSql(body == null ? null : body.get("includeSourceSql"));
+        final DatabaseContext context = workspace.requireEditorDatabase(editor);
+        final List<ResultExportService.ExportTarget> targets = new ArrayList<ResultExportService.ExportTarget>();
+        final Set<UUID> executionIds = new LinkedHashSet<UUID>();
+        Object rawTargets = body == null ? null : body.get("targets");
+        if (rawTargets instanceof List) {
+            List<?> rawList = (List<?>) rawTargets;
+            if (rawList.isEmpty()) {
+                throw new ApiException("INVALID_EXPORT_TARGET", "导出目标不能为空");
+            }
+            for (Object item : rawList) {
+                if (!(item instanceof Map)) {
+                    throw new ApiException("INVALID_EXPORT_TARGET", "导出目标格式无效");
+                }
+                @SuppressWarnings("unchecked")
+                Map<String, Object> entry = (Map<String, Object>) item;
+                targets.add(parseExportTarget(editor, entry, scope, executionIds));
+            }
+        } else {
+            targets.add(parseExportTarget(editor, body, scope, executionIds));
+        }
+        if ("sql".equals(format)) {
+            if (targets.size() == 1) {
+                ResultExportService.ExportTarget single = targets.get(0);
+                if (!resultExports.canExportSql(single.source(), single.columnIndices(), context.provider().dialect())) {
+                    throw new ApiException("SQL_EXPORT_UNSUPPORTED", "当前结果无法可靠映射到单一目标表");
+                }
+            } else {
+                boolean anySupported = false;
+                for (ResultExportService.ExportTarget target : targets) {
+                    if (resultExports.canExportSql(target.source(), target.columnIndices(), context.provider().dialect())) {
+                        anySupported = true;
+                        break;
+                    }
+                }
+                if (!anySupported) {
+                    throw new ApiException("SQL_EXPORT_UNSUPPORTED", "当前结果均无法可靠映射到单一目标表");
+                }
+            }
+        }
+
+        final boolean multi = targets.size() > 1;
+        final boolean zipCsv = multi && "csv".equals(format);
+        final String prefix = "full".equals(scope)
+                ? (multi ? "dbstudio-full-results" : "dbstudio-full-result")
+                : (multi ? "dbstudio-results" : "dbstudio-result");
+        final String extension = zipCsv ? ".zip" : "excel".equals(format) ? ".xlsx" : "sql".equals(format) ? ".sql" : ".csv";
+        final String filename = prefix + extension;
+        final String connectionName = context.profile().name() == null ? "" : context.profile().name().trim();
+        final String taskId = UUID.randomUUID().toString();
+        final long startedAt = System.currentTimeMillis();
+        final Path tempFile = workspace.createExportFile(taskId, filename);
+
+        final List<UUID> acquiredExecutions = new ArrayList<UUID>(executionIds.size());
+        try {
+            for (UUID executionId : executionIds) {
+                workspace.beginResultExport(editor, executionId);
+                acquiredExecutions.add(executionId);
+            }
+        } catch (RuntimeException failure) {
+            for (UUID executionId : acquiredExecutions) {
+                workspace.endResultExport(editor, executionId);
+            }
+            throw failure;
+        }
+
+        final ResultExportTaskStore.ExportHandle handle = workspace.exportTasks()
+                .register(taskId, filename, format, scope, connectionName, tempFile);
+        final long startedNanos = System.nanoTime();
+        final java.util.concurrent.atomic.AtomicLong latestRows = new java.util.concurrent.atomic.AtomicLong();
+
+        workspace.events().emit("export.started", ApiPayloads.map(
+                "taskId", taskId,
+                "filename", filename,
+                "format", format,
+                "scope", scope,
+                "connectionName", connectionName,
+                "targetCount", targets.size(),
+                "startedAt", startedAt));
+
+        final ResultExportService.ExportObserver observer = new ResultExportService.ExportObserver() {
+            @Override public void onStatementOpened(Statement statement) {
+                handle.setActiveStatement(statement);
+            }
+
+            @Override public void onProgress(long rows, int sheetCount, String phase, int percent) {
+                latestRows.set(rows);
+                long elapsedMs = Math.max(1L, (System.nanoTime() - startedNanos) / 1_000_000L);
+                long rowsPerSecond = (rows * 1_000L) / elapsedMs;
+                workspace.events().emit("export.progress", ApiPayloads.map(
+                        "taskId", taskId,
+                        "filename", filename,
+                        "format", format,
+                        "scope", scope,
+                        "connectionName", connectionName,
+                        "phase", phase,
+                        "rows", rows,
+                        "sheetCount", sheetCount,
+                        "percent", percent,
+                        "rowsPerSecond", rowsPerSecond,
+                        "elapsedMs", elapsedMs));
+            }
+
+            @Override public boolean isCancelled() {
+                return handle.isCancelled();
+            }
+        };
+
+        try {
+            java.util.concurrent.Future<?> future = workspace.submitBackground(new Runnable() {
+                @Override public void run() {
+                    try {
+                        LOG.info("异步结果导出开始 workspace={} taskId={} editor={} format={} scope={} targets={}",
+                                workspaceId, taskId, editorId, format, scope, targets.size());
+                        final ResultExportService.ExportSummary summary;
+                        try (OutputStream output = new BufferedOutputStream(Files.newOutputStream(tempFile), 65_536)) {
+                            if ("full".equals(scope)) {
+                                try (DatabaseSession session = context.openEditorSession()) {
+                                    summary = resultExports.writeFullTargets(session, targets, output, format,
+                                            context.provider().dialect(), headerOptions, includeSourceSql, observer);
+                                }
+                            } else {
+                                summary = resultExports.writeLoadedTargets(targets, output, format,
+                                        context.provider().dialect(), headerOptions, includeSourceSql, observer);
+                            }
+                        }
+                        if (handle.isCancelled()) {
+                            throw new ResultExportService.ExportCancelledException();
+                        }
+                        long fileSize = Files.size(tempFile);
+                        long expiresAt = handle.markCompleted(fileSize);
+                        long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+                        LOG.info("异步结果导出完成 workspace={} taskId={} rows={} sheets={} bytes={} durationMs={}",
+                                workspaceId, taskId, summary.rows(), summary.sheetCount(), fileSize, elapsedMs);
+                        workspace.events().emit("export.completed", ApiPayloads.map(
+                                "taskId", taskId,
+                                "filename", filename,
+                                "format", format,
+                                "scope", scope,
+                                "connectionName", connectionName,
+                                "rows", summary.rows(),
+                                "sheetCount", summary.sheetCount(),
+                                "fileSize", fileSize,
+                                "elapsedMs", elapsedMs,
+                                "expiresAt", expiresAt,
+                                "downloadUrl", "/api/v1/workspaces/" + workspaceId + "/result-exports/tasks/" + taskId + "/download"));
+                    } catch (ResultExportService.ExportCancelledException cancelled) {
+                        handle.markCancelled();
+                        long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+                        LOG.info("异步结果导出已取消 workspace={} taskId={} rows={} durationMs={}",
+                                workspaceId, taskId, latestRows.get(), elapsedMs);
+                        workspace.events().emit("export.cancelled", ApiPayloads.map(
+                                "taskId", taskId,
+                                "filename", filename,
+                                "format", format,
+                                "scope", scope,
+                                "connectionName", connectionName,
+                                "rows", latestRows.get(),
+                                "elapsedMs", elapsedMs));
+                    } catch (Throwable failure) {
+                        long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+                        if (handle.isCancelled()) {
+                            handle.markCancelled();
+                            workspace.events().emit("export.cancelled", ApiPayloads.map(
+                                    "taskId", taskId,
+                                    "filename", filename,
+                                    "format", format,
+                                    "scope", scope,
+                                    "connectionName", connectionName,
+                                    "rows", latestRows.get(),
+                                    "elapsedMs", elapsedMs));
+                        } else {
+                            handle.markFailed();
+                            String safeMsg = SqlLogSupport.sanitizeMessage(
+                                    failure.getMessage() == null || failure.getMessage().trim().isEmpty()
+                                            ? failure.getClass().getSimpleName() : failure.getMessage());
+                            LOG.warn("异步结果导出失败 workspace={} taskId={} rows={} durationMs={} message={}",
+                                    workspaceId, taskId, latestRows.get(), elapsedMs, safeMsg, failure);
+                            workspace.events().emit("export.failed", ApiPayloads.map(
+                                    "taskId", taskId,
+                                    "filename", filename,
+                                    "format", format,
+                                    "scope", scope,
+                                    "connectionName", connectionName,
+                                    "rows", latestRows.get(),
+                                    "elapsedMs", elapsedMs,
+                                    "code", "EXPORT_FAILED",
+                                    "message", safeMsg));
+                        }
+                    } finally {
+                        for (UUID executionId : acquiredExecutions) {
+                            workspace.endResultExport(editor, executionId);
+                        }
+                    }
+                }
+            });
+            handle.attachFuture(future);
+        } catch (RuntimeException failure) {
+            handle.markFailed();
+            for (UUID executionId : acquiredExecutions) {
+                workspace.endResultExport(editor, executionId);
+            }
+            throw failure;
+        }
+
+        return ApiPayloads.map(
+                "taskId", taskId,
+                "filename", filename,
+                "format", format,
+                "scope", scope,
+                "connectionName", connectionName,
+                "targetCount", targets.size(),
+                "startedAt", startedAt);
+    }
+
+    @DeleteMapping("/workspaces/{workspaceId}/result-exports/tasks/{taskId}")
+    public Map<String, Object> cancelResultExportTask(@PathVariable String workspaceId,
+                                                      @PathVariable String taskId) {
+        Workspace workspace = workspaces.require(workspaceId);
+        boolean cancelled = workspace.exportTasks().cancel(taskId);
+        return ApiPayloads.map("taskId", taskId, "cancelled", cancelled);
+    }
+
+    @GetMapping("/workspaces/{workspaceId}/result-exports/tasks/{taskId}/download")
+    public ResponseEntity<FileSystemResource> downloadResultExportTask(@PathVariable String workspaceId,
+                                                                       @PathVariable String taskId) {
+        Workspace workspace = workspaces.require(workspaceId);
+        ResultExportTaskStore.DownloadableExport item = workspace.exportTasks().requireDownloadable(taskId);
+        MediaType contentType = exportContentType(item.filename(), item.format());
+        return ResponseEntity.ok()
+                .contentType(contentType)
+                .contentLength(item.size())
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + item.filename() + "\"")
+                .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.CONTENT_DISPOSITION)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(new FileSystemResource(item.file()));
+    }
+
     @PostMapping("/shutdown")
     public Map<String, Object> shutdown() {
         runLifecycle.requestNormalExit();
@@ -3593,16 +3858,19 @@ public final class DbStudioApiController {
         return remarks;
     }
 
-    private static ResponseEntity<StreamingResponseBody> resultExportResponse(String filename, String format,
-                                                                                StreamingResponseBody body) {
-        MediaType contentType = filename.endsWith(".zip")
+    private static MediaType exportContentType(String filename, String format) {
+        return filename.endsWith(".zip")
                 ? MediaType.parseMediaType("application/zip")
                 : "excel".equals(format)
                 ? MediaType.parseMediaType(ConnectionWorkbookService.CONTENT_TYPE)
                 : "sql".equals(format)
                 ? new MediaType("text", "plain", StandardCharsets.UTF_8)
                 : new MediaType("text", "csv", StandardCharsets.UTF_8);
-        return ResponseEntity.ok().contentType(contentType)
+    }
+
+    private static ResponseEntity<StreamingResponseBody> resultExportResponse(String filename, String format,
+                                                                                StreamingResponseBody body) {
+        return ResponseEntity.ok().contentType(exportContentType(filename, format))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
                 .header(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.CONTENT_DISPOSITION)
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);

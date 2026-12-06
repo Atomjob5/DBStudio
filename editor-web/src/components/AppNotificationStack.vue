@@ -295,10 +295,15 @@ function handleActionClick(item: NotificationRecord): void {
 
 .app-toast-card__action {
   height: auto;
-  min-height: 22px;
-  padding: 0 4px;
+  min-height: 26px;
+  padding: 0 6px;
   font-size: 12px;
   font-weight: 550;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.app-toast-card__action:active {
+  transform: scale(0.97);
 }
 
 .app-toast-card__close {
@@ -306,15 +311,19 @@ function handleActionClick(item: NotificationRecord): void {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--db-muted);
   cursor: pointer;
-  transition: background-color 140ms var(--db-ease), color 140ms var(--db-ease);
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms var(--db-ease), color 140ms var(--db-ease);
+}
+
+.app-toast-card__close:active {
+  transform: scale(0.94);
 }
 
 .app-toast-card__close:hover,
@@ -330,22 +339,22 @@ function handleActionClick(item: NotificationRecord): void {
 }
 
 .is-loading {
-  animation: rotating 1.4s linear infinite;
+  animation: rotating 0.85s linear infinite;
 }
 
 .toast-stack-enter-active {
-  transition: opacity 220ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)),
-              transform 240ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1));
+  transition: opacity 220ms cubic-bezier(0.23, 1, 0.32, 1),
+              transform 240ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .toast-stack-leave-active {
   pointer-events: none;
-  transition: opacity 150ms var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)),
-              transform 160ms var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1));
+  transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
+              transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .toast-stack-move {
-  transition: transform 220ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1));
+  transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .toast-stack-enter-from {

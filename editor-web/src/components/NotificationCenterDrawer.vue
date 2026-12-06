@@ -10,7 +10,10 @@
       <div class="notification-drawer__header">
         <div class="notification-drawer__heading">
           <h2 :id="titleId" class="notification-drawer__title">通知</h2>
-          <span v-if="unreadNotificationCount > 0" class="notification-drawer__unread-pill">
+          <span v-if="activeDrawerNotifications.length > 0" class="notification-drawer__unread-pill is-running">
+            {{ activeDrawerNotifications.length }} 项进行中
+          </span>
+          <span v-else-if="unreadNotificationCount > 0" class="notification-drawer__unread-pill">
             {{ unreadNotificationCount }} 条未读
           </span>
         </div>
@@ -32,13 +35,86 @@
     </template>
 
     <div class="notification-drawer__body" aria-label="所有系统状态和通知">
-      <div v-if="groupedItems.length === 0" class="notification-drawer__empty">
+      <div v-if="activeDrawerNotifications.length === 0 && groupedItems.length === 0" class="notification-drawer__empty">
         <div class="notification-drawer__empty-icon" aria-hidden="true">
           <NotificationIcon />
         </div>
         <p class="notification-drawer__empty-title">暂无通知</p>
-        <p class="notification-drawer__empty-desc">状态动态、警告与报错都会按时间整理在这里</p>
+        <p class="notification-drawer__empty-desc">状态动态、导出进度与报错都会按时间整理在这里</p>
       </div>
+
+      <section v-if="activeDrawerNotifications.length > 0"
+               class="notification-group is-active-group" aria-label="进行中">
+        <header class="notification-group__header">
+          <span class="notification-group__title">进行中</span>
+          <span class="notification-group__count">{{ activeDrawerNotifications.length }}</span>
+        </header>
+        <div class="notification-group__list">
+          <article v-for="item in activeDrawerNotifications"
+                   :key="item.id"
+                   class="notification-card glass-surface is-pinned-active"
+                   :class="[
+                     `is-priority-${item.priority}`,
+                     `tone-${item.tone}`,
+                     { 'is-unread': !item.read, 'is-clickable': Boolean(item.onClick) }
+                   ]"
+                   :data-notification-id="item.id"
+                   :data-priority="item.priority"
+                   :data-tone="item.tone"
+                   @click="handleCardClick(item)">
+            <div class="notification-card__icon" aria-hidden="true">
+              <component :is="toneIcon(item.tone)" :class="{ 'is-loading': item.tone === 'running' }" />
+            </div>
+
+            <div class="notification-card__main">
+              <div class="notification-card__top">
+                <div class="notification-card__title-wrap">
+                  <strong class="notification-card__title">{{ item.title || defaultTitleForTone(item.tone) }}</strong>
+                  <span v-if="item.badge" class="notification-card__badge">{{ item.badge }}</span>
+                </div>
+                <div class="notification-card__meta">
+                  <span v-if="item.elapsedText" class="notification-card__time">{{ item.elapsedText }}</span>
+                  <time v-else class="notification-card__time" :datetime="new Date(item.updatedAt).toISOString()">
+                    {{ formatNotificationTime(item.updatedAt, nowTick) }}
+                  </time>
+                  <button v-if="item.dismissible !== false" type="button" class="notification-card__close" aria-label="关闭通知"
+                          @click.stop="dismissNotification(item.id)">
+                    <CloseIcon />
+                  </button>
+                </div>
+              </div>
+
+              <p class="notification-card__message">{{ item.message }}</p>
+
+              <div v-if="item.progress" class="notification-card__progress">
+                <div class="notification-card__progress-track" role="progressbar"
+                     :aria-valuenow="item.progress.indeterminate ? undefined : Math.max(0, Math.min(100, item.progress.percent))"
+                     aria-valuemin="0" aria-valuemax="100">
+                  <div class="notification-card__progress-fill"
+                       :class="{ 'is-indeterminate': item.progress.indeterminate }"
+                       :style="item.progress.indeterminate ? undefined : { transform: `scaleX(${Math.max(0, Math.min(100, item.progress.percent)) / 100})` }" />
+                </div>
+                <div v-if="item.progress.metricLeft || item.progress.metricRight" class="notification-card__metrics">
+                  <span>{{ item.progress.metricLeft }}</span>
+                  <span>{{ item.progress.metricRight }}</span>
+                </div>
+              </div>
+
+              <div v-if="item.footnote || item.action" class="notification-card__footer">
+                <span v-if="item.footnote" class="notification-card__footnote">{{ item.footnote }}</span>
+                <button v-if="item.action"
+                        type="button"
+                        class="notification-card__btn"
+                        :class="`is-${item.action.variant || 'default'}`"
+                        :disabled="item.action.disabled"
+                        @click.stop="handleActionClick(item)">
+                  {{ item.action.label }}
+                </button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
 
       <section v-for="group in groupedItems" :key="group.id"
                class="notification-group" :aria-label="group.label">
@@ -67,6 +143,7 @@
               <div class="notification-card__top">
                 <div class="notification-card__title-wrap">
                   <strong class="notification-card__title">{{ item.title || defaultTitleForTone(item.tone) }}</strong>
+                  <span v-if="item.badge" class="notification-card__badge">{{ item.badge }}</span>
                   <span v-if="item.count > 1" class="notification-card__repeat">×{{ item.count }}</span>
                 </div>
                 <div class="notification-card__meta">
@@ -77,7 +154,7 @@
                         class="notification-card__unread-dot"
                         :class="`tone-${item.tone}`"
                         aria-label="未读" />
-                  <button type="button" class="notification-card__close" aria-label="关闭通知"
+                  <button v-if="item.dismissible !== false" type="button" class="notification-card__close" aria-label="关闭通知"
                           @click.stop="dismissNotification(item.id)">
                     <CloseIcon />
                   </button>
@@ -85,12 +162,24 @@
               </div>
 
               <p class="notification-card__message">{{ item.message }}</p>
+              <p v-if="item.detail" class="notification-card__detail">{{ item.detail }}</p>
 
-              <div v-if="item.action" class="notification-card__actions">
-                <el-button link type="primary" size="small" class="notification-card__action"
-                           @click.stop="handleActionClick(item)">
-                  {{ item.action.label }}
-                </el-button>
+              <div v-if="item.footnote || item.action" class="notification-card__footer" :class="{ 'is-inline-action': !item.footnote && !item.action?.variant }">
+                <span v-if="item.footnote" class="notification-card__footnote">{{ item.footnote }}</span>
+                <template v-if="item.action">
+                  <button v-if="item.footnote || item.action.variant"
+                          type="button"
+                          class="notification-card__btn"
+                          :class="`is-${item.action.variant || 'default'}`"
+                          :disabled="item.action.disabled"
+                          @click.stop="handleActionClick(item)">
+                    {{ item.action.label }}
+                  </button>
+                  <el-button v-else link type="primary" size="small" class="notification-card__action"
+                             @click.stop="handleActionClick(item)">
+                    {{ item.action.label }}
+                  </el-button>
+                </template>
               </div>
             </div>
           </article>
@@ -108,11 +197,13 @@ import {
   CloseIcon, NotificationIcon, StatusErrorIcon, StatusInfoIcon, StatusSuccessIcon, StatusWarningIcon
 } from "../icons";
 import {
+  activeDrawerNotifications,
   clearAllNotifications,
   dismissNotification,
   drawerNotifications,
   formatNotificationTime,
   groupNotificationsByTime,
+  historyDrawerNotifications,
   markAllNotificationsRead,
   markNotificationRead,
   removeNotificationById,
@@ -157,7 +248,7 @@ watch(open, (visible) => {
 
 onBeforeUnmount(stopTimeRefresh);
 
-const groupedItems = computed(() => groupNotificationsByTime(drawerNotifications.value, nowTick.value));
+const groupedItems = computed(() => groupNotificationsByTime(historyDrawerNotifications.value, nowTick.value));
 
 function toneIcon(tone: NotificationTone) {
   if (tone === "error") return StatusErrorIcon;
@@ -537,6 +628,163 @@ function handleActionClick(item: NotificationRecord): void {
   user-select: text;
 }
 
+.notification-card.is-pinned-active {
+  border-color: color-mix(in srgb, var(--card-tone) 36%, var(--db-border));
+}
+
+.notification-card__badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--db-border-soft);
+  background: var(--db-control-bg);
+  color: var(--db-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.notification-card__detail {
+  margin: 1px 0 0;
+  color: var(--db-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.notification-card__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.notification-card__progress-track {
+  position: relative;
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--db-control-bg);
+  overflow: hidden;
+}
+
+.notification-card__progress-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--card-tone);
+  transform-origin: left center;
+  transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.notification-card__progress-fill.is-indeterminate {
+  width: 44%;
+  animation: exportIndeterminate 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes exportIndeterminate {
+  0% { transform: translateX(-100%) scaleX(0.35); }
+  50% { transform: translateX(40%) scaleX(0.6); }
+  100% { transform: translateX(225%) scaleX(0.35); }
+}
+
+.notification-card__metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--db-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.notification-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--db-border-soft);
+}
+
+.notification-card__footer.is-inline-action {
+  margin-top: 2px;
+  padding-top: 0;
+  border-top: 0;
+  justify-content: flex-start;
+}
+
+.notification-card__footnote {
+  min-width: 0;
+  color: var(--db-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-card__btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--db-border);
+  background: var(--db-control-bg);
+  color: var(--db-text);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1),
+              background-color 140ms ease,
+              border-color 140ms ease,
+              color 140ms ease;
+}
+
+.notification-card__btn:hover:not(:disabled) {
+  background: var(--db-control-hover);
+  border-color: var(--db-accent);
+  color: var(--db-accent);
+}
+
+.notification-card__btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.notification-card__btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.notification-card__btn.is-primary {
+  border-color: transparent;
+  background: var(--db-accent);
+  color: #fff;
+}
+
+.notification-card__btn.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--db-accent) 88%, #000);
+  border-color: transparent;
+  color: #fff;
+}
+
+.notification-card__btn.is-danger:hover:not(:disabled) {
+  border-color: var(--db-danger);
+  color: var(--db-danger);
+}
+
+.notification-card__close:active {
+  transform: scale(0.94);
+}
+
 .notification-card__actions {
   display: flex;
   align-items: center;
@@ -545,14 +793,31 @@ function handleActionClick(item: NotificationRecord): void {
 
 .notification-card__action {
   height: auto;
-  min-height: 22px;
-  padding: 0 4px;
+  min-height: 26px;
+  padding: 0 6px;
   font-size: 12px;
   font-weight: 550;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.notification-card__action:active {
+  transform: scale(0.97);
 }
 
 .is-loading {
-  animation: rotating 1.4s linear infinite;
+  animation: rotating 0.85s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notification-card__progress-fill.is-indeterminate,
+  .is-loading {
+    animation: none;
+  }
+  .notification-card__progress-fill,
+  .notification-card__btn,
+  .notification-card__action {
+    transition-duration: 0.01ms;
+  }
 }
 </style>
 

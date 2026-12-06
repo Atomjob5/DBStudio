@@ -10,12 +10,28 @@ export interface NotificationAction {
   onClick: () => void;
   closeOnClick?: boolean;
   removeOnClick?: boolean;
+  variant?: "primary" | "default" | "danger";
+  disabled?: boolean;
+}
+
+export interface NotificationProgress {
+  percent: number;
+  indeterminate?: boolean;
+  metricLeft?: string;
+  metricRight?: string;
 }
 
 export interface NotificationRecord {
   id: string;
   title?: string;
+  badge?: string;
   message: string;
+  detail?: string;
+  footnote?: string;
+  elapsedText?: string;
+  progress?: NotificationProgress;
+  dismissible?: boolean;
+  pinnedActive?: boolean;
   tone: NotificationTone;
   priority: NotificationPriority;
   persist: boolean;
@@ -36,7 +52,14 @@ export interface NotificationRecord {
 export interface PushNotificationOptions {
   id?: string;
   title?: string;
+  badge?: string;
   message: string;
+  detail?: string;
+  footnote?: string;
+  elapsedText?: string;
+  progress?: NotificationProgress;
+  dismissible?: boolean;
+  pinnedActive?: boolean;
   tone?: NotificationTone;
   priority?: NotificationPriority;
   persist?: boolean;
@@ -56,7 +79,13 @@ export interface StatusNotificationInput {
   id: string;
   label?: string;
   title?: string;
+  badge?: string;
   message: string;
+  detail?: string;
+  footnote?: string;
+  elapsedText?: string;
+  progress?: NotificationProgress;
+  pinnedActive?: boolean;
   tone: NotificationTone;
   updatedAt?: number;
   priority?: NotificationPriority;
@@ -120,6 +149,14 @@ export const notificationRecords = computed<NotificationRecord[]>(() =>
 
 export const drawerNotifications = computed<NotificationRecord[]>(() =>
   records.value.filter((record) => record.persist).sort(compareNewestFirst)
+);
+
+export const activeDrawerNotifications = computed<NotificationRecord[]>(() =>
+  drawerNotifications.value.filter((record) => Boolean(record.pinnedActive))
+);
+
+export const historyDrawerNotifications = computed<NotificationRecord[]>(() =>
+  drawerNotifications.value.filter((record) => !record.pinnedActive)
 );
 
 export const visibleToastNotifications = computed<NotificationRecord[]>(() =>
@@ -333,7 +370,14 @@ function push(options: PushNotificationOptions): string {
   const record: InternalNotificationRecord = {
     id,
     title: options.title,
+    badge: options.badge,
     message: options.message,
+    detail: options.detail,
+    footnote: options.footnote,
+    elapsedText: options.elapsedText,
+    progress: options.progress,
+    dismissible: options.dismissible ?? true,
+    pinnedActive: options.pinnedActive ?? false,
     tone,
     priority,
     persist,
@@ -363,8 +407,9 @@ function push(options: PushNotificationOptions): string {
   return id;
 }
 
-function buildStatusSnapshot(tone: NotificationTone, title: string | undefined, message: string): string {
-  return `${tone}|${title ?? ""}|${message}`;
+function buildStatusSnapshot(tone: NotificationTone, title: string | undefined, message: string,
+                             pinnedActive?: boolean): string {
+  return `${tone}|${pinnedActive ? "1" : "0"}|${title ?? ""}|${message}`;
 }
 
 function resolveStatusPolicy(input: StatusNotificationInput) {
@@ -416,19 +461,33 @@ function resolveStatusPolicy(input: StatusNotificationInput) {
 
 function upsertStatus(input: StatusNotificationInput): void {
   const title = input.title ?? input.label;
-  const snapshot = buildStatusSnapshot(input.tone, title, input.message);
+  const snapshot = buildStatusSnapshot(input.tone, title, input.message, input.pinnedActive);
   if (dismissedStatusSnapshots.get(input.id) === snapshot) return;
 
   const existing = records.value.find((record) => record.id === input.id);
-  if (existing && existing.source === "status" && existing.statusSnapshot === snapshot) {
+  const samePhase = existing && existing.source === "status"
+    && existing.tone === input.tone
+    && Boolean(existing.pinnedActive) === Boolean(input.pinnedActive);
+  if (existing && existing.source === "status" && (existing.statusSnapshot === snapshot || (samePhase && input.pinnedActive))) {
     records.value = records.value.map((record) =>
       record.id === input.id
         ? {
             ...record,
+            title,
+            badge: input.badge,
+            message: input.message,
+            detail: input.detail,
+            footnote: input.footnote,
+            elapsedText: input.elapsedText,
+            progress: input.progress,
+            dismissible: input.dismissible ?? record.dismissible,
+            pinnedActive: input.pinnedActive ?? record.pinnedActive,
             action: input.action,
             onClick: input.onClick,
             onDismiss: input.onDismiss,
-            dismissOnToastClose: input.dismissOnToastClose ?? record.dismissOnToastClose
+            dismissOnToastClose: input.dismissOnToastClose ?? record.dismissOnToastClose,
+            statusSnapshot: snapshot,
+            updatedAt: input.updatedAt ?? Date.now()
           }
         : record
     );
@@ -442,14 +501,21 @@ function upsertStatus(input: StatusNotificationInput): void {
   const next: InternalNotificationRecord = {
     id: input.id,
     title,
+    badge: input.badge,
     message: input.message,
+    detail: input.detail,
+    footnote: input.footnote,
+    elapsedText: input.elapsedText,
+    progress: input.progress,
+    dismissible: input.dismissible ?? true,
+    pinnedActive: input.pinnedActive ?? false,
     tone: input.tone,
     priority: policy.priority,
     persist: true,
     read: policy.read,
     toastVisible: policy.toastVisible,
     createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
+    updatedAt: input.updatedAt ?? now,
     count: 1,
     durationMs: policy.durationMs,
     action: input.action,
@@ -536,10 +602,20 @@ export function markAllNotificationsRead(): void {
 }
 
 export function clearAllNotifications(): void {
-  clearAllToastTimers();
-  const snapshot = records.value;
-  records.value = [];
-  for (const record of snapshot) {
+  const kept: InternalNotificationRecord[] = [];
+  const cleared: InternalNotificationRecord[] = [];
+  for (const record of records.value) {
+    if (record.pinnedActive || record.dismissible === false) {
+      kept.push(record);
+    } else {
+      cleared.push(record);
+    }
+  }
+  for (const record of cleared) {
+    clearToastTimer(record.id);
+  }
+  records.value = kept;
+  for (const record of cleared) {
     if (record.source === "status" && record.statusSnapshot !== undefined) {
       dismissedStatusSnapshots.set(record.id, record.statusSnapshot);
     }
