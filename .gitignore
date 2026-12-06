@@ -17,8 +17,7 @@ out/
 **/target/
 **/build/
 .gradle/
-.mvn/local/
-.mvn/repository/
+/.mvn/
 
 # Node.js and frontend builds
 **/node_modules/
@@ -60,3 +59,4 @@ pnpm-debug.log*
 *.swo
 *~
 /.agents/
+/.workbuddy/
