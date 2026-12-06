@@ -706,8 +706,9 @@ function resolveWorkbookFileLabel(group: ExcelWorkbookGroup): string {
 const previewWorkbookDeck = computed(() => {
   const groups = excelWorkbookGroups.value;
   if (!hasWorkbookSplits.value) {
+    const firstKey = groups[0]?.targets[0]?.key ?? selectedTargets.value[0]?.key ?? "0";
     return [{
-      key: "wb-single",
+      key: `wb-${firstKey}`,
       index: 0,
       fileLabel: selectedTargets.value.length > 1 ? "results.xlsx" : "result.xlsx",
       sheetCount: excelSheetCount.value,
@@ -1338,6 +1339,7 @@ function handleRightAction(): void {
 
 /* Stage 2: Format */
 .wb-deck {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1355,13 +1357,14 @@ function handleRightAction(): void {
 .wb-deck.is-count-2 .wb-deck-slot {
   width: 256px;
 }
-.wb-deck.is-count-2 .wb-deck-slot + .wb-deck-slot {
+.wb-deck.is-count-2 .wb-deck-slot[data-pos="1"] {
   margin-left: -176px;
 }
 .wb-deck.is-count-3 .wb-deck-slot {
   width: 244px;
 }
-.wb-deck.is-count-3 .wb-deck-slot + .wb-deck-slot {
+.wb-deck.is-count-3 .wb-deck-slot[data-pos="1"],
+.wb-deck.is-count-3 .wb-deck-slot[data-pos="2"] {
   margin-left: -174px;
 }
 
