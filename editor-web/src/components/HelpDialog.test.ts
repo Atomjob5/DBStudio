@@ -10,7 +10,7 @@ describe("HelpDialog", () => {
   it("pre-selects initialVersion when opened from an upgrade prompt and resets on normal open", async () => {
     const wrapper = mount(HelpDialog, {
       attachTo: document.body,
-      props: { modelValue: true, initialVersion: "v1.5.4" },
+      props: { modelValue: true, initialVersion: "v1.5.6" },
       global: { plugins: [ElementPlus] }
     });
     await nextTick();
@@ -18,6 +18,7 @@ describe("HelpDialog", () => {
     const versionSelect = () => document.body.querySelector('select[aria-label="筛选功能版本"]') as HTMLSelectElement;
     expect(Array.from(versionSelect().options).map(option => option.textContent)).toEqual([
       "全部版本",
+      "v1.5.6",
       "v1.5.4",
       "v1.5.3",
       "v1.5.1",
@@ -26,7 +27,7 @@ describe("HelpDialog", () => {
       "v1.1.0",
       "v1.0.0"
     ]);
-    expect(versionSelect().value).toBe("v1.5.4");
+    expect(versionSelect().value).toBe("v1.5.6");
     expect(document.body.querySelectorAll(".help-reader li.matched").length).toBeGreaterThan(0);
 
     versionSelect().value = "v1.5.1";
