@@ -337,7 +337,9 @@
   <ConnectionDialog v-model="connectionDialog" :providers="connections.providers" :systems="connections.systems"
                     :environments="connections.environments" :profile="editingProfile" :initial-environment-id="profileEnvironmentId"
                     @saved="profileSaved" />
-  <HistoryDrawer v-model="historyDrawer" :load-query="openHistory" />
+  <HistoryDrawer v-model="historyDrawer" :load-query="openHistory"
+                 :current-profile-id="editors.active?.connection?.id || ''"
+                 :current-profile-name="editors.active?.connection?.name || ''" />
   <JdbcTaskManagerDrawer v-model="jdbcTaskManagerDrawer" />
   <SettingsDrawer v-model="settingsDrawer" :theme="app.themePreference" :resolved-theme="app.theme" :max-rows="settings.maxResultRows"
                   :auto-memory-reclaim-enabled="settings.autoMemoryReclaimEnabled" :memory-reclaim-threshold-rows="settings.memoryReclaimThresholdRows"

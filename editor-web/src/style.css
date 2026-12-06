@@ -360,11 +360,11 @@ textarea,
   background: var(--db-control-active);
   transition-duration: var(--duration-press, 75ms);
   transition-timing-function: var(--ease-apple-press, cubic-bezier(0.2, 0, 0, 1));
-  transform: scale(0.975);
+  transform: scale(0.97);
 }
 .el-button.is-text:active:not(.is-disabled),
 .el-button.is-circle:active:not(.is-disabled) {
-  transform: scale(0.93);
+  transform: scale(0.97);
 }
 .el-button.is-text,
 .el-button.is-link { background: transparent; border-color: transparent; }
@@ -562,10 +562,10 @@ textarea,
   animation: db-dialog-in var(--duration-dialog-in, 250ms) var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 .dialog-fade-leave-active {
-  animation: db-modal-backdrop-out var(--duration-dialog-out, 160ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)) both;
+  animation: db-modal-backdrop-out var(--duration-dialog-out, 160ms) cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 .dialog-fade-leave-active .el-overlay-dialog {
-  animation: db-dialog-out var(--duration-dialog-out, 160ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)) both;
+  animation: db-dialog-out var(--duration-dialog-out, 160ms) cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 @keyframes db-modal-backdrop-in {
   from { opacity: 0; }
@@ -592,11 +592,11 @@ textarea,
               opacity 220ms var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) !important;
 }
 .el-drawer-fade-leave-active {
-  transition: background-color var(--duration-drawer-out, 195ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)) !important;
+  transition: background-color var(--duration-drawer-out, 180ms) cubic-bezier(0.23, 1, 0.32, 1) !important;
 }
 .el-drawer-fade-leave-active .el-drawer {
-  transition: transform var(--duration-drawer-out, 195ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)),
-              opacity var(--duration-drawer-out, 195ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)) !important;
+  transition: transform var(--duration-drawer-out, 180ms) cubic-bezier(0.23, 1, 0.32, 1),
+              opacity var(--duration-drawer-out, 180ms) cubic-bezier(0.23, 1, 0.32, 1) !important;
 }
 
 .el-zoom-in-top-enter-active,
@@ -604,14 +604,14 @@ textarea,
 .el-zoom-in-center-enter-active {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
-  transition: opacity var(--duration-menu-in, 170ms) var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)),
-              transform var(--duration-menu-in, 170ms) var(--ease-apple-out, cubic-bezier(0.16, 1, 0.3, 1)) !important;
+  transition: opacity var(--duration-menu-in, 170ms) cubic-bezier(0.23, 1, 0.32, 1),
+              transform var(--duration-menu-in, 170ms) cubic-bezier(0.23, 1, 0.32, 1) !important;
 }
 .el-zoom-in-top-leave-active,
 .el-zoom-in-bottom-leave-active,
 .el-zoom-in-center-leave-active {
-  transition: opacity var(--duration-menu-out, 110ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)),
-              transform var(--duration-menu-out, 110ms) var(--ease-apple-in, cubic-bezier(0.4, 0, 1, 1)) !important;
+  transition: opacity var(--duration-menu-out, 120ms) cubic-bezier(0.23, 1, 0.32, 1),
+              transform var(--duration-menu-out, 120ms) cubic-bezier(0.23, 1, 0.32, 1) !important;
 }
 .el-zoom-in-top-enter-from,
 .el-zoom-in-top-leave-to {
@@ -715,6 +715,7 @@ textarea,
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-property: opacity, color, background-color, border-color !important;
+    transition-duration: 150ms !important;
   }
 }

@@ -47,7 +47,10 @@ class QueryHistoryRepositoryTest {
                     "2026-10-14T07:00:00Z", "FAILED", "QUERY");
             assertEquals(1006L, search(repository, "ALL").get("total"));
             assertEquals(6, items(repository.search("", "ALL", null, null, "", "", "", 21, 50)).size());
-            assertEquals(1L, repository.search("select 0", "ALL", null, null, "", "", "", 1, 50).get("total"));
+            // Exact phrase with double quotes matches only "select 0" (not select 10 / 100 / 1000).
+            assertEquals(1L, repository.search("\"select 0\"", "ALL", null, null, "", "", "", 1, 50).get("total"));
+            // Whitespace-separated multi-term AND matches order-independently in sql_text.
+            assertEquals(1L, repository.search("1004 sel", "ALL", null, null, "", "", "", 1, 50).get("total"));
             Map<String, Object> row = items(repository.search("%_NEEDLE", "ALL", null, null, "", "", "", 1, 50)).get(0);
             assertFalse(row.containsKey("sql")); assertFalse(row.containsKey("errorMessage"));
             assertEquals(240, ((String) row.get("sqlPreview")).length());
@@ -135,6 +138,46 @@ class QueryHistoryRepositoryTest {
             add(repository, "select 2", "2026-10-14T07:00:00Z", "SUCCESS", "QUERY");
             assertEquals(5000L, search(repository, "ALL").get("total")); assertNull(repository.detail(1));
             assertNotNull(repository.detail(5001));
+        }
+    }
+
+    @Test void classifiesLargeLegacyBacklogInBatchesAndSupportsStatusSortAndDelete() throws Exception {
+        try (AppDatabase database = new AppDatabase(directory)) {
+            database.connection().setAutoCommit(false);
+            try (PreparedStatement insert = database.connection().prepareStatement(
+                    "INSERT INTO query_history(profile_id,catalog_name,sql_text,executed_at,duration_ms,status,error_message) VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                for (int i = 0; i < 600; i++) {
+                    insert.setString(1, profileId.toString());
+                    insert.setString(2, i == 599 ? "billing_db" : "orders");
+                    insert.setString(3, i % 2 == 0 ? "select " + i : "update t set n=" + i);
+                    insert.setString(4, "2026-10-14T06:00:00.000000000Z");
+                    insert.setLong(5, i == 0 ? 9500L : 10L);
+                    insert.setString(6, i == 0 ? "CANCELLED" : (i == 1 ? "FAILED" : "SUCCESS"));
+                    insert.setString(7, i == 1 ? "ORA-01031 insufficient privileges" : null);
+                    insert.addBatch();
+                }
+                insert.executeBatch();
+                database.connection().commit();
+            } finally {
+                database.connection().setAutoCommit(true);
+            }
+            QueryHistoryRepository repository = new QueryHistoryRepository(database);
+            repository.classifyLegacy(id -> new MySqlDialect());
+            // Second call returns immediately via in-memory flag.
+            repository.classifyLegacy(id -> { throw new AssertionError("should not re-run"); });
+            assertEquals(300L, search(repository, "QUERY").get("total"));
+            assertEquals(300L, search(repository, "DATA_CHANGE").get("total"));
+            assertEquals(1L, repository.search("", "ALL", "CANCELLED", null, null, "", "", "", "executedAt", "desc", 1, 50).get("total"));
+            assertEquals(1L, repository.search("update 599", "ALL", "ALL", null, null, "", "", "", "executedAt", "desc", 1, 50).get("total"));
+            assertEquals(0L, repository.search("ORA-01031", "ALL", "ALL", null, null, "", "", "", "executedAt", "desc", 1, 50).get("total"));
+            assertEquals(0L, repository.search("billing_db", "ALL", "ALL", null, null, "", "", "", "executedAt", "desc", 1, 50).get("total"));
+            Map<String, Object> slowest = items(repository.search("", "ALL", "ALL", null, null, "", "", "", "durationMs", "desc", 1, 50)).get(0);
+            assertEquals(9500L, slowest.get("durationMs"));
+            assertTrue(repository.delete(Long.parseLong((String) slowest.get("id"))));
+            assertEquals(599L, search(repository, "ALL").get("total"));
+            assertEquals(599, repository.clear());
+            assertEquals(0L, search(repository, "ALL").get("total"));
+            assertTrue(repository.filters().isEmpty());
         }
     }
 }

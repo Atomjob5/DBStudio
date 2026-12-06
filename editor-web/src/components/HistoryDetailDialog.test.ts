@@ -18,6 +18,7 @@ beforeEach(() => { request.mockReset().mockResolvedValue(record); copy.mockReset
 describe("history detail dialog", () => {
   it("shows full SQL and error, copies them and closes after successful loading", async () => {
     const loadQuery = vi.fn(async () => undefined), wrapper = render(loadQuery); await flushPromises();
+    expect(wrapper.getComponent({ name: "ElDialog" }).props("closeOnClickModal")).toBe(true);
     expect(request).toHaveBeenCalledWith("history.detail", { id: "4" });
     expect(wrapper.text()).toContain("混合脚本"); expect(wrapper.text()).toContain("订单系统");
     expect(wrapper.text()).toContain("syntax error"); expect(wrapper.get(".history-sql-view").text()).toBe(record.sql);
@@ -40,5 +41,13 @@ describe("history detail dialog", () => {
     const wrapper = render(vi.fn(async () => { throw new Error("创建失败"); })); await flushPromises();
     await wrapper.findAll("button").find(item => item.text() === "载入新查询")!.trigger("click"); await flushPromises();
     expect(wrapper.emitted("loaded")).toBeUndefined(); expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+  });
+  it("deletes an entry and emits deleted", async () => {
+    const wrapper = render(); await flushPromises();
+    request.mockResolvedValueOnce({ deleted: true });
+    await wrapper.findAll("button").find(item => item.text() === "删除")!.trigger("click"); await flushPromises();
+    expect(request).toHaveBeenCalledWith("history.delete", { id: "4" });
+    expect(wrapper.emitted("deleted")).toEqual([["4"]]);
+    expect(wrapper.emitted("update:modelValue")).toEqual([[false]]);
   });
 });

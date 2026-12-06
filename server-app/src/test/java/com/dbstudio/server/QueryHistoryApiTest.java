@@ -72,12 +72,16 @@ class QueryHistoryApiTest {
         List<Map<String, Object>> options = http.exchange(url("/api/v1/history/filters"), HttpMethod.GET,
                 new HttpEntity<Void>(headers), List.class).getBody();
         assertTrue(options.stream().anyMatch(item -> "history-system".equals(item.get("systemId"))));
-        for (String filter : Arrays.asList("category=INVALID", "page=0", "pageSize=101", "from=bad-date",
+        for (String filter : Arrays.asList("category=INVALID", "status=INVALID", "sortBy=bad", "sortDir=sideways", "page=0", "pageSize=101", "from=bad-date",
                 "from=2026-10-15T00:00:00Z&to=2026-10-14T00:00:00Z")) {
             ResponseEntity<String> invalid = http.exchange(url("/api/v1/history/search?" + filter), HttpMethod.GET,
                     new HttpEntity<Void>(headers), String.class);
             assertEquals(HttpStatus.BAD_REQUEST, invalid.getStatusCode()); assertTrue(invalid.getBody().contains("INVALID_HISTORY_FILTER"));
         }
+        ResponseEntity<Map> deleted = http.exchange(url("/api/v1/history/" + row.get("id")), HttpMethod.DELETE,
+                new HttpEntity<Void>(headers), Map.class);
+        assertEquals(HttpStatus.OK, deleted.getStatusCode());
+        assertEquals(Boolean.TRUE, deleted.getBody().get("deleted"));
         ResponseEntity<String> missing = http.exchange(url("/api/v1/history/999999"), HttpMethod.GET, new HttpEntity<Void>(headers), String.class);
         assertTrue(missing.getBody().contains("HISTORY_NOT_FOUND"));
         assertEquals(HttpStatus.UNAUTHORIZED, http.getForEntity(url("/api/v1/history/search"), String.class).getStatusCode());

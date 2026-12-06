@@ -1,6 +1,6 @@
 import type { MockRequestHandler } from "./rpc";
 import type { HistoryEntry, HistoryCategory, WorkspaceSummary } from "../types";
-import { historyContextId } from "../history";
+import { historyContextId, parseHistoryKeywords } from "../history";
 import { DEFAULT_SHORTCUT_BINDINGS, serializeShortcutBindings } from "../shortcuts";
 import { DEFAULT_COLOR_SCHEMES, serializeColorSchemeSettings } from "../appearance";
 import type { JvmMetrics } from "../jvmResources";
@@ -400,18 +400,35 @@ export const developmentMockRequest: MockRequestHandler = async (type, payload, 
     if (!entry) throw new Error("历史记录已过期或不存在，请刷新列表");
     return entry;
   }
+  if (type === "history.delete") {
+    const idx = mockHistory.findIndex(item => item.id === String(payload.id));
+    if (idx >= 0) mockHistory.splice(idx, 1);
+    return { deleted: idx >= 0 };
+  }
+  if (type === "history.clear") {
+    const deletedCount = mockHistory.length;
+    mockHistory.splice(0, mockHistory.length);
+    return { deletedCount };
+  }
   if (type === "history.filters") return mockHistory.map(({ systemId, systemName, environmentId, environmentName, profileId, profileName }) =>
     ({ systemId, systemName, environmentId, environmentName, profileId, profileName }));
   if (type === "history.search") {
-    const matching = mockHistory.filter(entry => (!payload.keyword || entry.sql.toLowerCase().includes(String(payload.keyword).toLowerCase()))
+    const tokens = parseHistoryKeywords(String(payload.keyword ?? "")).map(t => t.toLowerCase());
+    const matching = mockHistory.filter(entry => (!tokens.length
+        || tokens.every(token => entry.sql.toLowerCase().includes(token)))
+      && (!payload.status || payload.status === "ALL" || entry.status === payload.status)
       && (!payload.category || payload.category === "ALL" || (payload.category === "FAILED" ? entry.status === "FAILED" : entry.categories.includes(payload.category as HistoryCategory)))
       && (!payload.from || Date.parse(entry.executedAt) >= Date.parse(String(payload.from)))
       && (!payload.to || Date.parse(entry.executedAt) < Date.parse(String(payload.to)))
       && ["systemId", "environmentId", "profileId"].every(key => !payload[key]
         || historyContextId(entry[key as "systemId" | "environmentId" | "profileId"]) === payload[key]));
+    const dir = payload.sortDir === "asc" ? 1 : -1;
+    const sorted = [...matching].sort((a, b) => payload.sortBy === "durationMs"
+      ? (a.durationMs - b.durationMs) * dir
+      : (Date.parse(a.executedAt) - Date.parse(b.executedAt)) * dir);
     const size = Number(payload.pageSize ?? 50), offset = (Number(payload.page ?? 1) - 1) * size;
-    return { items: matching.slice(offset, offset + size).map(({ sql, errorMessage: _error, ...entry }) =>
-      ({ ...entry, sqlPreview: sql.slice(0, 240) })), total: matching.length };
+    return { items: sorted.slice(offset, offset + size).map(({ sql, errorMessage: _error, ...entry }) =>
+      ({ ...entry, sqlPreview: sql.slice(0, 240) })), total: sorted.length };
   }
   if (type === "query.explain") {
     const editorId = String(payload.editorId), executionId = crypto.randomUUID();

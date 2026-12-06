@@ -823,6 +823,9 @@ export interface QueryExecutionSource {
 
 export type HistoryCategory = "QUERY" | "DATA_CHANGE" | "STRUCTURE_CHANGE" | "OTHER";
 export type HistoryQuickFilter = "ALL" | "FAILED" | Exclude<HistoryCategory, "OTHER">;
+export type HistoryStatusFilter = "ALL" | "SUCCESS" | "FAILED" | "CANCELLED";
+export type HistorySortBy = "executedAt" | "durationMs";
+export type HistorySortDir = "asc" | "desc";
 export interface HistoryContext {
   systemId?: string | null;
   systemName?: string | null;

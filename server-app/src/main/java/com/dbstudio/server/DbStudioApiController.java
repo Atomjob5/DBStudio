@@ -243,6 +243,12 @@ public final class DbStudioApiController {
         this.mcpJdbcPool = mcpJdbcPool;
         this.mcpSessionRegistry = mcpSessionRegistry;
         this.mcpJsonRpcHandler = mcpJsonRpcHandler;
+        Thread legacyClassifier = new Thread(() -> {
+            try { prepareHistory(); }
+            catch (Exception error) { LOG.warn("后台补全旧查询历史分类失败 errorType={}", error.getClass().getSimpleName()); }
+        }, "dbstudio-history-classifier");
+        legacyClassifier.setDaemon(true);
+        legacyClassifier.start();
     }
 
     @PutMapping("/workspaces/{workspaceId}")
@@ -1751,11 +1757,18 @@ public final class DbStudioApiController {
     @GetMapping("/history/search")
     public Map<String, Object> searchHistory(@RequestParam(defaultValue = "") String keyword,
             @RequestParam(defaultValue = "ALL") String category,
+            @RequestParam(defaultValue = "ALL") String status,
             @RequestParam(defaultValue = "") String from, @RequestParam(defaultValue = "") String to,
             @RequestParam(defaultValue = "") String systemId, @RequestParam(defaultValue = "") String environmentId,
-            @RequestParam(defaultValue = "") String profileId, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "") String profileId,
+            @RequestParam(defaultValue = "executedAt") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDir,
+            @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "50") int pageSize) throws SQLException {
         if (!Arrays.asList("ALL", "QUERY", "DATA_CHANGE", "STRUCTURE_CHANGE", "FAILED").contains(category)
+                || !Arrays.asList("ALL", "SUCCESS", "FAILED", "CANCELLED").contains(status)
+                || !Arrays.asList("executedAt", "durationMs").contains(sortBy)
+                || !Arrays.asList("asc", "desc").contains(sortDir)
                 || page < 1 || pageSize < 1 || pageSize > 100) {
             throw new ApiException("INVALID_HISTORY_FILTER", "查询历史筛选条件无效");
         }
@@ -1764,7 +1777,7 @@ public final class DbStudioApiController {
             throw new ApiException("INVALID_HISTORY_FILTER", "结束时间必须晚于开始时间");
         }
         prepareHistory();
-        return history.search(keyword, category, start, end, systemId, environmentId, profileId, page, pageSize);
+        return history.search(keyword, category, status, start, end, systemId, environmentId, profileId, sortBy, sortDir, page, pageSize);
     }
 
     @GetMapping("/history/filters")
@@ -1776,6 +1789,18 @@ public final class DbStudioApiController {
         Map<String, Object> entry = history.detail(id);
         if (entry == null) throw new ApiException("HISTORY_NOT_FOUND", "历史记录已过期或不存在，请刷新列表");
         return entry;
+    }
+
+    @DeleteMapping("/history/{id}")
+    public Map<String, Object> deleteHistory(@PathVariable long id) throws SQLException {
+        boolean deleted = history.delete(id);
+        return ApiPayloads.map("deleted", deleted);
+    }
+
+    @DeleteMapping("/history")
+    public Map<String, Object> clearHistory() throws SQLException {
+        int deletedCount = history.clear();
+        return ApiPayloads.map("deletedCount", deletedCount);
     }
 
     private static Instant historyInstant(String value) {

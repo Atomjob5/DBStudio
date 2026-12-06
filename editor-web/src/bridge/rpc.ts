@@ -131,13 +131,13 @@ export class RpcClient {
     this.startReconnect(); await this.waitUntilReady(timeoutMs); await this.probe();
   }
 
-  async request<T>(type: string, payload: unknown = {}, timeoutMs = 30_000): Promise<T> {
+  async request<T>(type: string, payload: unknown = {}, timeoutMs = 30_000, signal?: AbortSignal): Promise<T> {
     await this.readyPromise;
     const body = (payload ?? {}) as Record<string, unknown>;
     if (this.mock) return await this.mock(type, body, this.emitBound) as T;
     const route = this.route(type, body);
     try {
-      const result = await this.fetchJson<T>(route.path, route.method, route.body, timeoutMs);
+      const result = await this.fetchJson<T>(route.path, route.method, route.body, timeoutMs, true, false, signal);
       return result;
     } catch (error) {
       const code = (error as RpcError).code;
@@ -483,7 +483,7 @@ export class RpcClient {
   private route(type: string, body: Record<string, unknown>): { path: string; method: string; body?: unknown } {
     if (!this.workspaceId && ![
       "settings.get", "settings.update",
-      "history.list", "history.search", "history.detail", "history.filters",
+      "history.list", "history.search", "history.detail", "history.filters", "history.delete", "history.clear",
       "mcp.config.get", "mcp.config.update", "mcp.token.reveal", "mcp.token.rotate",
       "mcp.sessions.list", "mcp.sessions.remove", "mcp.sessions.clear"
     ].includes(type)) {
@@ -576,12 +576,14 @@ export class RpcClient {
       case "sql.complete": return { path: `${ws}/sql/completions?prefix=${encodeURIComponent(String(body.prefix ?? ""))}&editorId=${editorId}`, method: "GET" };
       case "history.search": {
         const params = new URLSearchParams();
-        for (const key of ["keyword", "category", "from", "to", "systemId", "environmentId", "profileId", "page", "pageSize"]) {
+        for (const key of ["keyword", "category", "status", "from", "to", "systemId", "environmentId", "profileId", "sortBy", "sortDir", "page", "pageSize"]) {
           if (body[key] != null && body[key] !== "") params.set(key, String(body[key]));
         }
         return { path: `/api/v1/history/search?${params}`, method: "GET" };
       }
       case "history.detail": return { path: `/api/v1/history/${encodeURIComponent(String(body.id))}`, method: "GET" };
+      case "history.delete": return { path: `/api/v1/history/${encodeURIComponent(String(body.id))}`, method: "DELETE" };
+      case "history.clear": return { path: "/api/v1/history", method: "DELETE" };
       case "history.filters": return { path: "/api/v1/history/filters", method: "GET" };
       case "history.list": return { path: `/api/v1/history?limit=${encodeURIComponent(String(body.limit ?? 200))}`, method: "GET" };
       case "settings.get": return { path: "/api/v1/settings", method: "GET" };
@@ -607,8 +609,13 @@ export class RpcClient {
   }
 
   private async fetchJson<T>(path: string, method: string, body?: unknown, timeoutMs = 30_000,
-                             _authenticated = true, keepalive = false): Promise<T> {
-    const controller = new AbortController(); const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+                             _authenticated = true, keepalive = false, externalSignal?: AbortSignal): Promise<T> {
+    if (externalSignal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = window.setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    const onExternalAbort = (): void => controller.abort();
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
     try {
       const multipart = body instanceof FormData;
       const headers: Record<string, string> = {};
@@ -624,9 +631,15 @@ export class RpcClient {
       }
       return data as T;
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") throw new Error(`请求超时：${path}`);
+      if (error instanceof DOMException && error.name === "AbortError") {
+        if (timedOut && !externalSignal?.aborted) throw new Error(`请求超时：${path}`);
+        throw error;
+      }
       throw error;
-    } finally { window.clearTimeout(timer); }
+    } finally {
+      window.clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    }
   }
 
   private async fetchBlob(path: string, method: string, body?: unknown, timeoutMs = 30_000): Promise<Blob> {
