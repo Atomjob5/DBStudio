@@ -2504,10 +2504,11 @@ public final class DbStudioApiController {
         };
         boolean multi = targets.size() > 1;
         boolean zipCsv = multi && "csv".equals(format);
+        boolean zipExcel = "excel".equals(format) && ResultExportService.groupExcelWorkbooks(targets).size() > 1;
         String prefix = "full".equals(scope)
                 ? (multi ? "dbstudio-full-results" : "dbstudio-full-result")
                 : (multi ? "dbstudio-results" : "dbstudio-result");
-        String extension = zipCsv ? ".zip" : "excel".equals(format) ? ".xlsx" : "sql".equals(format) ? ".sql" : ".csv";
+        String extension = (zipCsv || zipExcel) ? ".zip" : "excel".equals(format) ? ".xlsx" : "sql".equals(format) ? ".sql" : ".csv";
         try { return resultExportResponse(prefix + extension, format, responseBody); }
         catch (RuntimeException failure) { abandonBeforeStart.run(); throw failure; }
     }
@@ -2577,10 +2578,11 @@ public final class DbStudioApiController {
 
         final boolean multi = targets.size() > 1;
         final boolean zipCsv = multi && "csv".equals(format);
+        final boolean zipExcel = "excel".equals(format) && ResultExportService.groupExcelWorkbooks(targets).size() > 1;
         final String prefix = "full".equals(scope)
                 ? (multi ? "dbstudio-full-results" : "dbstudio-full-result")
                 : (multi ? "dbstudio-results" : "dbstudio-result");
-        final String extension = zipCsv ? ".zip" : "excel".equals(format) ? ".xlsx" : "sql".equals(format) ? ".sql" : ".csv";
+        final String extension = (zipCsv || zipExcel) ? ".zip" : "excel".equals(format) ? ".xlsx" : "sql".equals(format) ? ".sql" : ".csv";
         final String filename = prefix + extension;
         final String connectionName = context.profile().name() == null ? "" : context.profile().name().trim();
         final String taskId = UUID.randomUUID().toString();
@@ -3825,9 +3827,12 @@ public final class DbStudioApiController {
                 ? exportIndices(body, "columnIndices", source.columns().size(), "字段", false) : allIndices(source.columns().size());
         final String title = ApiPayloads.text(body, "title").trim();
         final String sheetName = ApiPayloads.text(body, "sheetName").trim();
+        final Object rawWorkbookIndex = body == null ? null : body.get("workbookIndex");
+        final int workbookIndex = rawWorkbookIndex == null ? 0 : exportIndex(rawWorkbookIndex, "工作簿");
+        if (workbookIndex < 0) throw new ApiException("INVALID_EXPORT_OPTIONS", "工作簿序号无效");
         final List<String> columnRemarks = parseColumnRemarks(body);
         executionIds.add(executionId);
-        return new ResultExportService.ExportTarget(source, title, sheetName, rows, columns, columnRemarks);
+        return new ResultExportService.ExportTarget(source, title, sheetName, workbookIndex, rows, columns, columnRemarks);
     }
 
     private static boolean parseIncludeSourceSql(Object raw) {

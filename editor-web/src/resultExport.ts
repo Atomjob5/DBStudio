@@ -194,12 +194,13 @@ export interface ExcelSheetNameEntry {
   key: string;
   defaultLabel: string;
   customName: string;
+  workbookIndex?: number;
 }
 
 export function validateExcelSheetNames(entries: readonly ExcelSheetNameEntry[],
                                         includeSourceSql: boolean): Record<string, string> {
   const errors: Record<string, string> = {};
-  const seenByLower = new Map<string, string[]>();
+  const seenByWorkbookAndName = new Map<string, string[]>();
 
   for (const entry of entries) {
     const effective = entry.customName.trim() || entry.defaultLabel.trim() || "结果";
@@ -212,16 +213,16 @@ export function validateExcelSheetNames(entries: readonly ExcelSheetNameEntry[],
     } else if (includeSourceSql && effective.toLowerCase() === EXCEL_SQL_SHEET_NAME.toLowerCase()) {
       errors[entry.key] = "与原始 SQL 页签重名";
     }
-    const lower = effective.toLowerCase();
-    const bucket = seenByLower.get(lower);
+    const dedupKey = `${entry.workbookIndex ?? 0}::${effective.toLowerCase()}`;
+    const bucket = seenByWorkbookAndName.get(dedupKey);
     if (bucket) {
       bucket.push(entry.key);
     } else {
-      seenByLower.set(lower, [entry.key]);
+      seenByWorkbookAndName.set(dedupKey, [entry.key]);
     }
   }
 
-  for (const keys of seenByLower.values()) {
+  for (const keys of seenByWorkbookAndName.values()) {
     if (keys.length > 1) {
       for (const key of keys) {
         if (!errors[key]) {

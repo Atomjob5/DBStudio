@@ -153,5 +153,15 @@ describe("resultExport helpers", () => {
       b: "与其他 Sheet 重名",
       c: "与原始 SQL 页签重名"
     });
+
+    // Identical sheet names are allowed across different split workbooks
+    expect(validateExcelSheetNames([
+      { key: "a", defaultLabel: "结果 1", customName: "Orders", workbookIndex: 0 },
+      { key: "b", defaultLabel: "结果 2", customName: "orders", workbookIndex: 1 },
+      { key: "c", defaultLabel: "结果 3", customName: "Orders", workbookIndex: 1 }
+    ], false)).toEqual({
+      b: "与其他 Sheet 重名",
+      c: "与其他 Sheet 重名"
+    });
   });
 });

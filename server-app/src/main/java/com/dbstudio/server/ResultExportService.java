@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -111,20 +112,27 @@ public final class ResultExportService {
         private final StatementResult source;
         private final String title;
         private final String sheetName;
+        private final int workbookIndex;
         private final List<Integer> rowIndices;
         private final List<Integer> columnIndices;
         private final List<String> columnRemarks;
 
         public ExportTarget(StatementResult source, String title, List<Integer> rowIndices,
                             List<Integer> columnIndices, List<String> columnRemarks) {
-            this(source, title, "", rowIndices, columnIndices, columnRemarks);
+            this(source, title, "", 0, rowIndices, columnIndices, columnRemarks);
         }
 
         public ExportTarget(StatementResult source, String title, String sheetName, List<Integer> rowIndices,
                             List<Integer> columnIndices, List<String> columnRemarks) {
+            this(source, title, sheetName, 0, rowIndices, columnIndices, columnRemarks);
+        }
+
+        public ExportTarget(StatementResult source, String title, String sheetName, int workbookIndex,
+                            List<Integer> rowIndices, List<Integer> columnIndices, List<String> columnRemarks) {
             this.source = source;
             this.title = title == null ? "" : title.trim();
             this.sheetName = sheetName == null ? "" : sheetName.trim();
+            this.workbookIndex = Math.max(0, workbookIndex);
             this.rowIndices = rowIndices == null ? Collections.<Integer>emptyList() : rowIndices;
             this.columnIndices = columnIndices == null ? Collections.<Integer>emptyList() : columnIndices;
             this.columnRemarks = columnRemarks == null ? Collections.<String>emptyList() : columnRemarks;
@@ -142,6 +150,10 @@ public final class ResultExportService {
             return sheetName;
         }
 
+        public int workbookIndex() {
+            return workbookIndex;
+        }
+
         public List<Integer> rowIndices() {
             return rowIndices;
         }
@@ -153,6 +165,24 @@ public final class ResultExportService {
         public List<String> columnRemarks() {
             return columnRemarks;
         }
+    }
+
+    /** 按工作簿序号对 Excel 导出目标分组，保持原有顺序。 */
+    public static List<List<ExportTarget>> groupExcelWorkbooks(List<ExportTarget> targets) {
+        if (targets == null || targets.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<Integer, List<ExportTarget>> grouped = new LinkedHashMap<Integer, List<ExportTarget>>();
+        for (ExportTarget target : targets) {
+            int key = target.workbookIndex();
+            List<ExportTarget> bucket = grouped.get(key);
+            if (bucket == null) {
+                bucket = new ArrayList<ExportTarget>();
+                grouped.put(key, bucket);
+            }
+            bucket.add(target);
+        }
+        return new ArrayList<List<ExportTarget>>(grouped.values());
     }
 
     public void writeLoaded(StatementResult result, OutputStream output, String format,
@@ -314,14 +344,46 @@ public final class ResultExportService {
             totalExpected += target.rowIndices().size();
         }
         ProgressReporter reporter = new ProgressReporter(observer, totalExpected);
+        List<List<ExportTarget>> workbookGroups = groupExcelWorkbooks(targets);
+        long[] writtenRows = new long[] { 0L };
+        int[] totalSheets = new int[] { 0 };
+        if (workbookGroups.size() <= 1) {
+            writeLoadedExcelWorkbook(targets, output, options, includeSourceSql, observer, reporter,
+                    writtenRows, totalSheets, true);
+            return new ExportSummary(writtenRows[0], Math.max(1, totalSheets[0]));
+        }
+        ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8);
+        Set<String> usedEntries = new HashSet<String>();
+        for (int groupIndex = 0; groupIndex < workbookGroups.size(); groupIndex++) {
+            checkCancelled(observer);
+            List<ExportTarget> group = workbookGroups.get(groupIndex);
+            String entryName = uniqueZipExcelEntryName(group, groupIndex, usedEntries);
+            zip.putNextEntry(new ZipEntry(entryName));
+            writeLoadedExcelWorkbook(group, new NonClosingOutputStream(zip), options, includeSourceSql, observer,
+                    reporter, writtenRows, totalSheets, false);
+            zip.closeEntry();
+            int packPercent = ((groupIndex + 1) * 90) / workbookGroups.size();
+            observer.onProgress(writtenRows[0], Math.max(1, totalSheets[0]), "packing", packPercent);
+        }
+        zip.finish();
+        observer.onProgress(writtenRows[0], Math.max(1, totalSheets[0]), "packing", 100);
+        return new ExportSummary(writtenRows[0], Math.max(1, totalSheets[0]));
+    }
+
+    private void writeLoadedExcelWorkbook(List<ExportTarget> targets, OutputStream output,
+                                          ResultExportHeaderOptions options,
+                                          boolean includeSourceSql,
+                                          ExportObserver observer,
+                                          ProgressReporter reporter,
+                                          long[] writtenRows,
+                                          int[] totalSheets,
+                                          boolean reportPacking) throws IOException {
         SXSSFWorkbook workbook = new SXSSFWorkbook(100);
         workbook.setCompressTempFiles(true);
         try {
             ExcelStylePalette palette = new ExcelStylePalette(workbook, options);
             Set<String> usedSheetNames = new HashSet<String>();
             List<SqlSheetEntry> sqlEntries = new ArrayList<SqlSheetEntry>(targets.size());
-            long writtenRows = 0L;
-            int totalSheets = 0;
             for (int index = 0; index < targets.size(); index++) {
                 checkCancelled(observer);
                 ExportTarget target = targets.get(index);
@@ -341,26 +403,29 @@ public final class ResultExportService {
                 String baseSheetName = resolveExcelBaseName(preferredName, index, targets.size());
                 SheetState state = new SheetState(workbook, palette, layout, options,
                         target.columnIndices().size(), baseSheetName, usedSheetNames);
-                int baseSheets = totalSheets;
+                int baseSheets = totalSheets[0];
                 sqlEntries.add(new SqlSheetEntry(state.firstSheetName(), result.sql()));
                 for (Integer rowIndex : target.rowIndices()) {
                     checkCancelled(observer);
                     int beforeSheets = state.sheetCount();
                     state.write(valueAt(result.rows().get(rowIndex), target.columnIndices()));
-                    writtenRows++;
-                    totalSheets = baseSheets + state.sheetCount();
-                    reporter.onRow(writtenRows, totalSheets, state.sheetCount() > beforeSheets);
+                    writtenRows[0]++;
+                    totalSheets[0] = baseSheets + state.sheetCount();
+                    reporter.onRow(writtenRows[0], totalSheets[0], state.sheetCount() > beforeSheets);
                 }
-                totalSheets = baseSheets + state.sheetCount();
+                totalSheets[0] = baseSheets + state.sheetCount();
             }
             if (includeSourceSql) {
                 appendSourceSqlSheet(workbook, palette, sqlEntries, usedSheetNames);
             }
             checkCancelled(observer);
-            observer.onProgress(writtenRows, Math.max(1, totalSheets), "packing", 50);
+            if (reportPacking) {
+                observer.onProgress(writtenRows[0], Math.max(1, totalSheets[0]), "packing", 50);
+            }
             workbook.write(output);
-            observer.onProgress(writtenRows, Math.max(1, totalSheets), "packing", 100);
-            return new ExportSummary(writtenRows, Math.max(1, totalSheets));
+            if (reportPacking) {
+                observer.onProgress(writtenRows[0], Math.max(1, totalSheets[0]), "packing", 100);
+            }
         } finally {
             workbook.dispose();
             workbook.close();
@@ -372,14 +437,46 @@ public final class ResultExportService {
                                                 boolean includeSourceSql,
                                                 ExportObserver observer) throws SQLException, IOException {
         ProgressReporter reporter = new ProgressReporter(observer, -1L);
+        List<List<ExportTarget>> workbookGroups = groupExcelWorkbooks(targets);
+        long[] writtenRows = new long[] { 0L };
+        int[] totalSheets = new int[] { 0 };
+        if (workbookGroups.size() <= 1) {
+            writeFullExcelWorkbook(session, targets, output, options, includeSourceSql, observer, reporter,
+                    writtenRows, totalSheets, true);
+            return new ExportSummary(writtenRows[0], Math.max(1, totalSheets[0]));
+        }
+        ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8);
+        Set<String> usedEntries = new HashSet<String>();
+        for (int groupIndex = 0; groupIndex < workbookGroups.size(); groupIndex++) {
+            checkCancelled(observer);
+            List<ExportTarget> group = workbookGroups.get(groupIndex);
+            String entryName = uniqueZipExcelEntryName(group, groupIndex, usedEntries);
+            zip.putNextEntry(new ZipEntry(entryName));
+            writeFullExcelWorkbook(session, group, new NonClosingOutputStream(zip), options, includeSourceSql, observer,
+                    reporter, writtenRows, totalSheets, false);
+            zip.closeEntry();
+            int packPercent = ((groupIndex + 1) * 90) / workbookGroups.size();
+            observer.onProgress(writtenRows[0], Math.max(1, totalSheets[0]), "packing", packPercent);
+        }
+        zip.finish();
+        observer.onProgress(writtenRows[0], Math.max(1, totalSheets[0]), "packing", 100);
+        return new ExportSummary(writtenRows[0], Math.max(1, totalSheets[0]));
+    }
+
+    private void writeFullExcelWorkbook(DatabaseSession session, List<ExportTarget> targets, OutputStream output,
+                                        ResultExportHeaderOptions options,
+                                        boolean includeSourceSql,
+                                        ExportObserver observer,
+                                        ProgressReporter reporter,
+                                        long[] writtenRows,
+                                        int[] totalSheets,
+                                        boolean reportPacking) throws SQLException, IOException {
         SXSSFWorkbook workbook = new SXSSFWorkbook(100);
         workbook.setCompressTempFiles(true);
         try {
             ExcelStylePalette palette = new ExcelStylePalette(workbook, options);
             Set<String> usedSheetNames = new HashSet<String>();
             List<SqlSheetEntry> sqlEntries = new ArrayList<SqlSheetEntry>(targets.size());
-            long writtenRows = 0L;
-            int totalSheets = 0;
             for (int targetIndex = 0; targetIndex < targets.size(); targetIndex++) {
                 checkCancelled(observer);
                 ExportTarget target = targets.get(targetIndex);
@@ -401,9 +498,9 @@ public final class ResultExportService {
                     String baseSheetName = resolveExcelBaseName(preferredName, targetIndex, targets.size());
                     SheetState state = new SheetState(workbook, palette, layout, options, count,
                             baseSheetName, usedSheetNames);
-                    int baseSheets = totalSheets;
+                    int baseSheets = totalSheets[0];
                     sqlEntries.add(new SqlSheetEntry(state.firstSheetName(), source.sql()));
-                    reporter.forceReport(writtenRows, baseSheets + state.sheetCount());
+                    reporter.forceReport(writtenRows[0], baseSheets + state.sheetCount());
                     while (resultSet.next()) {
                         checkCancelled(observer);
                         List<String> values = new ArrayList<String>(count);
@@ -412,21 +509,24 @@ public final class ResultExportService {
                         }
                         int beforeSheets = state.sheetCount();
                         state.write(values);
-                        writtenRows++;
-                        totalSheets = baseSheets + state.sheetCount();
-                        reporter.onRow(writtenRows, totalSheets, state.sheetCount() > beforeSheets);
+                        writtenRows[0]++;
+                        totalSheets[0] = baseSheets + state.sheetCount();
+                        reporter.onRow(writtenRows[0], totalSheets[0], state.sheetCount() > beforeSheets);
                     }
-                    totalSheets = baseSheets + state.sheetCount();
+                    totalSheets[0] = baseSheets + state.sheetCount();
                 }
             }
             if (includeSourceSql) {
                 appendSourceSqlSheet(workbook, palette, sqlEntries, usedSheetNames);
             }
             checkCancelled(observer);
-            observer.onProgress(writtenRows, Math.max(1, totalSheets), "packing", 50);
+            if (reportPacking) {
+                observer.onProgress(writtenRows[0], Math.max(1, totalSheets[0]), "packing", 50);
+            }
             workbook.write(output);
-            observer.onProgress(writtenRows, Math.max(1, totalSheets), "packing", 100);
-            return new ExportSummary(writtenRows, Math.max(1, totalSheets));
+            if (reportPacking) {
+                observer.onProgress(writtenRows[0], Math.max(1, totalSheets[0]), "packing", 100);
+            }
         } finally {
             workbook.dispose();
             workbook.close();
@@ -857,6 +957,37 @@ public final class ResultExportService {
         int suffix = 2;
         while (!usedEntries.add(candidate.toLowerCase(Locale.ROOT))) {
             candidate = prefix + clean + "_" + suffix + ".csv";
+            suffix++;
+        }
+        return candidate;
+    }
+
+    private static String uniqueZipExcelEntryName(List<ExportTarget> group, int groupIndex, Set<String> usedEntries) {
+        String rawName = "";
+        if (group != null) {
+            for (ExportTarget target : group) {
+                if (target != null && !target.sheetName().isEmpty()) {
+                    rawName = target.sheetName();
+                    break;
+                }
+            }
+            if (rawName.isEmpty()) {
+                if (group.size() == 1) {
+                    rawName = group.get(0).title();
+                } else {
+                    rawName = "工作簿 " + (groupIndex + 1);
+                }
+            }
+        }
+        String clean = rawName == null ? "" : rawName.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]+", "_").trim();
+        if (clean.isEmpty()) {
+            clean = "workbook-" + (groupIndex + 1);
+        }
+        String prefix = String.format(Locale.ROOT, "%02d_", groupIndex + 1);
+        String candidate = prefix + clean + ".xlsx";
+        int suffix = 2;
+        while (!usedEntries.add(candidate.toLowerCase(Locale.ROOT))) {
+            candidate = prefix + clean + "_" + suffix + ".xlsx";
             suffix++;
         }
         return candidate;

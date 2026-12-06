@@ -111,35 +111,48 @@
           <button v-if="format === 'excel'" type="button" class="stage-rename-btn"
                   :class="{
                     'is-open': renamePanelOpen,
-                    'is-customized': hasCustomSheetNames,
+                    'is-customized': hasCustomSheetNames || hasWorkbookSplits,
                     'is-error': hasSheetNameErrors
                   }"
                   @click="toggleRenamePanel">
             <el-icon :size="13"><RenameIcon /></el-icon>
-            <span>重命名 Sheet</span>
-            <i v-if="hasCustomSheetNames || hasSheetNameErrors" class="rename-dot" aria-hidden="true" />
+            <span>编辑</span>
+            <i v-if="hasCustomSheetNames || hasWorkbookSplits || hasSheetNameErrors" class="rename-dot" aria-hidden="true" />
           </button>
 
-          <div v-if="format === 'excel'" class="stage-workbook">
-            <div class="wb-head">
-              <span class="wb-name">
-                <i class="wb-badge">X</i>
-                <span class="mono">{{ selectedTargets.length > 1 ? 'results.xlsx' : 'result.xlsx' }}</span>
-              </span>
-              <span class="mono wb-count">{{ excelSheetCount }} Sheet</span>
+          <TransitionGroup v-if="format === 'excel'" name="wb-deck-card" tag="div" class="wb-deck"
+                           :class="[
+                             { 'is-multi': hasWorkbookSplits },
+                             `is-count-${Math.min(3, previewWorkbookDeck.length)}`
+                           ]">
+            <div v-for="(card, idx) in previewWorkbookDeck" :key="card.key"
+                 class="wb-deck-slot"
+                 :class="{ 'is-focused': hasWorkbookSplits && focusedWorkbookIndex === card.index }"
+                 :data-pos="idx"
+                 :tabindex="hasWorkbookSplits ? 0 : undefined"
+                 :style="{ zIndex: previewWorkbookDeck.length - idx }">
+              <div class="stage-workbook">
+                <div class="wb-head">
+                  <span class="wb-name">
+                    <i class="wb-badge">X</i>
+                    <span class="mono wb-file">{{ card.fileLabel }}</span>
+                  </span>
+                  <span class="mono wb-count">{{ card.sheetCount }} Sheet</span>
+                </div>
+                <div class="wb-grid">
+                  <span class="c-head" /><span class="c-head" /><span class="c-head" />
+                  <span /><span /><span />
+                  <span /><span /><span />
+                </div>
+                <div class="wb-tabs">
+                  <span v-for="tab in card.tabs" :key="tab.key" class="wb-tab"
+                        :class="{ 'is-active': tab.active }">
+                    {{ tab.name }}
+                  </span>
+                </div>
+              </div>
             </div>
-            <div class="wb-grid">
-              <span class="c-head" /><span class="c-head" /><span class="c-head" />
-              <span /><span /><span />
-              <span /><span /><span />
-            </div>
-            <div class="wb-tabs">
-              <span v-for="tab in previewWorkbookTabs" :key="tab.key" class="wb-tab"
-                    :class="{ 'is-active': tab.key === highlightedSheetKey }">
-                {{ tab.name }}
-              </span>
-            </div>
-          </div>
+          </TransitionGroup>
 
           <div v-else-if="format === 'csv'" class="stage-csv">
             <span v-if="includeSourceSql" class="stage-corner-note">CSV 不包含原始 SQL</span>
@@ -181,7 +194,7 @@
             <button type="button" class="wizard-tile is-center" :class="{ 'is-active': format === 'excel' }"
                     @click="format = 'excel'">
               <span class="tile-title">Excel</span>
-              <span class="tile-meta mono">{{ excelSheetCount > 1 ? `${excelSheetCount} Sheet` : '.xlsx' }}</span>
+              <span class="tile-meta mono">{{ excelTileMeta }}</span>
             </button>
             <button type="button" class="wizard-tile is-center" :class="{ 'is-active': format === 'csv' }"
                     @click="format = 'csv'">
@@ -264,7 +277,8 @@
               <div class="zoom-head" :class="{ 'is-wrapped': longCommentPolicy === 'full' }">
                 <div v-if="headerMode === 'two_rows'" class="zoom-col-name mono">{{ longestCommentColumn.label }}</div>
                 <div class="zoom-col-text hdr-blur-in" :key="`${longCommentPolicy}-${maxCommentLength}-${headerMode}`"
-                     :class="{ 'is-sub': headerMode === 'two_rows', 'is-wrapped': longCommentPolicy === 'full' }">
+                     :class="{ 'is-sub': headerMode === 'two_rows', 'is-wrapped': longCommentPolicy === 'full' }"
+                     :title="zoomCommentPreview">
                   {{ zoomCommentPreview }}
                 </div>
                 <div v-if="longCommentPolicy === 'truncate'" class="zoom-ruler" :style="{ left: `${rulerPercent}%` }" />
@@ -275,7 +289,7 @@
 
             <div v-if="showExcelNoteStage" class="stage-note-card">
               <div class="note-card-head"><i /><span>Excel 批注</span></div>
-              <div class="note-card-body">{{ longestCommentClean }}</div>
+              <div class="note-card-body" :title="longestCommentClean">{{ longestCommentClean }}</div>
             </div>
           </div>
         </div>
@@ -339,12 +353,12 @@
       </div>
     </template>
 
-    <!-- SIDE-BY-SIDE SHEET RENAME PANEL -->
+    <!-- SIDE-BY-SIDE SHEET EDIT PANEL -->
     <Transition name="rename-panel-slide">
-      <aside v-if="renamePanelOpen" class="rename-float-panel" aria-label="Sheet 重命名">
+      <aside v-if="renamePanelOpen" class="rename-float-panel" aria-label="编辑">
         <div class="rename-panel-head">
-          <span class="rename-panel-title">重命名 Sheet</span>
-          <button type="button" class="rename-close-btn" aria-label="收起重命名面板"
+          <span class="rename-panel-title">编辑</span>
+          <button type="button" class="rename-close-btn" aria-label="收起编辑面板"
                   @click="renamePanelOpen = false">
             <el-icon :size="13"><CloseIcon /></el-icon>
           </button>
@@ -375,31 +389,61 @@
 
           <div class="rename-section is-grow">
             <div class="rename-section-head">
-              <span>Sheet 名称</span>
-              <button v-if="hasCustomSheetNames" type="button" class="rename-link-btn"
+              <span class="rename-section-title">
+                <span>Sheet 名称</span>
+                <span v-if="hasWorkbookSplits" class="rename-wb-badge mono">{{ excelWorkbookCount }} 工作簿</span>
+              </span>
+              <button v-if="hasCustomSheetNames || hasWorkbookSplits" type="button" class="rename-link-btn"
                       @click="resetCustomSheetNames">
                 恢复默认
               </button>
+              <span v-else-if="selectedTargets.length > 1" class="rename-section-hint">悬停行间可拆分</span>
             </div>
             <div class="rename-card is-list">
-              <div v-for="target in selectedTargets" :key="target.key" class="rename-row"
-                   :class="{
-                     'is-focused': focusedSheetKey === target.key,
-                     'is-error': Boolean(sheetNameErrors[target.key])
-                   }">
-                <div class="rename-row-main">
-                  <span class="rename-item-origin">{{ target.label }}</span>
-                  <el-input v-model="customSheetNames[target.key]" size="small" maxlength="31"
-                            class="rename-input"
-                            :placeholder="target.label"
-                            :aria-label="`Sheet 名称：${target.label}`"
-                            @focus="focusedSheetKey = target.key"
-                            @blur="focusedSheetKey = null" />
-                </div>
-                <div v-if="sheetNameErrors[target.key]" class="rename-item-error">
-                  {{ sheetNameErrors[target.key] }}
-                </div>
+              <div v-if="hasWorkbookSplits" class="rename-wb-head">
+                <span class="rename-wb-tag">工作簿 1</span>
+                <span class="rename-wb-count mono">{{ excelWorkbookGroups[0]?.sheetCount ?? 1 }} Sheet</span>
               </div>
+              <template v-for="(target, idx) in selectedTargets" :key="target.key">
+                <div class="rename-row"
+                     :class="{
+                       'is-focused': focusedSheetKey === target.key,
+                       'is-error': Boolean(sheetNameErrors[target.key]),
+                       'is-before-split': idx < selectedTargets.length - 1 && isSplitAfter(target.key),
+                       'is-last-in-list': idx === selectedTargets.length - 1
+                     }">
+                  <div class="rename-row-main">
+                    <span class="rename-item-origin">{{ target.label }}</span>
+                    <el-input v-model="customSheetNames[target.key]" size="small" maxlength="31"
+                              class="rename-input"
+                              :placeholder="target.label"
+                              :aria-label="`Sheet 名称：${target.label}`"
+                              @focus="focusedSheetKey = target.key"
+                              @blur="focusedSheetKey = null" />
+                  </div>
+                  <div v-if="sheetNameErrors[target.key]" class="rename-item-error">
+                    {{ sheetNameErrors[target.key] }}
+                  </div>
+                </div>
+                <button v-if="idx < selectedTargets.length - 1" type="button"
+                        class="rename-split-slot"
+                        :class="{ 'is-split': isSplitAfter(target.key) }"
+                        :aria-pressed="isSplitAfter(target.key)"
+                        :aria-label="isSplitAfter(target.key) ? `取消在 ${target.label} 后拆分工作簿` : `在 ${target.label} 后拆分为新工作簿`"
+                        @click="toggleWorkbookSplit(target.key)">
+                  <template v-if="isSplitAfter(target.key)">
+                    <span class="rename-split-wb-info">
+                      <span class="rename-wb-tag">工作簿 {{ (workbookIndexByKey[selectedTargets[idx + 1].key] ?? 0) + 1 }}</span>
+                      <span class="rename-wb-count mono">{{ excelWorkbookGroups[workbookIndexByKey[selectedTargets[idx + 1].key] ?? 0]?.sheetCount ?? 1 }} Sheet</span>
+                    </span>
+                    <span class="rename-split-merge">取消拆分</span>
+                  </template>
+                  <template v-else>
+                    <span class="rename-split-line" aria-hidden="true" />
+                    <span class="rename-split-pill">拆分工作簿</span>
+                  </template>
+                </button>
+              </template>
             </div>
           </div>
         </div>
@@ -436,6 +480,7 @@ export interface ExportWizardCandidate {
   resultIndex: number;
   sql?: string;
   sheetName?: string;
+  workbookIndex?: number;
   rowCount: number;
   truncated: boolean;
   sqlSupported: boolean;
@@ -491,6 +536,7 @@ const batchRenameText = ref("");
 const batchMatchHint = ref("");
 const focusedSheetKey = ref<string | null>(null);
 const customSheetNames = reactive<Record<string, string>>({});
+const workbookSplitAfterKeys = reactive<Record<string, boolean>>({});
 
 let sheetTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -564,13 +610,69 @@ const hasCustomSheetNames = computed(() => selectedTargets.value.some(
   (item) => Boolean(customSheetNames[item.key]?.trim())
 ));
 
+interface ExcelWorkbookGroup {
+  index: number;
+  targets: ExportWizardCandidate[];
+  sheetCount: number;
+}
+
+function isSplitAfter(key: string): boolean {
+  return Boolean(workbookSplitAfterKeys[key]);
+}
+
+function toggleWorkbookSplit(afterKey: string): void {
+  if (workbookSplitAfterKeys[afterKey]) {
+    delete workbookSplitAfterKeys[afterKey];
+  } else {
+    workbookSplitAfterKeys[afterKey] = true;
+  }
+}
+
+const excelWorkbookGroups = computed<ExcelWorkbookGroup[]>(() => {
+  const targets = selectedTargets.value;
+  if (!targets.length) return [];
+  const groups: ExcelWorkbookGroup[] = [];
+  let current: ExportWizardCandidate[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i];
+    current.push(target);
+    const shouldSplit = i < targets.length - 1 && Boolean(workbookSplitAfterKeys[target.key]);
+    if (shouldSplit || i === targets.length - 1) {
+      groups.push({
+        index: groups.length,
+        targets: current,
+        sheetCount: current.length + (includeSourceSql.value ? 1 : 0)
+      });
+      current = [];
+    }
+  }
+  return groups;
+});
+
+const workbookIndexByKey = computed<Record<string, number>>(() => {
+  const map: Record<string, number> = {};
+  for (const group of excelWorkbookGroups.value) {
+    for (const target of group.targets) {
+      map[target.key] = group.index;
+    }
+  }
+  return map;
+});
+
+const excelWorkbookCount = computed(() => excelWorkbookGroups.value.length);
+const hasWorkbookSplits = computed(() => excelWorkbookGroups.value.length > 1);
+const focusedWorkbookIndex = computed(() => (focusedSheetKey.value
+  ? (workbookIndexByKey.value[focusedSheetKey.value] ?? -1)
+  : -1));
+
 const sheetNameErrors = computed<Record<string, string>>(() => {
   if (format.value !== "excel") return {};
   return validateExcelSheetNames(
     selectedTargets.value.map((item) => ({
       key: item.key,
       defaultLabel: item.label,
-      customName: customSheetNames[item.key] ?? ""
+      customName: customSheetNames[item.key] ?? "",
+      workbookIndex: workbookIndexByKey.value[item.key] ?? 0
     })),
     includeSourceSql.value
   );
@@ -580,6 +682,75 @@ const hasSheetNameErrors = computed(() => Object.keys(sheetNameErrors.value).len
 const primaryActionBlocked = computed(() => currentStepId.value !== "scope" && hasSheetNameErrors.value);
 
 const excelSheetCount = computed(() => selectedTargets.value.length + (includeSourceSql.value ? 1 : 0));
+
+const excelTileMeta = computed(() => {
+  if (hasWorkbookSplits.value) {
+    return `${excelWorkbookCount.value} 工作簿 · ZIP`;
+  }
+  return excelSheetCount.value > 1 ? `${excelSheetCount.value} Sheet` : ".xlsx";
+});
+
+function resolveWorkbookFileLabel(group: ExcelWorkbookGroup): string {
+  const firstCustom = group.targets
+    .map((item) => customSheetNames[item.key]?.trim() ?? "")
+    .find((name) => name.length > 0);
+  if (firstCustom) {
+    return `${firstCustom}.xlsx`;
+  }
+  if (group.targets.length === 1) {
+    return `${group.targets[0].label}.xlsx`;
+  }
+  return `工作簿 ${group.index + 1}.xlsx`;
+}
+
+const previewWorkbookDeck = computed(() => {
+  const groups = excelWorkbookGroups.value;
+  if (!hasWorkbookSplits.value) {
+    return [{
+      key: "wb-single",
+      index: 0,
+      fileLabel: selectedTargets.value.length > 1 ? "results.xlsx" : "result.xlsx",
+      sheetCount: excelSheetCount.value,
+      tabs: previewWorkbookTabs.value.map((tab) => ({
+        key: tab.key,
+        name: tab.name,
+        active: tab.key === highlightedSheetKey.value
+      }))
+    }];
+  }
+  let visible = groups.slice(0, 3);
+  if (groups.length > 3 && focusedWorkbookIndex.value >= 3) {
+    const start = Math.max(0, Math.min(focusedWorkbookIndex.value - 1, groups.length - 3));
+    visible = groups.slice(start, start + 3);
+  }
+  return visible.map((group, pos) => {
+    const items = group.targets.map((item) => ({
+      key: item.key,
+      name: displayTargetName(item)
+    }));
+    let tabs = items.slice(0, 3);
+    if (items.length > 3 && focusedSheetKey.value) {
+      const fIdx = items.findIndex((item) => item.key === focusedSheetKey.value);
+      if (fIdx >= 3) {
+        const start = Math.max(0, Math.min(fIdx - 1, items.length - 3));
+        tabs = items.slice(start, start + 3);
+      }
+    }
+    return {
+      key: `wb-${group.targets[0]?.key ?? group.index}`,
+      index: group.index,
+      fileLabel: resolveWorkbookFileLabel(group),
+      sheetCount: group.sheetCount,
+      tabs: tabs.map((tab, ti) => ({
+        key: tab.key,
+        name: tab.name,
+        active: focusedSheetKey.value
+          ? tab.key === focusedSheetKey.value
+          : (pos === 0 && ti === 0)
+      }))
+    };
+  });
+});
 
 const previewWorkbookTabs = computed(() => {
   const items = selectedTargets.value.map((item) => ({
@@ -691,6 +862,9 @@ function clearSheetRenameState(): void {
   for (const key of Object.keys(customSheetNames)) {
     delete customSheetNames[key];
   }
+  for (const key of Object.keys(workbookSplitAfterKeys)) {
+    delete workbookSplitAfterKeys[key];
+  }
 }
 
 function toggleRenamePanel(): void {
@@ -700,6 +874,7 @@ function toggleRenamePanel(): void {
 function resetCustomSheetNames(): void {
   for (const target of selectedTargets.value) {
     delete customSheetNames[target.key];
+    delete workbookSplitAfterKeys[target.key];
   }
   batchMatchHint.value = "";
 }
@@ -819,7 +994,17 @@ function handleRightAction(): void {
   });
   const effectiveTargets = selectedTargets.value.map((target) => {
     const customName = format.value === "excel" ? customSheetNames[target.key]?.trim() : undefined;
-    return customName ? { ...target, sheetName: customName } : target;
+    const workbookIndex = format.value === "excel" && hasWorkbookSplits.value
+      ? (workbookIndexByKey.value[target.key] ?? 0)
+      : undefined;
+    if (!customName && typeof workbookIndex !== "number") {
+      return target;
+    }
+    return {
+      ...target,
+      ...(customName ? { sheetName: customName } : {}),
+      ...(typeof workbookIndex === "number" ? { workbookIndex } : {})
+    };
   });
   emit("confirm", {
     format: format.value,
@@ -1152,30 +1337,133 @@ function handleRightAction(): void {
 }
 
 /* Stage 2: Format */
-.stage-workbook {
+.wb-deck {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 0 14px;
+  box-sizing: border-box;
+}
+.wb-deck-slot {
+  position: relative;
+  flex-shrink: 0;
   width: 280px;
+  transition: width 240ms cubic-bezier(0.23, 1, 0.32, 1),
+    margin-left 240ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.wb-deck.is-count-2 .wb-deck-slot {
+  width: 256px;
+}
+.wb-deck.is-count-2 .wb-deck-slot + .wb-deck-slot {
+  margin-left: -176px;
+}
+.wb-deck.is-count-3 .wb-deck-slot {
+  width: 244px;
+}
+.wb-deck.is-count-3 .wb-deck-slot + .wb-deck-slot {
+  margin-left: -174px;
+}
+
+.stage-workbook {
+  width: 100%;
   border-radius: 10px;
   background: var(--db-panel);
-  border: 1px solid var(--db-border);
+  border: 1.5px solid var(--db-border);
   box-shadow: var(--db-shadow-sm);
   overflow: hidden;
+  transform-origin: center bottom;
+  transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 200ms ease,
+    border-color 160ms ease,
+    opacity 180ms ease;
+}
+.wb-deck.is-multi .wb-deck-slot[data-pos="1"] > .stage-workbook {
+  transform: scale(0.97);
+  opacity: 0.96;
+}
+.wb-deck.is-multi .wb-deck-slot[data-pos="2"] > .stage-workbook {
+  transform: scale(0.94);
+  opacity: 0.92;
+}
+.wb-deck.is-multi .wb-deck-slot.is-focused {
+  z-index: 15 !important;
+}
+.wb-deck.is-multi .wb-deck-slot.is-focused > .stage-workbook {
+  transform: translateY(-6px) scale(1);
+  border-color: var(--db-accent);
+  box-shadow: var(--db-shadow-md, 0 10px 24px rgba(0, 0, 0, 0.14));
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .wb-deck.is-multi .wb-deck-slot:hover {
+    z-index: 20 !important;
+  }
+  .wb-deck.is-multi .wb-deck-slot:hover > .stage-workbook {
+    transform: translateY(-18px) scale(1);
+    border-color: var(--db-accent);
+    box-shadow: var(--db-shadow-md, 0 10px 24px rgba(0, 0, 0, 0.14));
+    opacity: 1;
+  }
+}
+.wb-deck.is-multi .wb-deck-slot:focus-visible {
+  outline: none;
+  z-index: 20 !important;
+}
+.wb-deck.is-multi .wb-deck-slot:focus-visible > .stage-workbook {
+  transform: translateY(-18px) scale(1);
+  border-color: var(--db-accent);
+  box-shadow: var(--db-shadow-md, 0 10px 24px rgba(0, 0, 0, 0.14));
+  opacity: 1;
+}
+
+.wb-deck-card-enter-active {
+  transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1), opacity 200ms ease;
+}
+.wb-deck-card-leave-active {
+  position: absolute;
+  transition: transform 170ms cubic-bezier(0.23, 1, 0.32, 1), opacity 150ms ease;
+}
+.wb-deck-card-move {
+  transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.wb-deck-card-enter-from {
+  opacity: 0;
+  transform: translateX(20px) scale(0.95);
+}
+.wb-deck-card-leave-to {
+  opacity: 0;
+  transform: translateX(14px) scale(0.95);
 }
 
 .wb-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 8px 11px;
   background: var(--db-result-header-bg);
   border-bottom: 1px solid var(--db-border-soft);
   font-size: 11px;
   font-weight: 600;
 }
-.wb-name { display: inline-flex; align-items: center; gap: 6px; }
+.wb-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.wb-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .wb-badge {
   width: 16px;
   height: 16px;
   border-radius: 4px;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1185,7 +1473,7 @@ function handleRightAction(): void {
   font-size: 10px;
   font-weight: 700;
 }
-.wb-count { color: var(--db-muted); font-size: 10px; }
+.wb-count { color: var(--db-muted); font-size: 10px; flex-shrink: 0; }
 
 .wb-grid {
   display: grid;
@@ -1210,6 +1498,7 @@ function handleRightAction(): void {
   padding: 6px 10px;
   background: var(--db-panel-soft);
   border-top: 1px solid var(--db-border-soft);
+  min-height: 28px;
 }
 .wb-tab {
   max-width: 84px;
@@ -1233,7 +1522,7 @@ function handleRightAction(): void {
   position: absolute;
   top: 8px;
   right: 10px;
-  z-index: 5;
+  z-index: 30;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1406,6 +1695,7 @@ function handleRightAction(): void {
 }
 .stage-table-card table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 11.5px;
 }
@@ -1463,16 +1753,18 @@ function handleRightAction(): void {
 /* Stage 4: Comment */
 .stage-comment-wrap {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
   gap: 10px;
   width: 100%;
   max-width: 396px;
+  max-height: 100%;
 }
 .stage-zoom-cell {
   flex: 0 0 216px;
   width: 216px;
   max-width: 100%;
+  max-height: 168px;
   min-width: 0;
   border-radius: 10px;
   background: var(--db-panel);
@@ -1488,14 +1780,30 @@ function handleRightAction(): void {
   font-size: 12px;
   font-weight: 600;
 }
-.zoom-col-name { font-size: 11px; margin-bottom: 3px; color: var(--db-text); }
+.zoom-col-name {
+  font-size: 11px;
+  margin-bottom: 3px;
+  color: var(--db-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .zoom-col-text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .zoom-col-text.is-sub { font-weight: 400; color: var(--db-text-secondary); }
-.zoom-col-text.is-wrapped { white-space: normal; line-height: 1.4; }
+.zoom-col-text.is-wrapped {
+  white-space: normal;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
 .zoom-data { padding: 8px 12px; font-size: 11px; color: var(--db-text-secondary); }
 
 .zoom-ruler {
@@ -1533,6 +1841,7 @@ function handleRightAction(): void {
 
 .stage-note-card {
   width: 162px;
+  max-height: 164px;
   flex-shrink: 0;
   padding: 9px 10px;
   border-radius: 9px;
@@ -1541,6 +1850,10 @@ function handleRightAction(): void {
   font-size: 10.5px;
   line-height: 1.4;
   color: var(--db-text);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
   animation: noteUnfold 280ms cubic-bezier(0.23, 1, 0.32, 1) 100ms both;
 }
 @keyframes noteUnfold {
@@ -1553,12 +1866,21 @@ function handleRightAction(): void {
   gap: 5px;
   font-weight: 600;
   margin-bottom: 4px;
+  flex-shrink: 0;
 }
 .note-card-head i {
   width: 6px;
   height: 6px;
   border-radius: 999px;
   background: var(--db-danger);
+}
+.note-card-body {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
 }
 
 /* Bottom Controls */
@@ -1795,10 +2117,30 @@ function handleRightAction(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 0 4px;
   font-size: 11.5px;
   font-weight: 500;
   color: var(--db-muted);
+}
+.rename-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rename-wb-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--db-accent-soft);
+  color: var(--db-accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+.rename-section-hint {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--db-muted);
+  opacity: 0.85;
 }
 .rename-card {
   border-radius: 12px;
@@ -1872,17 +2214,109 @@ function handleRightAction(): void {
   padding: 0;
 }
 .rename-row {
-  border-bottom: 1px solid var(--db-border-soft);
   transition: background-color 140ms ease;
-}
-.rename-row:last-child {
-  border-bottom: 0;
 }
 .rename-row.is-focused {
   background: color-mix(in srgb, var(--db-accent-soft) 55%, transparent);
 }
 .rename-row.is-error {
   background: color-mix(in srgb, var(--db-danger) 6%, transparent);
+}
+.rename-wb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  background: var(--db-panel-soft);
+  border-bottom: 1px solid var(--db-border-soft);
+}
+.rename-wb-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--db-accent);
+}
+.rename-wb-count {
+  font-size: 10px;
+  color: var(--db-muted);
+}
+.rename-split-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 11px;
+  margin: -5px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 2;
+}
+.rename-split-line {
+  width: 100%;
+  height: 1px;
+  background: var(--db-border-soft);
+  transition: background-color 140ms ease;
+}
+.rename-split-pill {
+  position: absolute;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--db-panel);
+  border: 1px solid var(--db-accent);
+  color: var(--db-accent);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
+  box-shadow: var(--db-shadow-sm);
+  opacity: 0;
+  transform: scale(0.92);
+  pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.rename-split-slot:hover .rename-split-line,
+.rename-split-slot:focus-visible .rename-split-line {
+  height: 0;
+  background: transparent;
+  border-top: 1px dashed var(--db-accent);
+}
+.rename-split-slot:hover .rename-split-pill,
+.rename-split-slot:focus-visible .rename-split-pill {
+  opacity: 1;
+  transform: scale(1);
+}
+.rename-split-slot:focus-visible {
+  outline: none;
+}
+.rename-split-slot.is-split {
+  height: auto;
+  margin: 0;
+  padding: 5px 12px;
+  justify-content: space-between;
+  background: color-mix(in srgb, var(--db-accent-soft) 55%, var(--db-panel-soft));
+  border-top: 1px dashed color-mix(in srgb, var(--db-accent) 45%, var(--db-border));
+  border-bottom: 1px solid var(--db-border-soft);
+  transition: background-color 140ms ease;
+}
+.rename-split-slot.is-split:hover,
+.rename-split-slot.is-split:focus-visible {
+  background: var(--db-accent-soft);
+}
+.rename-split-wb-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rename-split-merge {
+  font-size: 10.5px;
+  color: var(--db-muted);
+  transition: color 140ms ease;
+}
+.rename-split-slot.is-split:hover .rename-split-merge,
+.rename-split-slot.is-split:focus-visible .rename-split-merge {
+  color: var(--db-accent);
 }
 .rename-row-main {
   display: grid;
@@ -1956,12 +2390,17 @@ function handleRightAction(): void {
     animation: none !important;
   }
   .stage-mini-card,
+  .stage-workbook,
+  .wb-deck-slot,
   .stage-sql-slot,
   .stage-extra-rows,
   .zoom-ruler,
   .deck-card-enter-active,
   .deck-card-leave-active,
   .deck-card-move,
+  .wb-deck-card-enter-active,
+  .wb-deck-card-leave-active,
+  .wb-deck-card-move,
   .rename-panel-slide-enter-active,
   .rename-panel-slide-leave-active {
     transition: none !important;

@@ -284,10 +284,13 @@ export class RpcClient {
     if (this.mock) {
       const mocked = await this.mock("result.export", { ...request }, this.emitBound) as Partial<ResultExportTaskStartResponse> | undefined;
       const multi = (request.targets?.length ?? 1) > 1;
+      const excelWorkbookCount = request.format === "excel" && request.targets?.length
+        ? new Set(request.targets.map((item) => item.workbookIndex ?? 0)).size
+        : 1;
       const prefix = request.scope === "full"
         ? (multi ? "dbstudio-full-results" : "dbstudio-full-result")
         : (multi ? "dbstudio-results" : "dbstudio-result");
-      const extension = multi && request.format === "csv"
+      const extension = (multi && request.format === "csv") || excelWorkbookCount > 1
         ? "zip"
         : request.format === "excel" ? "xlsx" : request.format === "sql" ? "sql" : "csv";
       return {
@@ -342,10 +345,13 @@ export class RpcClient {
       `/api/v1/workspaces/${this.workspaceId}/result-exports`, "POST", body, 120_000
     );
     const multi = (request.targets?.length ?? 1) > 1;
+    const excelWorkbookCount = request.format === "excel" && request.targets?.length
+      ? new Set(request.targets.map((item) => item.workbookIndex ?? 0)).size
+      : 1;
     const prefix = request.scope === "full"
       ? (multi ? "dbstudio-full-results" : "dbstudio-full-result")
       : (multi ? "dbstudio-results" : "dbstudio-result");
-    const extension = multi && request.format === "csv"
+    const extension = (multi && request.format === "csv") || excelWorkbookCount > 1
       ? "zip"
       : request.format === "excel" ? "xlsx" : request.format === "sql" ? "sql" : "csv";
     downloadBlob(blob, filename || `${prefix}.${extension}`);

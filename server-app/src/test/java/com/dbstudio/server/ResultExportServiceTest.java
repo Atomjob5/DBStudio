@@ -234,6 +234,64 @@ class ResultExportServiceTest {
         assertTrue(!csvText.contains("原始 SQL"));
     }
 
+    @Test
+    void splitsExcelTargetsIntoMultipleWorkbooksInsideZipWithPerWorkbookSqlSheet() throws Exception {
+        StatementResult r1 = result();
+        StatementResult r2 = commentedResult();
+        ResultExportHeaderOptions opts = ResultExportHeaderOptions.defaultOptions();
+        List<ResultExportService.ExportTarget> targets = Arrays.asList(
+                new ResultExportService.ExportTarget(r1, "结果 1", "订单主表", 0, Arrays.asList(0), Arrays.asList(0, 1),
+                        Collections.<String>emptyList()),
+                new ResultExportService.ExportTarget(r2, "结果 2", "", 1, Arrays.asList(0), Arrays.asList(0, 1),
+                        Collections.<String>emptyList()),
+                new ResultExportService.ExportTarget(r1, "结果 3", "汇总统计", 1, Arrays.asList(1), Arrays.asList(0, 1),
+                        Collections.<String>emptyList()),
+                new ResultExportService.ExportTarget(r1, "结果 4", "", 2, Arrays.asList(0), Arrays.asList(0, 1),
+                        Collections.<String>emptyList()),
+                new ResultExportService.ExportTarget(r2, "结果 5", "", 2, Arrays.asList(0), Arrays.asList(0, 1),
+                        Collections.<String>emptyList()));
+
+        ByteArrayOutputStream zipOut = new ByteArrayOutputStream();
+        ResultExportService.ExportSummary summary = service.writeLoadedTargets(
+                targets, zipOut, "excel", dialect(), opts, true, ResultExportService.ExportObserver.NOOP);
+        assertEquals(5L, summary.rows());
+        assertEquals(5, summary.sheetCount());
+
+        java.util.LinkedHashMap<String, byte[]> entries = new java.util.LinkedHashMap<String, byte[]>();
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(zipOut.toByteArray()), StandardCharsets.UTF_8)) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                int read;
+                while ((read = zip.read(chunk)) != -1) {
+                    buf.write(chunk, 0, read);
+                }
+                entries.put(entry.getName(), buf.toByteArray());
+            }
+        }
+        assertEquals(
+                Arrays.asList("01_订单主表.xlsx", "02_汇总统计.xlsx", "03_工作簿 3.xlsx"),
+                new java.util.ArrayList<String>(entries.keySet()));
+
+        try (XSSFWorkbook wb1 = new XSSFWorkbook(new ByteArrayInputStream(entries.get("01_订单主表.xlsx")))) {
+            assertEquals(2, wb1.getNumberOfSheets());
+            assertEquals("订单主表", wb1.getSheetName(0));
+            assertEquals("SQL", wb1.getSheetName(1));
+            assertEquals("订单主表", wb1.getSheetAt(1).getRow(1).getCell(0).getStringCellValue());
+            org.junit.jupiter.api.Assertions.assertNull(wb1.getSheetAt(1).getRow(2));
+        }
+
+        try (XSSFWorkbook wb2 = new XSSFWorkbook(new ByteArrayInputStream(entries.get("02_汇总统计.xlsx")))) {
+            assertEquals(3, wb2.getNumberOfSheets());
+            assertEquals("结果 2", wb2.getSheetName(0));
+            assertEquals("汇总统计", wb2.getSheetName(1));
+            assertEquals("SQL", wb2.getSheetName(2));
+            assertEquals("结果 2", wb2.getSheetAt(2).getRow(1).getCell(0).getStringCellValue());
+            assertEquals("汇总统计", wb2.getSheetAt(2).getRow(2).getCell(0).getStringCellValue());
+        }
+    }
+
     private StatementResult commentedResult() {
         List<ResultColumn> details = Arrays.asList(
                 new ResultColumn("id", "id", "", "", "", "BIGINT", ""),

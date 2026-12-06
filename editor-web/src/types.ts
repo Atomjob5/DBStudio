@@ -641,6 +641,7 @@ export interface ResultExportTargetRequest {
   resultIndex: number;
   title?: string;
   sheetName?: string;
+  workbookIndex?: number;
   rowIndices?: number[];
   columnIndices?: number[];
   columnRemarks?: string[];

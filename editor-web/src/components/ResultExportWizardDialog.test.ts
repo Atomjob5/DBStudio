@@ -280,4 +280,133 @@ describe("ResultExportWizardDialog", () => {
       ]
     });
   });
+
+  it("supports splitting sheets into multiple Excel workbooks and allows identical sheet names across workbooks", async () => {
+    const wrapper = mount(ResultExportWizardDialog, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        entryMode: "toolbar",
+        candidates: [
+          ...makeCandidates(),
+          { ...makeCandidates()[1], key: "exec:2", resultIndex: 2, label: "结果 3" }
+        ],
+        activeCandidateKey: "exec:0"
+      },
+      global: { plugins: [ElementPlus] }
+    });
+    await nextTick();
+
+    const nextBtn = () => Array.from(document.body.querySelectorAll(".wizard-footer-right button"))
+      .at(-1) as HTMLButtonElement;
+    nextBtn().click();
+    await nextTick();
+
+    const renameBtn = document.body.querySelector(".stage-rename-btn") as HTMLButtonElement;
+    expect(renameBtn.textContent?.trim()).toBe("编辑");
+    renameBtn.click();
+    await nextTick();
+    expect(document.body.querySelector(".rename-panel-title")?.textContent?.trim()).toBe("编辑");
+
+    const splitSlots = () => Array.from(document.body.querySelectorAll(".rename-split-slot")) as HTMLButtonElement[];
+    expect(splitSlots()).toHaveLength(2);
+
+    // Split between 结果 1 and 结果 2
+    splitSlots()[0].click();
+    await nextTick();
+
+    expect(splitSlots()[0].classList.contains("is-split")).toBe(true);
+    expect(document.body.querySelector(".wb-multi-zip")).toBeNull();
+    const deckCards = () => Array.from(document.body.querySelectorAll(".wb-deck.is-multi .wb-deck-slot .stage-workbook"));
+    expect(deckCards()).toHaveLength(2);
+    expect(deckCards()[0].querySelector(".wb-grid")).not.toBeNull();
+    expect(deckCards()[1].querySelector(".wb-grid")).not.toBeNull();
+    expect(deckCards()[0].querySelector(".wb-file")?.textContent?.trim()).toBe("结果 1.xlsx");
+    expect(deckCards()[1].querySelector(".wb-file")?.textContent?.trim()).toBe("工作簿 2.xlsx");
+    expect(document.body.querySelector(".rename-wb-badge")?.textContent?.trim()).toBe("2 工作簿");
+    const excelTile = Array.from(document.body.querySelectorAll(".wizard-tile"))
+      .find((el) => el.textContent?.includes("Excel")) as HTMLButtonElement;
+    expect(excelTile.textContent).toContain("2 工作簿 · ZIP");
+
+    // Naming the second sheet of Workbook 2 updates Workbook 2's filename to that first custom sheet name
+    const inputs = Array.from(document.body.querySelectorAll(".rename-input input")) as HTMLInputElement[];
+    inputs[2].value = "汇总统计";
+    inputs[2].dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(deckCards()[1].querySelector(".wb-file")?.textContent?.trim()).toBe("汇总统计.xlsx");
+
+    // Identical sheet names in different workbooks should pass validation
+    inputs[0].value = "明细";
+    inputs[0].dispatchEvent(new Event("input"));
+    inputs[1].value = "明细";
+    inputs[1].dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(deckCards()[0].querySelector(".wb-file")?.textContent?.trim()).toBe("明细.xlsx");
+    expect(deckCards()[1].querySelector(".wb-file")?.textContent?.trim()).toBe("明细.xlsx");
+    expect(document.body.querySelector(".rename-item-error")).toBeNull();
+    expect(nextBtn().disabled).toBe(false);
+
+    // Advance and confirm
+    nextBtn().click();
+    await nextTick();
+    nextBtn().click();
+    await nextTick();
+    nextBtn().click();
+    await nextTick();
+
+    const confirmed = wrapper.emitted("confirm");
+    expect(confirmed).toHaveLength(1);
+    expect(confirmed?.[0][0]).toMatchObject({
+      format: "excel",
+      targets: [
+        { key: "exec:0", sheetName: "明细", workbookIndex: 0 },
+        { key: "exec:1", sheetName: "明细", workbookIndex: 1 },
+        { key: "exec:2", sheetName: "汇总统计", workbookIndex: 1 }
+      ]
+    });
+  });
+
+  it("keeps Step 4 comment preview cell and Excel note card bounded for very long comments", async () => {
+    const longRemark = "超长字段注释说明：".repeat(30);
+    mount(ResultExportWizardDialog, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        entryMode: "selection",
+        candidates: [
+          {
+            ...makeCandidates()[0],
+            columns: [{ label: "LONG_COL", remarks: longRemark }],
+            columnIndices: [0],
+            columnRemarks: [longRemark]
+          }
+        ],
+        activeCandidateKey: "exec:0"
+      },
+      global: { plugins: [ElementPlus] }
+    });
+    await nextTick();
+
+    const nextBtn = () => Array.from(document.body.querySelectorAll(".wizard-footer-right button"))
+      .at(-1) as HTMLButtonElement;
+    nextBtn().click();
+    await nextTick();
+    nextBtn().click();
+    await nextTick();
+    nextBtn().click();
+    await nextTick();
+
+    const noteBody = document.body.querySelector(".note-card-body") as HTMLElement;
+    expect(noteBody).not.toBeNull();
+    expect(noteBody.getAttribute("title")).toBe(longRemark);
+
+    const fullTile = Array.from(document.body.querySelectorAll(".wizard-tile"))
+      .find((el) => el.textContent?.includes("完整保留")) as HTMLButtonElement;
+    fullTile.click();
+    await nextTick();
+
+    const zoomText = document.body.querySelector(".zoom-col-text.is-wrapped") as HTMLElement;
+    expect(zoomText).not.toBeNull();
+    expect(zoomText.getAttribute("title")).toContain("LONG_COL");
+  });
 });

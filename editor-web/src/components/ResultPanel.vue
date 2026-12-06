@@ -3103,6 +3103,7 @@ function emitExportForTargets(format: ResultExportFormat, dataScope: "visible" |
       resultIndex: target.resultIndex,
       title: target.label,
       ...(format === "excel" && target.sheetName ? { sheetName: target.sheetName } : {}),
+      ...(format === "excel" && typeof target.workbookIndex === "number" ? { workbookIndex: target.workbookIndex } : {}),
       ...(dataScope === "visible" ? { rowIndices: target.rowIndices, columnIndices: target.columnIndices } : {}),
       columnRemarks: target.columnRemarks
     })),
