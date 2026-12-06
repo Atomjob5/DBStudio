@@ -9,6 +9,8 @@ import com.dbstudio.desktop.persistence.ConnectionCatalogRepository;
 import com.dbstudio.desktop.persistence.ConnectionProfileRepository;
 import com.dbstudio.desktop.persistence.ConnectionProfileRepository.SavedProfile;
 import com.dbstudio.desktop.persistence.SettingsRepository;
+import com.dbstudio.desktop.persistence.WorkspaceRepository;
+import com.dbstudio.desktop.persistence.WorkspaceRepository.EditorDraft;
 import com.dbstudio.desktop.web.EditorSessionRegistry.EditorSession;
 import com.dbstudio.spi.ConnectionProfile;
 import java.net.URI;
@@ -56,6 +58,7 @@ class LocalServerSecurityTest {
     @Autowired ConnectionCatalogRepository connectionCatalog;
     @Autowired ConnectionProfileRepository connectionProfiles;
     @Autowired SettingsRepository settings;
+    @Autowired WorkspaceRepository workspaceRepository;
 
     @Test
     void validatesPersistsAndRestoresSeniorModeFontSize() throws Exception {
@@ -170,6 +173,60 @@ class LocalServerSecurityTest {
         assertEquals("select 42", restored.get(0).get("content"));
         assertEquals(editorId, workspaces.require(workspaceId).editors().require(editorId).id().toString());
         assertEquals("未保存查询",workspaces.require(workspaceId).editors().require(editorId).title());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void reportsTransactionRolledBackOnlyWhenUncommittedTransactionExisted() throws Exception {
+        HttpHeaders headers = authenticatedHeaders();
+        String workspaceId = UUID.randomUUID().toString();
+        http.exchange(url("/api/v1/workspaces/" + workspaceId), HttpMethod.PUT,
+                new HttpEntity<String>("{}", headers), String.class);
+        String editorId = UUID.randomUUID().toString();
+        workspaceRepository.saveDraft(new EditorDraft(workspaceId, editorId, "earlier-run-id",
+                "只读查询", "SELECT 1", 0, null, null, null, true, true, "none", null));
+
+        String clientId = UUID.randomUUID().toString();
+        headers.set("X-DBStudio-Client-Id", clientId);
+        Map<String, Object> openBody = new HashMap<String, Object>();
+        openBody.put("clientId", clientId);
+        ResponseEntity<Map> opened = http.exchange(url("/api/v1/workspaces/" + workspaceId + "/open"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(openBody, headers), Map.class);
+        assertEquals(Boolean.TRUE, opened.getBody().get("recoveryDecisionRequired"));
+        assertEquals(Boolean.TRUE, opened.getBody().get("processRestarted"));
+
+        Map<String, Object> restoreBody = Collections.<String, Object>singletonMap("decision", "restore");
+        ResponseEntity<Map> restoredNoTx = http.exchange(url("/api/v1/workspaces/" + workspaceId + "/recovery"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(restoreBody, headers), Map.class);
+        assertEquals(HttpStatus.OK, restoredNoTx.getStatusCode());
+        assertEquals(Boolean.FALSE, restoredNoTx.getBody().get("transactionRolledBack"));
+
+        workspaces.expireNow(workspaceId);
+        http.exchange(url("/api/v1/workspaces/" + workspaceId + "/open"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(openBody, headers), Map.class);
+        Map<String, Object> discardBody = Collections.<String, Object>singletonMap("decision", "discard");
+        ResponseEntity<Map> discardedNoTx = http.exchange(url("/api/v1/workspaces/" + workspaceId + "/recovery"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(discardBody, headers), Map.class);
+        assertEquals(HttpStatus.OK, discardedNoTx.getStatusCode());
+        assertEquals(Boolean.FALSE, discardedNoTx.getBody().get("transactionRolledBack"));
+
+        workspaces.expireNow(workspaceId);
+        workspaceRepository.saveDraft(new EditorDraft(workspaceId, editorId, "earlier-run-id",
+                "未提交事务查询", "UPDATE demo SET a = 1", 0, null, null, null, true, true, "active", null));
+        http.exchange(url("/api/v1/workspaces/" + workspaceId + "/open"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(openBody, headers), Map.class);
+        ResponseEntity<Map> restoredWithTx = http.exchange(url("/api/v1/workspaces/" + workspaceId + "/recovery"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(restoreBody, headers), Map.class);
+        assertEquals(HttpStatus.OK, restoredWithTx.getStatusCode());
+        assertEquals(Boolean.TRUE, restoredWithTx.getBody().get("transactionRolledBack"));
+
+        workspaces.expireNow(workspaceId);
+        http.exchange(url("/api/v1/workspaces/" + workspaceId + "/open"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(openBody, headers), Map.class);
+        ResponseEntity<Map> restoredAgain = http.exchange(url("/api/v1/workspaces/" + workspaceId + "/recovery"),
+                HttpMethod.POST, new HttpEntity<Map<String, Object>>(restoreBody, headers), Map.class);
+        assertEquals(HttpStatus.OK, restoredAgain.getStatusCode());
+        assertEquals(Boolean.FALSE, restoredAgain.getBody().get("transactionRolledBack"));
     }
 
     @Test

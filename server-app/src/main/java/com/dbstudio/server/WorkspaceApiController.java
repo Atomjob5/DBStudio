@@ -87,20 +87,34 @@ public final class WorkspaceApiController {
         Workspace workspace=registry.requireOwned(workspaceId,clientId);
         String decision=ApiPayloads.required(body,"decision");
         boolean processRestarted=registry.recoveryWasCreatedByEarlierRun(workspaceId);
+        List<EditorDraft> recoveryDrafts=repository.recoveryDrafts(workspaceId);
+        boolean hadPersistedTransactions=hasTransactionDraft(recoveryDrafts);
+        boolean hadRuntimeTransactions=workspace.hasTransactions();
         List<EditorDraft> drafts;
+        boolean transactionRolledBack;
         if("restore".equals(decision)){
             workspace.releaseAbandonedResults();
-            drafts=repository.recoveryDrafts(workspaceId);
+            drafts=recoveryDrafts;
             restoreLogicalEditors(workspace,drafts);
+            transactionRolledBack=hadPersistedTransactions && (processRestarted || !hadRuntimeTransactions);
+            if(transactionRolledBack){
+                for(EditorDraft draft:drafts){
+                    if(!"none".equals(draft.transactionState())
+                            && !workspace.editors().require(draft.editorId()).transactionDirty()){
+                        repository.updateTransactionState(workspaceId,draft.editorId(),"none");
+                    }
+                }
+            }
         }else if("discard".equals(decision)){
-            if(workspace.hasTransactions())workspace.rollbackDisconnectedTransactions();
+            if(hadRuntimeTransactions)workspace.rollbackDisconnectedTransactions();
             clearEditors(workspace);
             repository.discardRecovery(workspaceId);
             drafts=repository.checkpoints(workspaceId);
             restoreLogicalEditors(workspace,drafts);
+            transactionRolledBack=hadRuntimeTransactions || hadPersistedTransactions;
         }else throw new ApiException("INVALID_RECOVERY_DECISION","恢复操作无效");
         return ApiPayloads.map("workspaceId",workspaceId,"decision",decision,
-                "transactionRolledBack",processRestarted || (!"restore".equals(decision)),
+                "transactionRolledBack",transactionRolledBack,
                 "editors",editorMaps(workspace,drafts,processRestarted));
     }
 
@@ -209,6 +223,13 @@ public final class WorkspaceApiController {
         return ApiPayloads.map("id",profile.id().toString(),"providerId",profile.providerId(),
                 "name",profile.name(),"settings",profile.settings(),"rememberPassword",saved.rememberPassword(),
                 "environmentId",saved.environmentId(),"revision",saved.revision());
+    }
+
+    private static boolean hasTransactionDraft(List<EditorDraft> drafts){
+        for(EditorDraft draft:drafts){
+            if(!"none".equals(draft.transactionState()))return true;
+        }
+        return false;
     }
 
     private static String nullable(Map<String,Object> body,String key){

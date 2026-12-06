@@ -1997,18 +1997,23 @@ async function openWorkspace(workspace: WorkspaceSummary): Promise<void> {
   workspaceLoading.value = true;
   try {
     let opened = await rpc.openWorkspace(workspace.id);
+    let recoveryDecision: "restore" | "discard" | undefined;
     if (opened.recoveryDecisionRequired) {
       const decision = await askRecoveryDecision(opened);
       if (decision === "return") {
         await rpc.closeWorkspace(); await refreshWorkspaces(); return;
       }
+      recoveryDecision = decision;
       opened = await rpc.resolveWorkspaceRecovery(decision);
     }
     currentWorkspace.value = opened.workspace ?? workspace;
     workspaceOpened.value = true;
     await bootstrapWorkspace(opened.editors ?? []);
     if (opened.transactionRolledBack || opened.processRestarted && (opened.recovery?.transactionCount ?? 0) > 0) {
-      notify.warning("上次未提交事务已随数据库连接断开而回滚；SQL内容已恢复。", {
+      const message = recoveryDecision === "discard"
+        ? "上次未提交事务已回滚，未保存的恢复内容已放弃。"
+        : "上次未提交事务已随数据库连接断开而回滚；SQL内容已恢复。";
+      notify.warning(message, {
         title: "事务未恢复",
         priority: "important"
       });
