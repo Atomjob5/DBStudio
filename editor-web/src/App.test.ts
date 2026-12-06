@@ -436,7 +436,7 @@ describe("App result loading status toolbar", () => {
   });
 
   it("defers a stale source warning until the result tab is clicked", async () => {
-    const warning = vi.spyOn(notify, "warning").mockImplementation(() => "");
+    const warning = vi.spyOn(notify, "toastWarning").mockImplementation(() => "");
     const editors = useEditorStore();
     const queries = useQueryStore();
     editors.add({ id: "editor-stale-source", title: "查询 4", content: "SELECT 1", dirty: false,
@@ -907,7 +907,7 @@ describe("App result loading status toolbar", () => {
 
   it("keeps edit mode open until pending drafts are applied or undone", async () => {
     const edits = seedEditableResult(true);
-    const warning = vi.spyOn(notify, "warning").mockImplementation(() => "");
+    const warning = vi.spyOn(notify, "toastWarning").mockImplementation(() => "");
     await nextTick();
 
     await wrapper.get('button[aria-label="切换结果编辑模式"]').trigger("click");
@@ -1595,7 +1595,7 @@ describe("App result loading status toolbar", () => {
     editors.patch("bootstrap-editor", { content: "UPDATE orders SET status = 'closed'", connection: completionProfile(),
       connectionState: "active", busy: false, executionPhase: "idle" });
     rpcRequest.mockRejectedValueOnce(Object.assign(new Error("risk"), { code: "RISK_REEXECUTION_REQUIRED" }));
-    const warning = vi.spyOn(notify, "warning").mockImplementation(() => "");
+    const warning = vi.spyOn(notify, "toastWarning").mockImplementation(() => "");
     const error = vi.spyOn(notify, "error").mockImplementation(() => "");
 
     await executeFromApp(wrapper);

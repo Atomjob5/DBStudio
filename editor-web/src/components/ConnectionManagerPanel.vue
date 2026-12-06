@@ -125,7 +125,7 @@ async function moveProfile(draggingNode:Parameters<AllowDragFunction>[0],dropNod
   clearDragHint();const source=catalogNode(draggingNode);const environmentId=dropEnvironmentId(catalogNode(dropNode));
   if(source?.kind!=="profile"||!environmentId||environmentId===source.environmentId){emit("changed");return;}
   try{await rpc.request("connection.profile.move",{id:source.id,environmentId});emit("changed");notify.success(`链接已移动到 ${environmentPath(environmentId)}`);}
-  catch(error){emit("changed");notify.error(error instanceof Error?error.message:String(error));}
+  catch(error){emit("changed");notify.error(error instanceof Error?error.message:String(error),{title:"移动数据库链接失败"});}
 }
 function managerCommand(command:string):void {
   if(command==="system")void createSystem();
@@ -144,7 +144,7 @@ function exportSelected():void{if(selectedExportIds.value.length)void runExport(
 async function runExport(scope:"all"|"selected",profileIds:string[]):Promise<void>{
   exporting.value=true;
   try{await rpc.exportConnections(scope,profileIds);notify.success(scope==="all"?"已导出全部数据库链接":`已导出 ${profileIds.length} 个数据库链接`);cancelExportSelection();}
-  catch(error){notify.error(error instanceof Error?error.message:String(error));}
+  catch(error){notify.error(error instanceof Error?error.message:String(error),{title:"导出数据库链接失败"});}
   finally{exporting.value=false;}
 }
 function importCompleted(_result:ConnectionImportResult):void{emit("changed");}
@@ -172,11 +172,11 @@ async function cloneProfile(profile:SavedProfile):Promise<void>{
     }else{
       notify.success(`已克隆为“${result.profile.name}”`);
     }
-  }catch(error){notify.error(error instanceof Error?error.message:String(error));}
+  }catch(error){notify.error(error instanceof Error?error.message:String(error),{title:"克隆数据库链接失败"});}
   finally{cloningProfileId.value="";}
 }
 async function promptName(title:string,placeholder:string,value=""):Promise<string|undefined>{try{const result=await ElMessageBox.prompt(placeholder,title,{ closeIcon: CloseIcon,inputValue:value,inputValidator:(raw)=>Boolean(raw.trim())||"名称不能为空",confirmButtonText:"确定",cancelButtonText:"取消"});return result.value.trim();}catch{return undefined;}}
-async function run(type:string,payload:Record<string,unknown>):Promise<void>{try{await rpc.request(type,payload);emit("changed");notify.success("连接目录已更新");}catch(error){notify.error(error instanceof Error?error.message:String(error));}}
+async function run(type:string,payload:Record<string,unknown>):Promise<void>{try{await rpc.request(type,payload);emit("changed");notify.success("连接目录已更新");}catch(error){notify.error(error instanceof Error?error.message:String(error),{title:"更新连接目录失败"});}}
 </script>
 
 <style scoped>

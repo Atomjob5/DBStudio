@@ -194,7 +194,7 @@ function commitEdit(): boolean {
 function cancelEdit(): void { editing.value = undefined; editError.value = ""; }
 async function copyText(text: string, message: string): Promise<void> {
   try { await writeClipboardText(text); notify.success(message); }
-  catch { notify.error("复制失败，请检查剪贴板权限"); }
+  catch { notify.toastError("复制失败，请检查剪贴板权限"); }
 }
 function setQuery(event: Event): void {
   const input = event.target as HTMLInputElement;

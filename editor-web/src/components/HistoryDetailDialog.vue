@@ -73,13 +73,13 @@ watch(() => [props.modelValue, props.entryId], () => {
 onBeforeUnmount(() => { requestId++; });
 async function copy(value: string): Promise<void> {
   try { await writeClipboardText(value); notify.success("已复制"); }
-  catch { notify.error("复制失败，请重试"); }
+  catch { notify.toastError("复制失败，请重试"); }
 }
 async function openQuery(): Promise<void> {
   if (!entry.value || opening.value) return;
   opening.value = true;
   try { await props.loadQuery(entry.value); emit("update:modelValue", false); emit("loaded"); }
-  catch (cause) { notify.error(cause instanceof Error ? cause.message : "载入失败，请重试"); }
+  catch (cause) { notify.error(cause instanceof Error ? cause.message : "载入失败，请重试", { title: "载入历史 SQL 失败" }); }
   finally { opening.value = false; }
 }
 </script>

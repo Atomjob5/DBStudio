@@ -47,10 +47,10 @@ final class WorkspaceEventChannel implements AutoCloseable {
         if (!connected() && transientEvent(type)) return;
         try {
             String json = mapper.writeValueAsString(ApiPayloads.map("version", 1, "type", type, "payload", payload));
-            if (queue.remainingCapacity() == 0) {
+            if (!queue.offer(json)) {
                 LOG.warn("Workspace事件队列已满，发送线程正在等待 workspaceId={} type={}", workspaceId, type);
+                queue.put(json);
             }
-            queue.put(json);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         } catch (IOException exception) {

@@ -214,7 +214,7 @@ async function copyRemarks(): Promise<void> {
     await writeClipboardText(props.selectedColumn.remarks);
     notify.success("已复制字段备注");
   } catch (error) {
-    notify.error(error instanceof Error ? error.message : "复制失败");
+    notify.toastError(error instanceof Error ? error.message : "复制失败");
   }
 }
 

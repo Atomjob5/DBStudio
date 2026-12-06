@@ -131,7 +131,7 @@ async function loadSessions(): Promise<void> {
     maxSessions.value = typeof res.maxSessions === "number" && res.maxSessions > 0 ? res.maxSessions : 10;
     emit("updated", res.activeSessions ?? sessions.value.length);
   } catch (error) {
-    notify.error(error instanceof Error && error.message ? error.message : "加载 MCP 会话列表失败");
+    notify.error(error instanceof Error && error.message ? error.message : "加载 MCP 会话列表失败", { title: "MCP 会话加载失败" });
   } finally {
     loading.value = false;
   }
@@ -145,7 +145,7 @@ async function removeSession(sessionId: string): Promise<void> {
     emit("updated", res.activeSessions ?? sessions.value.length);
     notify.success("已断开该 MCP 会话");
   } catch (error) {
-    notify.error(error instanceof Error && error.message ? error.message : "断开 MCP 会话失败");
+    notify.error(error instanceof Error && error.message ? error.message : "断开 MCP 会话失败", { title: "断开 MCP 会话失败" });
   } finally {
     removingId.value = "";
   }
@@ -168,7 +168,7 @@ async function clearAllSessions(): Promise<void> {
     emit("updated", nextCount);
     notify.success("已断开全部 MCP 会话");
   } catch (error) {
-    notify.error(error instanceof Error && error.message ? error.message : "断开 MCP 会话失败");
+    notify.error(error instanceof Error && error.message ? error.message : "断开 MCP 会话失败", { title: "断开 MCP 会话失败" });
   } finally {
     clearingAll.value = false;
   }

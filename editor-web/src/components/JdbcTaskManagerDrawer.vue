@@ -173,7 +173,7 @@ async function load(showLoading = true): Promise<void> {
     activeCount.value = response.activeCount ?? 0;
     overLimitCount.value = response.overLimitCount ?? 0;
   } catch (error) {
-    notify.error(errorMessage(error));
+    notify.error(errorMessage(error), { title: "加载 JDBC 连接列表失败" });
   } finally {
     loading.value = false;
   }
@@ -197,7 +197,7 @@ async function loadExecutions(slotId: string, showLoading: boolean): Promise<voi
       "jdbc.connections.executions", { slotId });
     histories[slotId] = response.executions ?? [];
   } catch (error) {
-    notify.error(errorMessage(error));
+    notify.error(errorMessage(error), { title: "加载 JDBC 执行记录失败" });
   } finally {
     historyLoadingIds.delete(slotId);
   }
@@ -212,7 +212,7 @@ async function probe(slot: JdbcConnectionSlotSnapshot): Promise<void> {
     replace(response.slot);
     notify.success(response.slot.state === "idle" ? "连接探活成功" : response.slot.message || "探活已完成");
   } catch (error) {
-    notify.error(errorMessage(error)); await load(false);
+    notify.error(errorMessage(error), { title: "JDBC 连接探活失败" }); await load(false);
   } finally {
     actionId.value = "";
   }
@@ -229,9 +229,9 @@ async function abortSlot(slot: JdbcConnectionSlotSnapshot): Promise<void> {
   try {
     const response = await rpc.request<{ accepted: boolean; slot: JdbcConnectionSlotSnapshot }>(
       "jdbc.connections.abort", { slotId: slot.slotId, stateVersion: slot.stateVersion });
-    replace(response.slot); notify.warning("已提交强制断开请求");
+    replace(response.slot); notify.toastWarning("已提交强制断开请求");
   } catch (error) {
-    notify.error(errorMessage(error)); await load(false);
+    notify.error(errorMessage(error), { title: "强制断开 JDBC 连接失败" }); await load(false);
   } finally {
     actionId.value = "";
   }
@@ -248,7 +248,7 @@ async function cleanup(): Promise<void> {
     const response = await rpc.request<{ clearedExecutions: number }>("jdbc.connections.cleanup");
     await refreshVisible(); notify.success(`已清理 ${response.clearedExecutions ?? 0} 条执行记录`);
   } catch (error) {
-    notify.error(errorMessage(error));
+    notify.error(errorMessage(error), { title: "清理 JDBC 执行记录失败" });
   } finally {
     actionId.value = "";
   }
@@ -262,7 +262,7 @@ async function viewSql(slot: JdbcConnectionSlotSnapshot, execution: JdbcExecutio
     });
     sqlDetail.value = response.execution;
   } catch (error) {
-    sqlDialogVisible.value = false; notify.error(errorMessage(error));
+    sqlDialogVisible.value = false; notify.error(errorMessage(error), { title: "加载 SQL 详情失败" });
   } finally {
     sqlLoading.value = false;
   }

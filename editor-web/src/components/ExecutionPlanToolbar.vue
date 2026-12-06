@@ -62,7 +62,7 @@ async function copy(): Promise<void> {
     await writeClipboardText(props.plan.rawText);
     notify.success("已复制完整计划");
   } catch {
-    notify.error("复制失败");
+    notify.toastError("复制失败");
   }
 }
 </script>

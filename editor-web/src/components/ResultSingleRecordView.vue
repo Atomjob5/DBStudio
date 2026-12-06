@@ -731,7 +731,7 @@ function handleHeaderCommand(command: HeaderMenuCommand): void {
   else if (command === "copy-in") { const text = headerInText(); if (text) emit("copy-text", text, "已复制 IN 语句"); }
   else if (command === "sum") {
     const result = sumDecimalValues(columns.flatMap((column) => displayFields.value.map((field) => field.cells[column.sourceIndex] ?? null)));
-    if (!result.valid) notify.warning(`无法求和：包含非数字值${result.invalidValue ? `“${result.invalidValue}”` : ""}`);
+    if (!result.valid) notify.toastWarning(`无法求和：包含非数字值${result.invalidValue ? `“${result.invalidValue}”` : ""}`);
     else if (result.count) emit("copy-text", result.total, `合计 ${result.total}`);
   } else if (command === "move-left" || command === "move-right") moveSelected(command === "move-left" ? "left" : "right");
 }

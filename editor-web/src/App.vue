@@ -833,7 +833,7 @@ function syncResultHighlight(mode: "passive" | "explicit" = "passive"): void {
   if (outcome === "highlighted" || mode !== "explicit") return;
   const sourceWasProvided = result.sourceStartOffset !== undefined && result.sourceEndOffset !== undefined;
   if (outcome !== "stale" && !(outcome === "missing" && sourceWasProvided)) return;
-  notify.warning("执行后 SQL 已修改，无法定位原语句");
+  notify.toastWarning("执行后 SQL 已修改，无法定位原语句");
 }
 
 function handleResultTabClick(tabKey: string | number): void {
@@ -851,7 +851,7 @@ function handleSummaryResultSelect(payload: { executionId: string; result: Query
   if (outcome === "highlighted") return;
   const sourceWasProvided = result.sourceStartOffset !== undefined && result.sourceEndOffset !== undefined;
   if (outcome !== "stale" && !(outcome === "missing" && sourceWasProvided)) return;
-  notify.warning("执行后 SQL 已修改，无法定位原语句");
+  notify.toastWarning("执行后 SQL 已修改，无法定位原语句");
 }
 
 function openExecutionResult(editorId: string, executionId: string): void {
@@ -1196,6 +1196,7 @@ const colorSchemeQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
 let layoutSaveTimer: number | undefined;
 let resultContentResizeObserver: ResizeObserver | undefined;
 const completionNoticeTimers = new Map<string, number>();
+const trackedCompletionNotificationIds = new Set<string>();
 const executionNotifications = createExecutionNotificationScheduler({
   now: () => Date.now(),
   setTimeout: (callback, delayMs) => window.setTimeout(callback, delayMs),
@@ -1250,11 +1251,14 @@ watch(notificationDrawerOpen, (open) => {
 }, { immediate: true });
 watch(systemStatusItems, (items) => {
   notify.syncStatuses(items
-    .filter((item) => !item.id.startsWith("export:"))
+    .filter((item) => !item.id.startsWith("export:") && !item.id.startsWith("completion:"))
     .map((item) => ({
       ...item,
-      onDismiss: item.dismissible || item.id.startsWith("completion:") ? () => dismissStatusTask(item.id) : undefined
+      onDismiss: item.dismissible ? () => dismissStatusTask(item.id) : undefined
     })));
+}, { immediate: true });
+watch([workspaceOpened, () => metadata.completionCaches], ([opened, caches]) => {
+  syncCompletionTaskNotifications(opened ? caches : {});
 }, { immediate: true });
 watch(() => exportTasks.allTasks, (tasks) => {
   syncExportTaskNotifications(tasks);
@@ -1615,7 +1619,7 @@ function installEventHandlers(): void {
       rejectPendingLoadAll(data.editorId, data.executionId,
         new Error("结果加载位置已变化，请重新执行查询"));
       void rpc.request("query.cancel", { editorId: data.editorId, executionId: data.executionId }).catch(() => { });
-      notify.warning("结果加载位置已变化，请重新执行查询");
+      notify.toastWarning("结果加载位置已变化，请重新执行查询");
       return;
     }
     const publishImmediately = seen.size === 0;
@@ -2332,7 +2336,7 @@ async function handleMcpEditorOpenSql(data: {
     }
 
     const message = `已更新 SQL 标签「${targetSqlTab.title}」并打开独立对比标签（未自动执行）`;
-    notify.info(message, { title: "MCP 已更新当前 SQL" });
+    notify.info(message, { title: "MCP 已更新当前 SQL", persist: true, read: false });
     if (requestId) {
       await rpc.request("mcp.editorOpenReply", {
         requestId,
@@ -2362,7 +2366,7 @@ async function handleMcpEditorOpenSql(data: {
   }
   const suffix = namespace ? `（建议命名空间：${namespace}）` : "";
   const message = `已从 MCP 创建 SQL 草稿「${tab.title}」，未自动执行${suffix}`;
-  notify.info(message, { title: "MCP SQL 草稿已打开" });
+  notify.info(message, { title: "MCP SQL 草稿已打开", persist: true, read: false });
   if (requestId) {
     await rpc.request("mcp.editorOpenReply", {
       requestId,
@@ -2492,7 +2496,7 @@ function requestSqlTransform(mode: "format" | "compact"): void {
 async function transformActiveSql(mode: "format" | "compact"): Promise<void> {
   const tab = editors.active;
   if (!tab) return;
-  if (!tab.connection) { notify.warning("请先为当前编辑标签选择数据库链接"); return; }
+  if (!tab.connection) { notify.toastWarning("请先为当前编辑标签选择数据库链接"); return; }
   const target = monacoEditor.value?.captureSqlTransformTarget(tab.id);
   if (!target) return;
   const result = await rpc.request<{ text: string }>(`sql.${mode}`, {
@@ -2501,7 +2505,7 @@ async function transformActiveSql(mode: "format" | "compact"): Promise<void> {
   });
   const applied = monacoEditor.value?.applySqlTransform(target, result.text) ?? "missing";
   if (applied === "stale" || applied === "missing") {
-    notify.warning("SQL 内容已发生变化，请重试");
+    notify.toastWarning("SQL 内容已发生变化，请重试");
     return;
   }
   if (applied === "unchanged") return;
@@ -2515,7 +2519,7 @@ function toggleResultEdit(): void {
   if (!tab || !execution || !result || !canToggleResultEdit.value) return;
   if (resultEditUnlocked.value && activeResultEditSession.value
       && resultEdits.operations(activeResultEditSession.value).length > 0) {
-    notify.warning("仍有未应用的修改，请先应用或撤销后再退出编辑模式");
+    notify.toastWarning("仍有未应用的修改，请先应用或撤销后再退出编辑模式");
     return;
   }
   resultEdits.setUnlocked(tab.id, execution.executionId, result.resultIndex, !resultEditUnlocked.value);
@@ -2667,7 +2671,7 @@ function stopAutoRefresh(reason?: string, shouldNotify = false): void {
   autoRefreshEpoch += 1;
   autoRefreshState.value = undefined;
   app.status = reason ? `定时刷新已停止 · ${reason}` : "定时刷新已关闭";
-  if (reason && shouldNotify) notify.info(`定时刷新已停止：${reason}`);
+  if (reason && shouldNotify) notify.warning(`定时刷新已停止：${reason}`, { title: "定时刷新已停止" });
 }
 
 function scheduleAutoRefresh(): void {
@@ -2793,7 +2797,7 @@ async function executeCurrentInNewTab(selectedText = "", cursorOffset = 0, selec
   const source = editors.active;
   if (!source || source.busy || resultLoading.value?.editorId === source.id) return;
   if (!source.connection || source.connectionState === "unbound") {
-    notify.warning(source.connection ? "原数据库链接已不可用，请重新选择链接" : "请先为当前编辑标签选择数据库链接");
+    notify.toastWarning(source.connection ? "原数据库链接已不可用，请重新选择链接" : "请先为当前编辑标签选择数据库链接");
     return;
   }
   try {
@@ -2810,7 +2814,7 @@ async function executeActive(scope: "current" | "script", selectedText = "", cur
   const tab = editors.active;
   if (!tab || tab.busy || resultLoading.value?.editorId === tab.id) return;
   if (!tab.connection || tab.connectionState === "unbound") {
-    notify.warning(tab.connection ? "原数据库链接已不可用，请重新选择链接" : "请先为当前编辑标签选择数据库链接");
+    notify.toastWarning(tab.connection ? "原数据库链接已不可用，请重新选择链接" : "请先为当前编辑标签选择数据库链接");
     return;
   }
   const requestFailureId = executionRequestFailureKey(tab.id);
@@ -2872,7 +2876,7 @@ async function executeActive(scope: "current" | "script", selectedText = "", cur
       return;
     }
     if ((error as { code?: string }).code === "RISK_REEXECUTION_REQUIRED") {
-      notify.warning("当前语句未包含 WHERE，可能影响大量数据；请再次执行以继续");
+      notify.toastWarning("当前语句未包含 WHERE，可能影响大量数据；请再次执行以继续");
       return;
     }
     if (executionAttempted && current) {
@@ -3022,7 +3026,7 @@ async function commitActive(): Promise<void> {
   const tab = editors.active;
   if (!tab?.connection || !canOperateTransaction.value) return;
   if (resultEdits.hasPending(tab.id)) {
-    notify.warning("结果中有尚未应用的本地草稿，请先点击“应用更改”");
+    notify.toastWarning("结果中有尚未应用的本地草稿，请先点击“应用更改”");
     return;
   }
   editors.patch(tab.id, { transactionOperation: "committing" });
@@ -4226,7 +4230,7 @@ async function closeTemporaryResult(executionId: string): Promise<void> {
   const hasPending = Object.values(resultEdits.sessions).some((session) => session.editorId === tab.id
     && session.executionId === executionId && resultEdits.operations(session).length > 0);
   if (hasPending) {
-    notify.warning("该结果还有未应用的本地草稿，请先应用或撤销后再关闭");
+    notify.toastWarning("该结果还有未应用的本地草稿，请先应用或撤销后再关闭");
     return;
   }
   const loading = resultLoading.value;
@@ -4278,6 +4282,117 @@ function handleResultTabsWheel(event: WheelEvent): void {
   nav.dispatchEvent(translated);
   if (translated.defaultPrevented) event.preventDefault();
 }
+function retryCompletionCache(cache: CompletionCache): void {
+  const matchedTab = editors.tabs.find((tab) => tab.connection?.id === cache.sourceProfileId)
+    ?? (editors.active?.connection && connections.completionContext(editors.active.connection)?.key === cache.key
+      ? editors.active
+      : undefined);
+  if (matchedTab) {
+    void ensureCompletionForEditor(matchedTab, true);
+    return;
+  }
+  const profile = cache.sourceProfileId ? connections.current(cache.sourceProfileId) : undefined;
+  if (profile) {
+    void ensureCompletionForProfile(profile, true);
+  }
+}
+
+function syncCompletionTaskNotifications(caches: Record<string, CompletionCache>): void {
+  const nextIds = new Set<string>();
+  for (const cache of Object.values(caches)) {
+    const id = `completion:${cache.key}`;
+    if (cache.state === "loading") {
+      nextIds.add(id);
+      const progress = cache.progress;
+      const determinate = progress?.phase === "loading" && progress.total > 0;
+      const percent = determinate
+        ? Math.max(0, Math.min(100, Math.round((progress.completed / progress.total) * 100)))
+        : 0;
+      notify.upsertStatus({
+        id,
+        title: cache.label,
+        badge: "SQL 补全",
+        message: progress?.message || "正在扫描可见数据库…",
+        tone: "running",
+        priority: "important",
+        read: true,
+        toast: false,
+        pinnedActive: true,
+        dismissible: false,
+        updatedAt: cache.startedAt ?? Date.now(),
+        progress: {
+          percent,
+          indeterminate: !determinate,
+          metricLeft: determinate
+            ? `已完成 ${progress.completed} / ${progress.total}`
+            : progress?.completed && progress.completed > 0
+              ? `已处理 ${formatExportRows(progress.completed)} 项`
+              : "正在扫描元数据范围",
+          metricRight: determinate
+            ? `${percent}%`
+            : progress?.phase === "discovering" ? "扫描中" : "加载中"
+        }
+      });
+      continue;
+    }
+
+    if (cache.state === "error") {
+      nextIds.add(id);
+      notify.upsertStatus({
+        id,
+        title: cache.label,
+        badge: "SQL 补全",
+        message: "补全缓存加载失败",
+        detail: cache.error || "获取数据库补全信息失败，请重试。",
+        footnote: "可随时重新拉取该环境补全缓存",
+        tone: "error",
+        priority: "important",
+        read: false,
+        toast: true,
+        pinnedActive: false,
+        dismissible: true,
+        updatedAt: cache.startedAt ?? Date.now(),
+        onDismiss: () => metadata.dismissNotice(cache.key),
+        action: {
+          label: "重试加载",
+          variant: "default",
+          closeOnClick: false,
+          onClick: () => retryCompletionCache(cache)
+        }
+      });
+      continue;
+    }
+
+    if (cache.state === "ready" && cache.startedAt !== undefined) {
+      nextIds.add(id);
+      const objects = formatExportRows(cache.summary?.objectCount ?? 0);
+      const columns = formatExportRows(cache.summary?.columnCount ?? 0);
+      const parsedGeneratedAt = cache.generatedAt ? Date.parse(cache.generatedAt) : Number.NaN;
+      notify.upsertStatus({
+        id,
+        title: cache.label,
+        badge: "SQL 补全",
+        message: "补全缓存已更新",
+        detail: `共 ${objects} 个对象 · ${columns} 个字段`,
+        tone: "success",
+        priority: "normal",
+        read: true,
+        toast: false,
+        pinnedActive: false,
+        dismissible: true,
+        updatedAt: Number.isFinite(parsedGeneratedAt) ? parsedGeneratedAt : (cache.startedAt ?? Date.now()),
+        onDismiss: () => metadata.dismissNotice(cache.key)
+      });
+    }
+  }
+
+  for (const prevId of trackedCompletionNotificationIds) {
+    if (!nextIds.has(prevId)) notify.remove(prevId);
+  }
+  trackedCompletionNotificationIds.clear();
+  for (const id of nextIds) trackedCompletionNotificationIds.add(id);
+}
+
 function syncExportTaskNotifications(tasks: readonly ExportTaskItem[]): void {
   for (const task of tasks) {
     const id = `export:${task.taskId}`;
@@ -4447,11 +4562,11 @@ async function cancelExportTask(taskId: string): Promise<void> {
 
 async function exportResult(request: ResultExportRequest): Promise<void> {
   if (!editors.active || (!request.targets?.length && activeExecution.value?.historical)) {
-    notify.warning(request.scope === "full" ? "断线前快照不能重新执行完整导出" : "断线前快照不能通过服务端导出，可继续复制已加载内容");
+    notify.toastWarning(request.scope === "full" ? "断线前快照不能重新执行完整导出" : "断线前快照不能通过服务端导出，可继续复制已加载内容");
     return;
   }
   if (resultEdits.hasChanges(editors.active.id) || editors.active.resultChangesDirty) {
-    notify.warning("请先确认并提交或回滚结果修改后再导出");
+    notify.toastWarning("请先确认并提交或回滚结果修改后再导出");
     return;
   }
   try {

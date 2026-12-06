@@ -150,7 +150,7 @@ async function runMenuCommand(command: string): Promise<void> {
 }
 const fileDrag = useFileTreeDrag({ rpc: props.rpc, tree, region: treeRegion,
   select: node => { selected.value = { ...node, key: `${node.rootId}:${node.path}` }; },
-  task: task => emit('task', task), error: error => { failure.value = errorText(error); notify.error(failure.value); } });
+  task: task => emit('task', task), error: error => { failure.value = errorText(error); notify.toastError(failure.value); } });
 let revealing = false;
 watch(() => files.tasks, async () => {
   if (revealing) return;
@@ -302,7 +302,7 @@ async function run(command: string, node?: Node): Promise<void> {
       emit("task", task); return;
     }
     if (command === "move") { moveSource.value = { ...node }; moveTarget.value = undefined; dialogFailure.value = ""; moveTreeKey.value++; moveOpen.value = true; }
-  } catch (e) { if (e !== "cancel" && e !== "close") { failure.value = errorText(e); notify.error(failure.value); } }
+  } catch (e) { if (e !== "cancel" && e !== "close") { failure.value = errorText(e); notify.toastError(failure.value); } }
 }
 async function saveColor(): Promise<void> {
   const node = colorTarget.value; if (!node || busy.value) return;

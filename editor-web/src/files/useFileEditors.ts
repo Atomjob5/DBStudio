@@ -44,7 +44,7 @@ export function useFileEditors(options: {
   }
   async function save(tab: EditorTab, saveAs = false, overwrite = false): Promise<boolean> {
     const ref = tab.fileReference; if (!ref) return false;
-    if (moving(tab)) { notify.warning("文件正在移动或移动待恢复，暂时无法保存"); return false; }
+    if (moving(tab)) { notify.toastWarning("文件正在移动或移动待恢复，暂时无法保存"); return false; }
     const workspace = rpc.activeWorkspaceId, content = options.getContent(tab);
     const create = saveAs || tab.fileMissing || !files.roots.some(root => root.id === ref.rootId);
     const target = create
@@ -55,7 +55,7 @@ export function useFileEditors(options: {
       const root = files.roots.find(root => root.id === target.rootId);
       const identity = root ? joinDiskPath(root.directory, target.path) : "";
       if (editors.tabs.some(other => other.id !== tab.id && other.fileReference && pathSuffix(other.fileReference.identity, identity) === "")) {
-        notify.warning("目标文件已在其他标签打开"); return false;
+        notify.toastWarning("目标文件已在其他标签打开"); return false;
       }
     }
     try {

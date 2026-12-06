@@ -1,7 +1,7 @@
 <template>
   <el-drawer v-model="open"
              direction="rtl"
-             size="min(380px, 92vw)"
+             size="min(440px, 92vw)"
              :show-close="false"
              class="notification-center-drawer"
              modal-class="notification-center-overlay"
@@ -62,29 +62,28 @@
                    :data-priority="item.priority"
                    :data-tone="item.tone"
                    @click="handleCardClick(item)">
+            <button v-if="item.dismissible !== false" type="button" class="notification-card__close" aria-label="关闭通知"
+                    @click.stop="dismissNotification(item.id)">
+              <CloseIcon />
+            </button>
             <div class="notification-card__icon" aria-hidden="true">
               <component :is="toneIcon(item.tone)" :class="{ 'is-loading': item.tone === 'running' }" />
             </div>
 
             <div class="notification-card__main">
-              <div class="notification-card__top">
-                <div class="notification-card__title-wrap">
-                  <strong class="notification-card__title">{{ item.title || defaultTitleForTone(item.tone) }}</strong>
+              <div class="notification-card__head" :class="{ 'has-close': item.dismissible !== false }">
+                <strong class="notification-card__title" :title="item.title || defaultTitleForTone(item.tone)">
+                  {{ item.title || defaultTitleForTone(item.tone) }}
+                </strong>
+                <div v-if="item.badge || item.elapsedText || item.count > 1" class="notification-card__submeta">
                   <span v-if="item.badge" class="notification-card__badge">{{ item.badge }}</span>
-                </div>
-                <div class="notification-card__meta">
+                  <span v-if="item.count > 1" class="notification-card__repeat">×{{ item.count }}</span>
                   <span v-if="item.elapsedText" class="notification-card__time">{{ item.elapsedText }}</span>
-                  <time v-else class="notification-card__time" :datetime="new Date(item.updatedAt).toISOString()">
-                    {{ formatNotificationTime(item.updatedAt, nowTick) }}
-                  </time>
-                  <button v-if="item.dismissible !== false" type="button" class="notification-card__close" aria-label="关闭通知"
-                          @click.stop="dismissNotification(item.id)">
-                    <CloseIcon />
-                  </button>
                 </div>
               </div>
 
               <p class="notification-card__message">{{ item.message }}</p>
+              <p v-if="item.detail" class="notification-card__detail">{{ item.detail }}</p>
 
               <div v-if="item.progress" class="notification-card__progress">
                 <div class="notification-card__progress-track" role="progressbar"
@@ -101,7 +100,7 @@
               </div>
 
               <div v-if="item.footnote || item.action" class="notification-card__footer">
-                <span v-if="item.footnote" class="notification-card__footnote">{{ item.footnote }}</span>
+                <span v-if="item.footnote" class="notification-card__footnote" :title="item.footnote">{{ item.footnote }}</span>
                 <button v-if="item.action"
                         type="button"
                         class="notification-card__btn"
@@ -135,37 +134,56 @@
                    :data-priority="item.priority"
                    :data-tone="item.tone"
                    @click="handleCardClick(item)">
+            <button v-if="item.dismissible !== false" type="button" class="notification-card__close" aria-label="关闭通知"
+                    @click.stop="dismissNotification(item.id)">
+              <CloseIcon />
+            </button>
             <div class="notification-card__icon" aria-hidden="true">
               <component :is="toneIcon(item.tone)" :class="{ 'is-loading': item.tone === 'running' }" />
             </div>
 
             <div class="notification-card__main">
-              <div class="notification-card__top">
-                <div class="notification-card__title-wrap">
-                  <strong class="notification-card__title">{{ item.title || defaultTitleForTone(item.tone) }}</strong>
+              <div class="notification-card__head" :class="{ 'has-close': item.dismissible !== false }">
+                <strong class="notification-card__title" :title="item.title || defaultTitleForTone(item.tone)">
+                  {{ item.title || defaultTitleForTone(item.tone) }}
+                </strong>
+                <div class="notification-card__submeta">
                   <span v-if="item.badge" class="notification-card__badge">{{ item.badge }}</span>
                   <span v-if="item.count > 1" class="notification-card__repeat">×{{ item.count }}</span>
-                </div>
-                <div class="notification-card__meta">
-                  <time class="notification-card__time" :datetime="new Date(item.updatedAt).toISOString()">
-                    {{ formatNotificationTime(item.updatedAt, nowTick) }}
-                  </time>
                   <span v-if="!item.read"
                         class="notification-card__unread-dot"
                         :class="`tone-${item.tone}`"
                         aria-label="未读" />
-                  <button v-if="item.dismissible !== false" type="button" class="notification-card__close" aria-label="关闭通知"
-                          @click.stop="dismissNotification(item.id)">
-                    <CloseIcon />
-                  </button>
+                  <time class="notification-card__time" :datetime="new Date(item.updatedAt).toISOString()">
+                    {{ formatNotificationTime(item.updatedAt, nowTick) }}
+                  </time>
                 </div>
               </div>
 
-              <p class="notification-card__message">{{ item.message }}</p>
-              <p v-if="item.detail" class="notification-card__detail">{{ item.detail }}</p>
+              <p class="notification-card__message"
+                 :class="{ 'is-clamped': isCollapsibleText(item.message) && !isTextExpanded(`msg:${item.id}`) }">
+                {{ item.message }}
+              </p>
+              <button v-if="isCollapsibleText(item.message)"
+                      type="button"
+                      class="notification-card__expand"
+                      @click.stop="toggleTextExpanded(`msg:${item.id}`)">
+                {{ isTextExpanded(`msg:${item.id}`) ? "收起" : "展开全部" }}
+              </button>
+              <p v-if="item.detail"
+                 class="notification-card__detail"
+                 :class="{ 'is-clamped': isCollapsibleText(item.detail) && !isTextExpanded(`detail:${item.id}`) }">
+                {{ item.detail }}
+              </p>
+              <button v-if="item.detail && isCollapsibleText(item.detail)"
+                      type="button"
+                      class="notification-card__expand"
+                      @click.stop="toggleTextExpanded(`detail:${item.id}`)">
+                {{ isTextExpanded(`detail:${item.id}`) ? "收起" : "展开全部" }}
+              </button>
 
               <div v-if="item.footnote || item.action" class="notification-card__footer" :class="{ 'is-inline-action': !item.footnote && !item.action?.variant }">
-                <span v-if="item.footnote" class="notification-card__footnote">{{ item.footnote }}</span>
+                <span v-if="item.footnote" class="notification-card__footnote" :title="item.footnote">{{ item.footnote }}</span>
                 <template v-if="item.action">
                   <button v-if="item.footnote || item.action.variant"
                           type="button"
@@ -226,7 +244,24 @@ const open = computed({
 });
 
 const nowTick = ref(Date.now());
+const expandedTextKeys = ref<Record<string, boolean>>({});
 let tickTimer: number | undefined;
+
+function isCollapsibleText(text?: string): boolean {
+  if (!text) return false;
+  return text.length > 140 || text.split("\n").length > 4;
+}
+
+function isTextExpanded(key: string): boolean {
+  return Boolean(expandedTextKeys.value[key]);
+}
+
+function toggleTextExpanded(key: string): void {
+  expandedTextKeys.value = {
+    ...expandedTextKeys.value,
+    [key]: !expandedTextKeys.value[key]
+  };
+}
 
 function startTimeRefresh(): void {
   stopTimeRefresh();
@@ -432,10 +467,11 @@ function handleActionClick(item: NotificationRecord): void {
 .notification-card {
   --card-tone: var(--db-accent);
   --card-soft: var(--db-accent-soft);
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 10px 10px 10px 12px;
+  padding: 12px 12px 12px 13px;
   border: 1px solid var(--db-border-soft);
   border-radius: 14px;
   box-shadow: var(--db-shadow-sm);
@@ -513,53 +549,53 @@ function handleActionClick(item: NotificationRecord): void {
   min-width: 0;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
-.notification-card__top {
+.notification-card__head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
 
-.notification-card__title-wrap {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
+.notification-card__head.has-close {
+  padding-right: 22px;
 }
 
 .notification-card__title {
   color: var(--db-text);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.38;
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.notification-card__submeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .notification-card__repeat {
   display: inline-flex;
   flex: none;
   align-items: center;
-  height: 16px;
-  padding: 0 5px;
+  height: 17px;
+  padding: 0 6px;
   border-radius: 999px;
   background: var(--db-control-bg);
   color: var(--db-muted);
   font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-
-.notification-card__meta {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
 }
 
 .notification-card__time {
@@ -586,25 +622,40 @@ function handleActionClick(item: NotificationRecord): void {
 }
 
 .notification-card__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
   display: inline-flex;
-  flex: none;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--db-muted);
-  opacity: 0.72;
+  opacity: 0;
+  transform: scale(0.92);
   cursor: pointer;
-  transition: opacity 140ms var(--db-ease), background-color 140ms var(--db-ease), color 140ms var(--db-ease);
+  transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1),
+              transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
+              background-color 140ms var(--db-ease),
+              color 140ms var(--db-ease);
 }
 
 .notification-card:hover .notification-card__close,
+.notification-card:focus-within .notification-card__close,
 .notification-card__close:focus-visible {
   opacity: 1;
+  transform: scale(1);
+}
+
+@media (hover: none) {
+  .notification-card__close {
+    opacity: 0.78;
+    transform: scale(1);
+  }
 }
 
 .notification-card__close:hover,
@@ -622,10 +673,38 @@ function handleActionClick(item: NotificationRecord): void {
 .notification-card__message {
   margin: 0;
   color: var(--db-text-secondary);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.48;
+  white-space: pre-line;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.notification-card__message.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.notification-card__expand {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--db-accent);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: opacity 140ms ease, transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.notification-card__expand:hover {
+  opacity: 0.82;
+}
+
+.notification-card__expand:active {
+  transform: scale(0.97);
 }
 
 .notification-card.is-pinned-active {
@@ -653,8 +732,16 @@ function handleActionClick(item: NotificationRecord): void {
   font-size: 11.5px;
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
+  white-space: pre-line;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.notification-card__detail.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .notification-card__progress {
@@ -695,21 +782,28 @@ function handleActionClick(item: NotificationRecord): void {
 
 .notification-card__metrics {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
   color: var(--db-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
+.notification-card__metrics > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .notification-card__footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   margin-top: 6px;
-  padding-top: 6px;
+  padding-top: 7px;
   border-top: 1px solid var(--db-border-soft);
 }
 
@@ -721,17 +815,22 @@ function handleActionClick(item: NotificationRecord): void {
 }
 
 .notification-card__footnote {
+  flex: 1 1 180px;
   min-width: 0;
   color: var(--db-muted);
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .notification-card__btn {
   display: inline-flex;
   flex: none;
+  margin-left: auto;
   align-items: center;
   justify-content: center;
   height: 28px;

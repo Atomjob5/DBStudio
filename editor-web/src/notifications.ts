@@ -122,6 +122,7 @@ const MAX_PERSISTED_EVENTS = 50;
 const TRANSIENT_DURATION_MS = 3_000;
 const NORMAL_DURATION_MS = 5_000;
 const TRANSIENT_DEDUPE_WINDOW_MS = 2_500;
+const PERSISTED_DEDUPE_WINDOW_MS = 10_000;
 const RECENT_GROUP_WINDOW_MS = 5 * 60 * 1_000;
 
 const TIME_GROUP_ORDER: ReadonlyArray<{ id: NotificationTimeGroupId; label: string }> = [
@@ -338,10 +339,10 @@ function push(options: PushNotificationOptions): string {
   const now = Date.now();
   const dedupeKey = options.dedupeKey ?? (options.title ? `${tone}|${options.title}|${options.message}` : `${tone}||${options.message}`);
 
-  if (priority === "transient" && toastVisible && !options.id) {
+  if (!persist && toastVisible && !options.id) {
     const duplicate = records.value.find((record) =>
       record.source === "event"
-      && record.priority === "transient"
+      && !record.persist
       && record.toastVisible
       && record.dedupeKey === dedupeKey
       && now - record.updatedAt <= TRANSIENT_DEDUPE_WINDOW_MS
@@ -360,6 +361,39 @@ function push(options: PushNotificationOptions): string {
       };
       records.value = records.value.map((record) => (record.id === duplicate.id ? merged : record));
       scheduleToastTimer(duplicate.id, durationMs);
+      return duplicate.id;
+    }
+  }
+
+  if (persist && !options.id) {
+    const duplicate = records.value.find((record) =>
+      record.source === "event"
+      && record.persist
+      && record.dedupeKey === dedupeKey
+      && now - record.updatedAt <= PERSISTED_DEDUPE_WINDOW_MS
+    );
+    if (duplicate) {
+      seqCounter += 1;
+      const nextToastVisible = toastVisible || duplicate.toastVisible;
+      const merged: InternalNotificationRecord = {
+        ...duplicate,
+        count: duplicate.count + 1,
+        updatedAt: now,
+        seq: seqCounter,
+        read,
+        toastVisible: nextToastVisible,
+        durationMs,
+        detail: options.detail ?? duplicate.detail,
+        footnote: options.footnote ?? duplicate.footnote,
+        action: options.action ?? duplicate.action,
+        onClick: options.onClick ?? duplicate.onClick,
+        onDismiss: options.onDismiss ?? duplicate.onDismiss
+      };
+      records.value = records.value.map((record) => (record.id === duplicate.id ? merged : record));
+      if (nextToastVisible) {
+        scheduleToastTimer(duplicate.id, durationMs);
+        enforceToastCapacity();
+      }
       return duplicate.id;
     }
   }
@@ -698,6 +732,12 @@ export const notify = {
   },
   error(message: string, options: NotificationHelperOptions = {}): string {
     return push({ ...options, message, tone: "error" });
+  },
+  toastWarning(message: string, options: NotificationHelperOptions = {}): string {
+    return push({ priority: "normal", persist: false, durationMs: NORMAL_DURATION_MS, ...options, message, tone: "warning" });
+  },
+  toastError(message: string, options: NotificationHelperOptions = {}): string {
+    return push({ priority: "normal", persist: false, durationMs: NORMAL_DURATION_MS, ...options, message, tone: "error" });
   },
   push,
   upsertStatus,

@@ -66,7 +66,11 @@ class TaskClient {
   private result<T>(completion: TaskCompletion): T {
     if (completion.error) {
       const error = new Error(completion.error.message);
-      Object.assign(error, { code: completion.error.code, details: completion.error.details });
+      Object.assign(error, {
+        code: completion.error.code,
+        details: completion.error.details,
+        reportedByTask: true
+      });
       throw error;
     }
     return completion.result as T;

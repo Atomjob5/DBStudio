@@ -223,4 +223,23 @@ describe("unified notifications store", () => {
     expect(visibleToastNotifications.value).toHaveLength(0);
     expect(unreadNotificationCount.value).toBe(0);
   });
+
+  it("supports transient toastWarning/toastError without persisting to drawer and deduplicates repeated persisted alerts within 10s", () => {
+    vi.useFakeTimers();
+    notify.toastWarning("请输入主机名");
+    notify.toastError("复制失败");
+    expect(visibleToastNotifications.value).toHaveLength(2);
+    expect(drawerNotifications.value).toHaveLength(0);
+    expect(unreadNotificationCount.value).toBe(0);
+
+    vi.advanceTimersByTime(5_000);
+    expect(visibleToastNotifications.value).toHaveLength(0);
+
+    const firstId = notify.warning("JDBC 连接已强制断开", { title: "连接中断" });
+    vi.advanceTimersByTime(3_000);
+    const secondId = notify.warning("JDBC 连接已强制断开", { title: "连接中断" });
+    expect(secondId).toBe(firstId);
+    expect(drawerNotifications.value).toHaveLength(1);
+    expect(drawerNotifications.value[0].count).toBe(2);
+  });
 });

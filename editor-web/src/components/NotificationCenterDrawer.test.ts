@@ -59,4 +59,55 @@ describe("NotificationCenterDrawer", () => {
     await wrapper.get(".notification-drawer__clear").trigger("click");
     expect(wrapper.find(".notification-drawer__empty").text()).toContain("暂无通知");
   });
+
+  it("clamps long messages with expand/collapse toggle and renders full title tooltips", async () => {
+    const longError = "ORA-02292: integrity constraint violated\nLine 2: DELETE FROM orders\nLine 3: WHERE batch_date < DATE '2026-11-01'\nLine 4: Connection prod-oracle\nLine 5: Child table order_items";
+    notify.error(longError, {
+      title: "[monthly_settlement_reconcile_prod.sql]执行失败",
+      footnote: "生产环境-核心订单主库 (MySQL 8.0) · 完整导出"
+    });
+
+    const wrapper = mount(NotificationCenterDrawer, {
+      props: { modelValue: true },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } }
+    });
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.get(".notification-card__title").attributes("title")).toBe("[monthly_settlement_reconcile_prod.sql]执行失败");
+    expect(wrapper.get(".notification-card__footnote").attributes("title")).toBe("生产环境-核心订单主库 (MySQL 8.0) · 完整导出");
+    expect(wrapper.get(".notification-card__message").classes()).toContain("is-clamped");
+    expect(wrapper.get(".notification-card__expand").text()).toBe("展开全部");
+
+    await wrapper.get(".notification-card__expand").trigger("click");
+    expect(wrapper.get(".notification-card__message").classes()).not.toContain("is-clamped");
+    expect(wrapper.get(".notification-card__expand").text()).toBe("收起");
+  });
+
+  it("clamps long detail text on error status cards with expand/collapse toggle", async () => {
+    const longDetail = "Line 1: Export failed\nLine 2: SQL error\nLine 3: Table lock timeout\nLine 4: Session #1024\nLine 5: Rolled back";
+    notify.upsertStatus({
+      id: "export:failed-1",
+      title: "orders_20261206.xlsx",
+      badge: "Excel",
+      message: "导出失败",
+      detail: longDetail,
+      tone: "error",
+      priority: "important",
+      read: false,
+      toast: false
+    });
+
+    const wrapper = mount(NotificationCenterDrawer, {
+      props: { modelValue: true },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } }
+    });
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.get(".notification-card__detail").classes()).toContain("is-clamped");
+    expect(wrapper.get(".notification-card__expand").text()).toBe("展开全部");
+
+    await wrapper.get(".notification-card__expand").trigger("click");
+    expect(wrapper.get(".notification-card__detail").classes()).not.toContain("is-clamped");
+    expect(wrapper.get(".notification-card__expand").text()).toBe("收起");
+  });
 });

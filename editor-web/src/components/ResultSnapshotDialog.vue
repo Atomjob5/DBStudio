@@ -170,7 +170,7 @@ async function exportImage(kind: "clipboard" | "file"): Promise<void> {
       notify.success("已开始下载 PNG");
     }
   } catch (error) {
-    notify.error(error instanceof Error ? error.message : "截图失败，请重试");
+    notify.toastError(error instanceof Error ? error.message : "截图失败，请重试");
   } finally { exporting.value = false; }
 }
 </script>

@@ -115,7 +115,7 @@ async function validate(): Promise<boolean> {
     const raw = field.type === "PASSWORD" ? form.password : form.settings[field.key];
     const value = field.type === "PASSWORD" ? raw : (raw ?? "").trim();
     if (field.required && !value && !(field.type === "PASSWORD" && props.profile?.rememberPassword)) {
-      notify.warning(`请输入${field.label}`); return false;
+      notify.toastWarning(`请输入${field.label}`); return false;
     }
   }
   return true;
@@ -135,7 +135,7 @@ async function save(): Promise<void> {
   if (!await validate()) return; saving.value = true;
   try { const saved = await activeRpc.value.request<SavedProfile>(props.profile ? "connection.profile.update" : "connection.profile.create", payload(), 60_000);
     emit("saved", saved); emit("update:modelValue", false); form.password = ""; notify.success("数据库链接已保存");
-  } catch (error) { notify.error(error instanceof Error ? error.message : String(error)); }
+  } catch (error) { notify.error(error instanceof Error ? error.message : String(error), { title: "保存数据库链接失败" }); }
   finally { saving.value = false; }
 }
 </script>

@@ -2682,6 +2682,7 @@ public final class DbStudioApiController {
                                 "downloadUrl", "/api/v1/workspaces/" + workspaceId + "/result-exports/tasks/" + taskId + "/download"));
                     } catch (ResultExportService.ExportCancelledException cancelled) {
                         handle.markCancelled();
+                        Thread.interrupted();
                         long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
                         LOG.info("异步结果导出已取消 workspace={} taskId={} rows={} durationMs={}",
                                 workspaceId, taskId, latestRows.get(), elapsedMs);
@@ -2697,6 +2698,7 @@ public final class DbStudioApiController {
                         long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
                         if (handle.isCancelled()) {
                             handle.markCancelled();
+                            Thread.interrupted();
                             workspace.events().emit("export.cancelled", ApiPayloads.map(
                                     "taskId", taskId,
                                     "filename", filename,

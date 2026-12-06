@@ -72,7 +72,7 @@ async function choose(): Promise<void> {
     const selected = await rpc.uploadCsv(file);
     preview.value = { uploadId: selected.uploadId, name: selected.name ?? file.name, delimiter: selected.delimiter ?? ",", charset: charset.value, headers: [], rows: [] };
     delimiter.value = preview.value.delimiter;
-  } catch (error) { notify.error(error instanceof Error ? error.message : String(error)); }
+  } catch (error) { notify.error(error instanceof Error ? error.message : String(error), { title: "CSV 上传失败" }); }
 }
 function rejectBrowserUpload(): boolean { return false; }
 async function loadPreview(): Promise<void> {
@@ -83,7 +83,7 @@ async function loadPreview(): Promise<void> {
     mappingRows.value = preview.value.headers.map((source) => ({ source, target: source }));
     step.value = 1;
   } catch (error) {
-    notify.error(error instanceof Error ? error.message : String(error));
+    notify.error(error instanceof Error ? error.message : String(error), { title: "CSV 预览失败" });
   } finally { loading.value = false; }
 }
 async function runImport(): Promise<void> {
@@ -91,13 +91,18 @@ async function runImport(): Promise<void> {
   importing.value = true;
   try {
     const mapping = Object.fromEntries(mappingRows.value.filter((item) => item.target.trim()).map((item) => [item.source, item.target.trim()]));
-    if (!props.editorId) throw new Error("当前编辑标签尚未选择数据库链接");
+    if (!props.editorId) {
+      notify.toastWarning("当前编辑标签尚未选择数据库链接");
+      return;
+    }
     const result = await tasks.request<{ rows: number }>("csv.import", { editorId: props.editorId, uploadId: preview.value.uploadId, charset: charset.value, delimiter: delimiter.value, table: table.value.trim(), mapping });
     if (!result) return;
     notify.success(`成功导入 ${result.rows} 行`);
     emit("imported", result.rows); emit("update:modelValue", false);
   } catch (error) {
-    notify.error(error instanceof Error ? error.message : String(error));
+    if (!(error && typeof error === "object" && "reportedByTask" in error && (error as { reportedByTask?: boolean }).reportedByTask)) {
+      notify.error(error instanceof Error ? error.message : String(error), { title: "CSV 导入失败" });
+    }
   } finally { importing.value = false; }
 }
 </script>

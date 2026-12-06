@@ -2186,8 +2186,8 @@ async function copyCurrentSelection(includeHeaders = false, escape = false): Pro
   try {
     const full = await writeGridClipboard(selectedCopyText(includeHeaders, escape), gridClipboardHtml(copyGridData(includeHeaders)));
     if (full) notify.success(label);
-    else notify.warning("仅复制文本，NULL 类型信息未保留");
-  } catch (error) { notify.error(error instanceof Error ? error.message : "复制失败"); }
+    else notify.toastWarning("仅复制文本，NULL 类型信息未保留");
+  } catch (error) { notify.toastError(error instanceof Error ? error.message : "复制失败"); }
 }
 
 function inPredicate(): string | undefined {
@@ -2388,11 +2388,11 @@ function dataMenuCommand(command: DataMenuCommand): void {
 
 function applySum(result: DecimalSumResult): void {
   if (!result.valid) {
-    notify.warning(`无法求和：包含非数字值${result.invalidValue ? `“${result.invalidValue}”` : ""}`);
+    notify.toastWarning(`无法求和：包含非数字值${result.invalidValue ? `“${result.invalidValue}”` : ""}`);
     return;
   }
   if (!result.count) {
-    notify.warning("没有可求和的数字");
+    notify.toastWarning("没有可求和的数字");
     return;
   }
   sumSummary.value = { total: result.total, count: result.count };
@@ -2569,7 +2569,7 @@ async function cloneSelectedResultRows(): Promise<void> {
     notify.success(`已克隆 ${seeds.length} 行`);
   } catch (error) {
     await cleanupPreparedCloneValues(currentExecution.editorId, currentExecution.executionId, result.resultIndex, prepared);
-    notify.error(error instanceof Error ? error.message : String(error));
+    notify.toastError(error instanceof Error ? error.message : String(error));
   } finally {
     cloneBusy.value = false;
   }
@@ -2795,7 +2795,7 @@ function tablePaste(event: ClipboardEvent): void {
   event.preventDefault();
   const force = nextPasteDelimited; nextPasteDelimited = false;
   void receivePaste(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html"), force)
-    .catch(error => notify.warning(error.message));
+    .catch(error => notify.toastWarning(error.message));
 }
 async function pasteFromMenu(delimited: boolean): Promise<void> {
   const request = ++pasteRequest;
@@ -2808,7 +2808,7 @@ async function pasteFromMenu(delimited: boolean): Promise<void> {
     if (error instanceof DOMException || error instanceof TypeError) {
       nextPasteDelimited = delimited; tableHost.value?.focus({ preventScroll: true });
       notify.info("无法读取剪贴板，请在表格按 Ctrl/Cmd+V");
-    } else notify.warning((error as Error).message);
+    } else notify.toastWarning((error as Error).message);
   }
 }
 watch(() => pasteDialog.value?.id, () => {
@@ -2824,7 +2824,7 @@ function startEditCell(rowIndex: number, columnIndex: number): void {
   const result = activeResult.value;
   if (!resultEditUnlocked.value || !result) return;
   if (!isCellEditable(rowIndex, columnIndex)) {
-    notify.warning("该字段类型或行唯一键不支持直接修改");
+    notify.toastWarning("该字段类型或行唯一键不支持直接修改");
     return;
   }
   const family = result.mutationTarget?.columns.find((item) => item.resultIndex === columnIndex)?.typeFamily;
@@ -3021,7 +3021,7 @@ async function copyText(text: string, successMessage: string): Promise<void> {
     await writeClipboardText(text);
     notify.success(successMessage);
   } catch (error) {
-    notify.error(error instanceof Error ? error.message : "复制失败");
+    notify.toastError(error instanceof Error ? error.message : "复制失败");
   }
 }
 

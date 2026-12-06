@@ -575,7 +575,7 @@ async function loadStatus(): Promise<void> {
       // Keep drawer usable with token placeholder; copyClientSnippet retries reveal.
     }
   } catch (error) {
-    notify.error(errorMessage(error, "加载 MCP 配置失败"));
+    notify.error(errorMessage(error, "加载 MCP 配置失败"), { title: "MCP 配置加载失败" });
   } finally {
     loading.value = false;
   }
@@ -601,7 +601,7 @@ async function saveConfig(): Promise<void> {
     applyStatusResponse(response);
     notify.success("MCP 配置已保存");
   } catch (error) {
-    notify.error(errorMessage(error, "保存 MCP 配置失败"));
+    notify.error(errorMessage(error, "保存 MCP 配置失败"), { title: "MCP 配置保存失败" });
   } finally {
     saving.value = false;
   }
@@ -613,7 +613,7 @@ async function copyEndpoint(): Promise<void> {
     markCopied("endpoint");
     notify.success("已复制 MCP 地址");
   } catch (error) {
-    notify.error(errorMessage(error, "复制地址失败"));
+    notify.toastError(errorMessage(error, "复制地址失败"));
   }
 }
 
@@ -664,7 +664,7 @@ async function confirmRotateToken(): Promise<void> {
     }
     notify.success("MCP 访问令牌已重置");
   } catch (error) {
-    notify.error(errorMessage(error, "重置 MCP 访问令牌失败"));
+    notify.error(errorMessage(error, "重置 MCP 访问令牌失败"), { title: "MCP 令牌重置失败" });
   } finally {
     tokenBusy.value = false;
   }
@@ -683,7 +683,7 @@ async function copyClientSnippet(): Promise<void> {
     markCopied("snippet");
     notify.success("已复制客户端配置片段");
   } catch (error) {
-    notify.error(errorMessage(error, "复制客户端配置失败"));
+    notify.toastError(errorMessage(error, "复制客户端配置失败"));
   }
 }
 
@@ -696,7 +696,7 @@ async function clearActiveSessions(): Promise<void> {
     }
     notify.success("已断开全部 MCP 会话");
   } catch (error) {
-    notify.error(errorMessage(error, "断开 MCP 会话失败"));
+    notify.error(errorMessage(error, "断开 MCP 会话失败"), { title: "MCP 会话操作失败" });
   } finally {
     sessionClearing.value = false;
   }

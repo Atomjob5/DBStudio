@@ -173,7 +173,7 @@ async function refreshCatalog(): Promise<void> {
     reclassifyRows();
     rows.value.forEach((row) => { row.testStatus = "untested"; row.testMessage = ""; });
     notify.success("目录已刷新，请重新检查新增和修改结果");
-  } catch (error) { if (currentSession === session) notify.error(errorMessage(error)); }
+  } catch (error) { if (currentSession === session) notify.error(errorMessage(error), { title: "刷新连接目录失败" }); }
   finally { if (currentSession === session) refreshingCatalog.value = false; }
 }
 
@@ -213,7 +213,7 @@ function formatFileSize(size: number): string {
 async function downloadTemplate(): Promise<void> {
   templateDownloading.value = true;
   try { await rpc.downloadConnectionTemplate(); }
-  catch (error) { notify.error(errorMessage(error)); }
+  catch (error) { notify.error(errorMessage(error), { title: "解析连接导入文件失败" }); }
   finally { templateDownloading.value = false; }
 }
 async function previewFile(): Promise<void> {
@@ -232,7 +232,7 @@ async function previewFile(): Promise<void> {
   } catch (error) {
     if (currentSession !== session) return;
     uploadError.value = errorMessage(error);
-    notify.error(uploadError.value);
+    notify.toastError(uploadError.value);
   }
   finally { if (currentSession === session) previewing.value = false; }
 }
@@ -410,7 +410,7 @@ async function commitImport(): Promise<void> {
     emit("imported", result); emit("update:modelValue", false);
     notify.success(`导入完成：新增 ${result.createdProfiles} 个，更新 ${result.updatedProfiles} 个连接`);
     reset();
-  } catch (error) { notify.error(errorMessage(error)); }
+  } catch (error) { notify.error(errorMessage(error), { title: "导入数据库链接失败" }); }
   finally { committing.value = false; }
 }
 function reclassifyRows(editedRowId = "", draft = rows.value): void {
